@@ -160,7 +160,7 @@ refreshClipLibrary();
 // ── Project save / load / export ──────────────────────────────────────────────
 document.getElementById('btn-save').addEventListener('click', () => saveProjectUI(projectState));
 document.getElementById('btn-load').addEventListener('click', () => loadProjectUI(projectState));
-document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState));
+document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState, getState()));
 
 // ── Init Engine ──────────────────────────────────────────────────────────────
 const playlistContainer = document.getElementById('playlist-container');

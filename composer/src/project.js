@@ -74,13 +74,17 @@ export async function loadProjectUI(projectState) {
 }
 
 /**
- * POST project state to /api/export, then trigger a download of the returned WAV.
+ * Ask user for format, POST engine state to /api/export, trigger download.
  */
-export async function exportMixUI(projectState) {
-  if (!projectState.tracks || projectState.tracks.length === 0) {
+export async function exportMixUI(projectState, engineState) {
+  if (!engineState?.tracks || engineState.tracks.length === 0) {
     toast('No tracks to export. Add clips to the timeline first.', 'warning');
     return;
   }
+
+  const format = await dialogSelect('Export format:', ['MP3 (smaller, shareable)', 'WAV (lossless, larger)']);
+  if (!format) return;
+  const fmt = format.startsWith('MP3') ? 'mp3' : 'wav';
 
   const btn = document.getElementById('btn-export');
   const origText = btn.textContent;
@@ -88,17 +92,18 @@ export async function exportMixUI(projectState) {
   btn.textContent = 'Exporting...';
 
   try {
-    const blob = await exportMix(projectState);
+    const payload = { ...engineState, bpm: projectState.bpm };
+    const blob = await exportMix(payload, fmt);
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mix-${Date.now()}.wav`;
+    a.download = `mix-${Date.now()}.${fmt}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast('Mix exported!', 'success');
+    toast(`Mix exported as ${fmt.toUpperCase()}!`, 'success');
   } catch (err) {
     toast(`Export failed: ${err.message}`, 'error');
   } finally {

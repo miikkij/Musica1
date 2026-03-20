@@ -101,11 +101,12 @@ export async function listProjects() {
 }
 
 /**
- * POST /api/export — mix down all tracks to a WAV blob
+ * POST /api/export — mix down all tracks to an audio blob
  * @param {Object} project — full project state
+ * @param {string} format — 'wav' or 'mp3'
  */
-export async function exportMix(project) {
-  const res = await fetch(`${BASE}/export`, {
+export async function exportMix(project, format = 'wav') {
+  const res = await fetch(`${BASE}/export?format=${encodeURIComponent(format)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(project),
