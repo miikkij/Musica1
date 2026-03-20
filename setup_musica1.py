@@ -62,7 +62,7 @@ PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 # ─────────────────────────────────────────────────────────────────────────────
 
 def check_python():
-    header("1/8  Python")
+    header("1/9  Python")
     v = sys.version_info
     ver_str = f"{v.major}.{v.minor}.{v.micro}"
 
@@ -80,7 +80,7 @@ def check_python():
 
 
 def check_uv():
-    header("2/8  uv (fast Python package manager)")
+    header("2/9  uv (fast Python package manager)")
     found, version = run(["uv", "--version"])
 
     if not found:
@@ -106,7 +106,7 @@ def check_uv():
 
 
 def check_node():
-    header("3/8  Node.js & npm (for Composer frontend)")
+    header("3/9  Node.js & npm (for Composer frontend)")
     found, version = run(["node", "--version"])
 
     if not found:
@@ -139,7 +139,7 @@ def check_node():
 
 
 def check_git():
-    header("4/8  Git")
+    header("4/9  Git")
     found, version = run(["git", "--version"])
 
     if not found:
@@ -153,8 +153,34 @@ def check_git():
     return True
 
 
+def check_ffmpeg():
+    header("5/9  FFmpeg (for MP3 export)")
+    found, version = run(["ffmpeg", "-version"])
+
+    if not found:
+        warn("FFmpeg is not installed")
+        info("FFmpeg is needed to export your mix as MP3.")
+        info("WAV export will still work without it.")
+        info("")
+
+        system = platform.system()
+        if system == "Windows":
+            tip("Install:  winget install Gyan.FFmpeg")
+            tip("Or:       https://www.gyan.dev/ffmpeg/builds/")
+        elif system == "Darwin":
+            tip("Install:  brew install ffmpeg")
+        else:
+            tip("Install:  sudo apt install ffmpeg")
+        return True  # not fatal — WAV export still works
+
+    # Extract first line with version info
+    first_line = version.split("\n")[0] if version else "ffmpeg found"
+    ok(first_line)
+    return True
+
+
 def check_gpu():
-    header("5/8  GPU & CUDA")
+    header("6/9  GPU & CUDA")
     system = platform.system()
 
     if system == "Darwin":
@@ -193,7 +219,7 @@ def check_gpu():
 
 
 def setup_python_env():
-    header("6/8  Python packages")
+    header("7/9  Python packages")
     venv_dir = os.path.join(PROJECT_DIR, ".venv")
 
     # Create venv if missing
@@ -252,7 +278,7 @@ def setup_python_env():
 
 
 def setup_composer_frontend():
-    header("7/8  Composer frontend (browser UI)")
+    header("8/9  Composer frontend (browser UI)")
     composer_dir = os.path.join(PROJECT_DIR, "composer")
 
     if not os.path.exists(composer_dir):
@@ -288,7 +314,7 @@ def setup_composer_frontend():
 
 
 def check_models():
-    header("8/8  AI Models")
+    header("9/9  AI Models")
     models_dir = os.path.join(PROJECT_DIR, "models")
 
     if not os.path.exists(models_dir):
@@ -383,6 +409,7 @@ def main():
     results["uv"] = check_uv()
     results["Node.js & npm"] = check_node()
     results["Git"] = check_git()
+    results["FFmpeg"] = check_ffmpeg()
     results["GPU"] = check_gpu()
 
     prereqs_ok = results["Python"] and results["uv"] and results["Node.js & npm"]
