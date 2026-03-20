@@ -36,6 +36,8 @@ let selectedClip = null;
 let selectedTrack = null;
 let dragState = null;  // { type: 'move'|'resize'|'loop', clip, track, offsetX, originalStart, originalDuration }
 let selectRegion = null; // { start, end }
+let selectedAutomationPoint = null; // { trackId, pointIndex } or null
+let hoveredAutomationPoint = null;  // { trackId, pointIndex } or null
 let onSelectCallback = null;
 let onChangeCallback = null;
 
@@ -46,8 +48,34 @@ const TRACK_GAP = 2;
 const RULER_HEIGHT = 28;
 const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
+const AUTOMATION_LANE_HEIGHT = 40;
 
 const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
+
+function getTrackHeight(track) {
+  return TRACK_HEIGHT + (track.automation.visible ? AUTOMATION_LANE_HEIGHT : 0);
+}
+
+function trackYOffset(index) {
+  let y = 0;
+  for (let i = 0; i < index; i++) {
+    y += getTrackHeight(tracks[i]) + TRACK_GAP;
+  }
+  return y;
+}
+
+function getAutomationValueAtTime(points, time) {
+  if (!points || points.length === 0) return null;
+  if (time <= points[0].time) return points[0].value;
+  if (time >= points[points.length - 1].time) return points[points.length - 1].value;
+  for (let i = 0; i < points.length - 1; i++) {
+    if (time >= points[i].time && time <= points[i + 1].time) {
+      const t = (time - points[i].time) / (points[i + 1].time - points[i].time);
+      return points[i].value + t * (points[i + 1].value - points[i].value);
+    }
+  }
+  return points[points.length - 1].value;
+}
 
 // DOM elements
 let container = null;
@@ -103,6 +131,7 @@ export function addTrack(name) {
     muted: false,
     solo: false,
     clips: [],
+    automation: { visible: false, parameter: 'volume', points: [] },
   };
   tracks.push(track);
   notifyChange();
@@ -251,6 +280,11 @@ export function getState() {
       volume: t.volume,
       muted: t.muted,
       solo: t.solo,
+      automation: t.automation ? {
+        visible: t.automation.visible,
+        parameter: t.automation.parameter,
+        points: t.automation.points.map(p => ({ time: p.time, value: p.value })),
+      } : undefined,
       clips: t.clips.map(c => ({
         filename: c.filename,
         startTime: c.startTime,
@@ -278,6 +312,9 @@ export async function restoreState(state) {
       muted: tData.muted ?? false,
       solo: tData.solo ?? false,
       clips: [],
+      automation: tData.automation
+        ? { visible: tData.automation.visible, parameter: tData.automation.parameter || 'volume', points: tData.automation.points || [] }
+        : { visible: false, parameter: 'volume', points: [] },
     };
     tracks.push(track);
 
@@ -401,15 +438,23 @@ function xToTime(x) {
 
 function trackAtY(y) {
   const ty = y - RULER_HEIGHT;
-  if (ty < 0) return { track: null, index: -1 };
-  const idx = Math.floor(ty / (TRACK_HEIGHT + TRACK_GAP));
-  if (idx < 0 || idx >= tracks.length) return { track: null, index: idx };
-  return { track: tracks[idx], index: idx };
+  if (ty < 0) return { track: null, index: -1, relY: 0, inAutomationLane: false };
+  let cumY = 0;
+  for (let i = 0; i < tracks.length; i++) {
+    const h = getTrackHeight(tracks[i]);
+    if (ty < cumY + h) {
+      const relY = ty - cumY;
+      const inAutomationLane = relY >= TRACK_HEIGHT && tracks[i].automation.visible;
+      return { track: tracks[i], index: i, relY, inAutomationLane };
+    }
+    cumY += h + TRACK_GAP;
+  }
+  return { track: null, index: tracks.length, relY: 0, inAutomationLane: false };
 }
 
 function clipAtPos(x, y) {
-  const { track } = trackAtY(y);
-  if (!track) return null;
+  const { track, inAutomationLane } = trackAtY(y);
+  if (!track || inAutomationLane) return null;
   const time = xToTime(x);
   for (const clip of track.clips) {
     const totalDur = clip.duration * clip.loopCount;
@@ -439,7 +484,7 @@ function draw() {
   }
 
   // "Add Track" drop zone
-  const addTrackY = RULER_HEIGHT + tracks.length * (TRACK_HEIGHT + TRACK_GAP);
+  const addTrackY = RULER_HEIGHT + trackYOffset(tracks.length);
   ctx.fillStyle = '#111';
   ctx.globalAlpha = 0.3;
   ctx.fillRect(TRACK_HEADER_WIDTH, addTrackY, displayW - TRACK_HEADER_WIDTH, TRACK_HEIGHT);
@@ -523,14 +568,14 @@ function drawRuler(displayW) {
       if (x < TRACK_HEADER_WIDTH) continue;
       ctx.beginPath();
       ctx.moveTo(x, RULER_HEIGHT);
-      ctx.lineTo(x, RULER_HEIGHT + tracks.length * (TRACK_HEIGHT + TRACK_GAP));
+      ctx.lineTo(x, RULER_HEIGHT + trackYOffset(tracks.length));
       ctx.stroke();
     }
   }
 }
 
 function drawTrack(track, index, displayW) {
-  const y = RULER_HEIGHT + index * (TRACK_HEIGHT + TRACK_GAP);
+  const y = RULER_HEIGHT + trackYOffset(index);
 
   // Track header background
   ctx.fillStyle = track === selectedTrack ? '#1e2a4a' : '#111828';
@@ -560,6 +605,21 @@ function drawTrack(track, index, displayW) {
   ctx.fillStyle = track.color;
   ctx.fillRect(10, y + 38, (TRACK_HEADER_WIDTH - 20) * track.volume, 4);
 
+  // Automation toggle
+  const autoToggle = track.automation.visible ? '\u25BC' : '\u25B8';
+  ctx.fillStyle = '#666';
+  ctx.font = '10px sans-serif';
+  ctx.fillText(autoToggle, 10, y + 58);
+  ctx.fillStyle = '#555';
+  ctx.font = '8px sans-serif';
+  ctx.fillText('Auto', 22, y + 58);
+  if (track.automation.points.length > 0) {
+    ctx.fillStyle = '#4caf82';
+    ctx.beginPath();
+    ctx.arc(55, y + 55, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // Track body background
   ctx.fillStyle = '#0d0d1a';
   ctx.fillRect(TRACK_HEADER_WIDTH, y, displayW - TRACK_HEADER_WIDTH, TRACK_HEIGHT);
@@ -569,12 +629,41 @@ function drawTrack(track, index, displayW) {
     drawClip(clip, track, y);
   }
 
-  // Track bottom border
+  // Automation lane (when expanded)
+  if (track.automation.visible) {
+    const autoY = y + TRACK_HEIGHT;
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, autoY);
+    ctx.lineTo(displayW, autoY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, autoY, TRACK_HEADER_WIDTH, AUTOMATION_LANE_HEIGHT);
+    ctx.fillStyle = '#4dabf7';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('VOL', 10, autoY + 14);
+    ctx.fillStyle = '#555';
+    ctx.font = '8px sans-serif';
+    ctx.fillText('100%', 10, autoY + 26);
+    ctx.fillText('0%', 10, autoY + AUTOMATION_LANE_HEIGHT - 2);
+
+    ctx.fillStyle = '#0a0f1a';
+    ctx.fillRect(TRACK_HEADER_WIDTH, autoY, displayW - TRACK_HEADER_WIDTH, AUTOMATION_LANE_HEIGHT);
+
+    drawAutomationEnvelope(track, autoY, displayW);
+  }
+
+  // Track bottom border (dynamic height)
   ctx.strokeStyle = '#222';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(0, y + TRACK_HEIGHT);
-  ctx.lineTo(displayW, y + TRACK_HEIGHT);
+  ctx.moveTo(0, y + getTrackHeight(track));
+  ctx.lineTo(displayW, y + getTrackHeight(track));
   ctx.stroke();
 }
 
@@ -658,6 +747,83 @@ function drawClip(clip, track, trackY) {
   }
 }
 
+function drawAutomationEnvelope(track, autoY, displayW) {
+  const points = track.automation.points;
+  const laneTop = autoY + 2;
+  const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
+  const laneH = laneBottom - laneTop;
+
+  function valueToY(val) {
+    return laneBottom - val * laneH;
+  }
+
+  if (points.length === 0) {
+    ctx.fillStyle = '#444';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Click to add points (Move mode)', (TRACK_HEADER_WIDTH + displayW) / 2, autoY + AUTOMATION_LANE_HEIGHT / 2 + 3);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  ctx.beginPath();
+  const startX = Math.max(TRACK_HEADER_WIDTH, timeToX(0));
+  ctx.moveTo(startX, laneBottom);
+  if (points[0].time > 0) {
+    ctx.lineTo(startX, valueToY(points[0].value));
+  }
+  for (const p of points) {
+    ctx.lineTo(timeToX(p.time), valueToY(p.value));
+  }
+  ctx.lineTo(displayW, valueToY(points[points.length - 1].value));
+  ctx.lineTo(displayW, laneBottom);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(76, 175, 130, 0.1)';
+  ctx.fill();
+
+  ctx.beginPath();
+  if (points[0].time > 0) {
+    ctx.moveTo(startX, valueToY(points[0].value));
+  } else {
+    ctx.moveTo(timeToX(points[0].time), valueToY(points[0].value));
+  }
+  for (const p of points) {
+    ctx.lineTo(timeToX(p.time), valueToY(p.value));
+  }
+  ctx.lineTo(displayW, valueToY(points[points.length - 1].value));
+  ctx.strokeStyle = '#4caf82';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const px = timeToX(p.time);
+    const py = valueToY(p.value);
+    const isSelected = selectedAutomationPoint?.trackId === track.id && selectedAutomationPoint?.pointIndex === i;
+    const isHovered = hoveredAutomationPoint?.trackId === track.id && hoveredAutomationPoint?.pointIndex === i;
+    const radius = (isHovered || isSelected) ? 6 : 4;
+
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fillStyle = isHovered ? '#5fc98e' : '#4caf82';
+    ctx.fill();
+
+    if (isSelected) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    if (isHovered || (dragState?.type === 'automation' && dragState.trackId === track.id && dragState.pointIndex === i)) {
+      ctx.fillStyle = '#ddd';
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${Math.round(p.value * 100)}%`, px, py - 10);
+      ctx.textAlign = 'left';
+    }
+  }
+}
+
 // ── Mouse Interaction ────────────────────────────────────────────────────────
 function setupInteraction() {
   canvas.addEventListener('mousedown', onMouseDown);
@@ -689,9 +855,8 @@ function onMouseDown(e) {
 
   // Track header clicks (mute/solo/volume)
   if (pos.x < TRACK_HEADER_WIDTH) {
-    const { track } = trackAtY(pos.y);
+    const { track, relY } = trackAtY(pos.y);
     if (track) {
-      const relY = (pos.y - RULER_HEIGHT) % (TRACK_HEIGHT + TRACK_GAP);
       if (relY >= 24 && relY <= 36 && pos.x >= 10 && pos.x < 20) {
         track.muted = !track.muted;
         notifyChange();
@@ -705,6 +870,12 @@ function onMouseDown(e) {
         track.volume = Math.max(0, Math.min(1, (pos.x - 10) / (TRACK_HEADER_WIDTH - 20)));
         notifyChange();
         draw();
+      }
+      if (relY >= 48 && relY <= 65 && pos.x < 60) {
+        track.automation.visible = !track.automation.visible;
+        notifyChange();
+        draw();
+        return;
       }
       selectedTrack = track;
     }
