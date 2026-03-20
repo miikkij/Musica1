@@ -234,13 +234,32 @@ export function getTracks() { return tracks; }
 export function getSelectedClip() { return selectedClip; }
 export function getSelectedTrack() { return selectedTrack; }
 
-export function setMode(m) { mode = m; draw(); }
+export function setMode(m) { mode = m; selectedAutomationPoint = null; hoveredAutomationPoint = null; draw(); }
 export function setSnapBpm(enabled) { snapToBpm = enabled; }
 export function setProjectBpm(bpm) { projectBpm = bpm; draw(); }
 export function setMasterVolume(v) { masterVolume = v; if (masterGain) masterGain.gain.value = v; }
 export function getIsPlaying() { return isPlaying; }
 export function setOnSelect(cb) { onSelectCallback = cb; }
 export function setOnChange(cb) { onChangeCallback = cb; }
+
+export function deleteSelectedAutomationPoint() {
+  if (!selectedAutomationPoint) return false;
+  const track = tracks.find(t => t.id === selectedAutomationPoint.trackId);
+  if (track) {
+    track.automation.points.splice(selectedAutomationPoint.pointIndex, 1);
+    selectedAutomationPoint = null;
+    notifyChange();
+    draw();
+    return true;
+  }
+  return false;
+}
+
+export function clearAutomationSelection() {
+  selectedAutomationPoint = null;
+  hoveredAutomationPoint = null;
+  draw();
+}
 
 export function zoomIn() {
   pixelsPerSecond = Math.min(400, pixelsPerSecond * 1.3);
@@ -362,7 +381,19 @@ export function play(fromTime) {
     if (anySolo && !track.solo) continue;
 
     const trackGain = audioCtx.createGain();
-    trackGain.gain.value = track.volume;
+    const autoPoints = track.automation.points;
+    if (autoPoints.length > 0) {
+      const startValue = getAutomationValueAtTime(autoPoints, startFrom);
+      trackGain.gain.setValueAtTime(startValue, audioCtx.currentTime);
+      for (const point of autoPoints) {
+        if (point.time > startFrom) {
+          const when = audioCtx.currentTime + (point.time - startFrom);
+          trackGain.gain.linearRampToValueAtTime(point.value, when);
+        }
+      }
+    } else {
+      trackGain.gain.setValueAtTime(track.volume, audioCtx.currentTime);
+    }
     trackGain.connect(masterGain);
 
     for (const clip of track.clips) {
@@ -824,6 +855,29 @@ function drawAutomationEnvelope(track, autoY, displayW) {
   }
 }
 
+function automationPointAtPos(x, y) {
+  for (let i = 0; i < tracks.length; i++) {
+    const track = tracks[i];
+    if (!track.automation.visible || track.automation.points.length === 0) continue;
+    const trackY = RULER_HEIGHT + trackYOffset(i);
+    const autoY = trackY + TRACK_HEIGHT;
+    const laneTop = autoY + 2;
+    const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
+    const laneH = laneBottom - laneTop;
+
+    for (let j = 0; j < track.automation.points.length; j++) {
+      const p = track.automation.points[j];
+      const px = timeToX(p.time);
+      const py = laneBottom - p.value * laneH;
+      const dist = Math.sqrt((x - px) ** 2 + (y - py) ** 2);
+      if (dist <= 8) {
+        return { track, trackIndex: i, pointIndex: j, point: p };
+      }
+    }
+  }
+  return null;
+}
+
 // ── Mouse Interaction ────────────────────────────────────────────────────────
 function setupInteraction() {
   canvas.addEventListener('mousedown', onMouseDown);
@@ -890,6 +944,58 @@ function onMouseDown(e) {
       selectRegion = { start: time, end: time };
     }
     return;
+  }
+
+  // Automation point interaction (Move mode)
+  if (mode === 'move') {
+    const autoHit = automationPointAtPos(pos.x, pos.y);
+    if (autoHit) {
+      if (e.button === 2) {
+        autoHit.track.automation.points.splice(autoHit.pointIndex, 1);
+        if (selectedAutomationPoint?.trackId === autoHit.track.id && selectedAutomationPoint?.pointIndex === autoHit.pointIndex) {
+          selectedAutomationPoint = null;
+        }
+        notifyChange();
+        draw();
+        return;
+      }
+      selectedAutomationPoint = { trackId: autoHit.track.id, pointIndex: autoHit.pointIndex };
+      selectedClip = null;
+      dragState = {
+        type: 'automation',
+        trackId: autoHit.track.id,
+        pointIndex: autoHit.pointIndex,
+      };
+      draw();
+      return;
+    }
+
+    const { track: clickTrack, inAutomationLane } = trackAtY(pos.y);
+    if (clickTrack && inAutomationLane) {
+      const time = snap(xToTime(pos.x));
+      const trackY = RULER_HEIGHT + trackYOffset(tracks.indexOf(clickTrack));
+      const autoY = trackY + TRACK_HEIGHT;
+      const laneTop = autoY + 2;
+      const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
+      const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
+
+      clickTrack.automation.points.push({ time, value });
+      clickTrack.automation.points.sort((a, b) => a.time - b.time);
+      const newIdx = clickTrack.automation.points.findIndex(p => p.time === time && p.value === value);
+      selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
+      selectedClip = null;
+      notifyChange();
+      draw();
+      return;
+    }
+  }
+
+  // Clear automation selection when clicking elsewhere
+  if (selectedAutomationPoint) {
+    const { inAutomationLane } = trackAtY(pos.y);
+    if (!inAutomationLane) {
+      selectedAutomationPoint = null;
+    }
   }
 
   const clip = clipAtPos(pos.x, pos.y);
@@ -965,30 +1071,71 @@ function onMouseMove(e) {
       const newTotalDur = Math.max(0.5, originalTotalDur + deltaSec);
       dragState.clip.loopCount = newTotalDur / dragState.clip.duration;
       draw();
+    } else if (dragState.type === 'automation') {
+      const track = tracks.find(t => t.id === dragState.trackId);
+      if (track) {
+        const time = snap(xToTime(pos.x));
+        const trackIdx = tracks.indexOf(track);
+        const trackY = RULER_HEIGHT + trackYOffset(trackIdx);
+        const autoY = trackY + TRACK_HEIGHT;
+        const laneTop = autoY + 2;
+        const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
+        const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
+
+        track.automation.points[dragState.pointIndex].time = Math.max(0, time);
+        track.automation.points[dragState.pointIndex].value = value;
+        draw();
+      }
     }
   } else if (selectRegion && mode === 'select') {
     selectRegion.end = xToTime(pos.x);
     draw();
   }
 
-  // Cursor style
-  if (mode === 'move' && !dragState) {
-    const clip = clipAtPos(pos.x, pos.y);
-    if (clip) {
-      const clipEndX = timeToX(clip.startTime + clip.duration * clip.loopCount);
-      if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
-        canvas.style.cursor = 'ew-resize';
-      } else {
-        canvas.style.cursor = 'grab';
-      }
+  // Cursor style and automation hover
+  if (!dragState) {
+    const autoHit = (mode === 'move') ? automationPointAtPos(pos.x, pos.y) : null;
+    if (autoHit) {
+      hoveredAutomationPoint = { trackId: autoHit.track.id, pointIndex: autoHit.pointIndex };
+      canvas.style.cursor = 'pointer';
     } else {
-      canvas.style.cursor = 'default';
+      if (hoveredAutomationPoint) {
+        hoveredAutomationPoint = null;
+      }
+      if (mode === 'move') {
+        const clip = clipAtPos(pos.x, pos.y);
+        if (clip) {
+          const clipEndX = timeToX(clip.startTime + clip.duration * clip.loopCount);
+          if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
+            canvas.style.cursor = 'ew-resize';
+          } else {
+            canvas.style.cursor = 'grab';
+          }
+        } else {
+          const { inAutomationLane } = trackAtY(pos.y);
+          canvas.style.cursor = inAutomationLane ? 'crosshair' : 'default';
+        }
+      } else {
+        canvas.style.cursor = mode === 'cursor' ? 'default' : 'crosshair';
+      }
     }
+    draw();
   }
 }
 
 function onMouseUp(e) {
   if (dragState) {
+    if (dragState.type === 'automation') {
+      const track = tracks.find(t => t.id === dragState.trackId);
+      if (track) {
+        const point = track.automation.points[dragState.pointIndex];
+        track.automation.points.sort((a, b) => a.time - b.time);
+        const newIdx = track.automation.points.indexOf(point);
+        if (selectedAutomationPoint?.trackId === track.id) {
+          selectedAutomationPoint.pointIndex = newIdx;
+        }
+      }
+    }
     notifyChange();
     dragState = null;
     draw();

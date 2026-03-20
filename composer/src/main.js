@@ -29,6 +29,8 @@ import {
   seek,
   getState,
   restoreState,
+  deleteSelectedAutomationPoint,
+  clearAutomationSelection,
 } from './engine.js';
 
 console.log('Composer app loaded');
@@ -249,12 +251,16 @@ document.addEventListener('keydown', (e) => {
       else play();
       break;
 
-    // Delete/Backspace = remove selected clip
+    // Delete/Backspace = remove selected automation point or clip
     case 'Delete':
     case 'Backspace':
       e.preventDefault();
-      const clip = getSelectedClip();
-      if (clip) { removeClip(clip.id); autoSave(); }
+      if (deleteSelectedAutomationPoint()) {
+        autoSave();
+      } else {
+        const clip = getSelectedClip();
+        if (clip) { removeClip(clip.id); autoSave(); }
+      }
       break;
 
     // 1/2/3 = switch mode
@@ -276,6 +282,11 @@ document.addEventListener('keydown', (e) => {
         const sel = getSelectedClip();
         if (sel) { duplicateClip(sel.id); autoSave(); }
       }
+      break;
+
+    // Escape = clear automation selection
+    case 'Escape':
+      clearAutomationSelection();
       break;
 
     // Home = seek to start
