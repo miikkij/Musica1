@@ -12,6 +12,7 @@ _notify_queue: list[str] = []
 
 def _wav_metadata(filepath: Path) -> dict | None:
     try:
+        stat = filepath.stat()
         with wave.open(str(filepath), "r") as f:
             frames = f.getnframes()
             rate = f.getframerate()
@@ -19,7 +20,8 @@ def _wav_metadata(filepath: Path) -> dict | None:
         return {
             "filename": filepath.name,
             "duration": round(duration, 2),
-            "file_size": filepath.stat().st_size,
+            "file_size": stat.st_size,
+            "created_at": stat.st_mtime,
         }
     except Exception:
         return None

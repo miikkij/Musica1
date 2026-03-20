@@ -1,5 +1,5 @@
 import './style.css';
-import { refreshClipLibrary, initGeneratePanel, getGenOpts, setGenOpts } from './sidebar.js';
+import { refreshClipLibrary, initGeneratePanel, getGenOpts, setGenOpts, cycleClipSort } from './sidebar.js';
 import { initToolbar, setMode as setToolbarMode } from './toolbar.js';
 import { saveProjectUI, loadProjectUI, exportMixUI } from './project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
@@ -152,6 +152,7 @@ if (saved?.generationOpts) {
 }
 
 document.getElementById('btn-refresh-clips').addEventListener('click', () => refreshClipLibrary());
+document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
 
 // ── Project save / load / export ──────────────────────────────────────────────

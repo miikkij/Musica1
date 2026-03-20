@@ -160,6 +160,46 @@ function acceptSuggestion(textarea) {
 
 // ── Clip Library ────────────────────────────────────────────────────────────
 
+/** Current clip sort mode (persisted in localStorage) */
+let clipSortMode = localStorage.getItem('composer_clip_sort') || 'newest';
+
+/** Format a timestamp to a short relative or absolute string */
+function formatTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const now = Date.now();
+  const diff = now - d.getTime();
+  if (diff < 60000) return 'just now';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+  if (diff < 604800000) return `${Math.floor(diff / 86400000)}d ago`;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/** Sort clips based on current mode */
+function sortClips(clips) {
+  const sorted = [...clips];
+  if (clipSortMode === 'newest') {
+    sorted.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  } else if (clipSortMode === 'oldest') {
+    sorted.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  } else {
+    sorted.sort((a, b) => a.filename.localeCompare(b.filename));
+  }
+  return sorted;
+}
+
+/** Update the sort button label */
+function updateSortLabel() {
+  const btn = document.getElementById('btn-clip-sort');
+  if (!btn) return;
+  const labels = { newest: 'Newest', oldest: 'Oldest', alpha: 'A–Z' };
+  btn.textContent = `Sort: ${labels[clipSortMode] || 'Newest'}`;
+}
+
+/** Last fetched clips for re-sorting without re-fetch */
+let lastClips = [];
+
 /**
  * Fetch all clips from the API and render them as draggable <li> elements.
  */
@@ -177,11 +217,21 @@ export async function refreshClipLibrary() {
 
   if (!clips || clips.length === 0) {
     list.innerHTML = '<li style="color:#888;font-size:11px;padding:6px">No clips found.</li>';
+    lastClips = [];
     return;
   }
 
+  lastClips = clips;
+  renderClipList(clips);
+}
+
+/** Render clips into the list (used by both refresh and re-sort) */
+function renderClipList(clips) {
+  const list = document.getElementById('clip-list');
+  const sorted = sortClips(clips);
+
   list.innerHTML = '';
-  clips.forEach((clip) => {
+  sorted.forEach((clip) => {
     const li = document.createElement('li');
     li.draggable = true;
 
@@ -193,7 +243,8 @@ export async function refreshClipLibrary() {
     meta.className = 'clip-meta';
     const dur = clip.duration != null ? `${Number(clip.duration).toFixed(2)}s` : '';
     const bpm = clip.bpm != null ? ` · ${clip.bpm} BPM` : '';
-    meta.textContent = dur + bpm;
+    const time = clip.created_at ? ` · ${formatTime(clip.created_at)}` : '';
+    meta.textContent = dur + bpm + time;
 
     li.appendChild(name);
     li.appendChild(meta);
@@ -212,6 +263,16 @@ export async function refreshClipLibrary() {
 
     list.appendChild(li);
   });
+}
+
+/** Cycle through sort modes */
+export function cycleClipSort() {
+  const modes = ['newest', 'oldest', 'alpha'];
+  const idx = modes.indexOf(clipSortMode);
+  clipSortMode = modes[(idx + 1) % modes.length];
+  localStorage.setItem('composer_clip_sort', clipSortMode);
+  updateSortLabel();
+  if (lastClips.length > 0) renderClipList(lastClips);
 }
 
 // ── Options Modal ───────────────────────────────────────────────────────────
