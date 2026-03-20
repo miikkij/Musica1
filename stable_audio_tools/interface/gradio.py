@@ -825,8 +825,8 @@ def create_sampling_ui(model_config, initial_ckpt, inpainting=False):
 
             model_dropdown.change(
                 fn=lambda x: update_config_dropdown(x, ckpt_files),
-                inputs=model_dropdown,
-                outputs=config_dropdown
+                inputs=[model_dropdown],
+                outputs=[config_dropdown]
             )
 
             # Status stays in the "model" area so users always see device/dtype/int4 state
