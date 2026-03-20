@@ -4,7 +4,7 @@ import { initToolbar, setMode as setToolbarMode } from './toolbar.js';
 import { saveProjectUI, loadProjectUI, exportMixUI } from './project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
 import { initMinimap } from './minimap.js';
-import { toast, dialogInfo } from './toast.js';
+import { toast, dialogInfo, dialogSelect } from './toast.js';
 import {
   initEngine,
   addTrack,
@@ -157,7 +157,39 @@ document.getElementById('btn-refresh-clips').addEventListener('click', () => ref
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
 
-// ── Project save / load / export ──────────────────────────────────────────────
+// ── Project new / save / load / export ────────────────────────────────────────
+document.getElementById('btn-new').addEventListener('click', async () => {
+  const confirm = await dialogSelect('Start a new project?', ['Yes, clear everything', 'Cancel']);
+  if (!confirm || confirm === 'Cancel') return;
+
+  // Reset project state
+  projectState.bpm = 120;
+  projectState.keyNote = 'C';
+  projectState.keyScale = 'minor';
+  projectState.masterVolume = 1;
+  projectState.targetLength = null;
+
+  // Reset UI
+  document.getElementById('input-bpm').value = 120;
+  document.getElementById('select-key-note').value = 'C';
+  document.getElementById('select-key-scale').value = 'minor';
+  document.getElementById('input-master-vol').value = 1;
+  document.getElementById('input-length').value = 'auto';
+
+  // Clear engine
+  setProjectBpm(120);
+  setMasterVolume(1);
+  await restoreState({ tracks: [], nextTrackId: 1, nextClipId: 1 });
+
+  // Clear generation opts
+  setGenOpts({});
+
+  // Clear autosave
+  localStorage.removeItem(STORAGE_KEY);
+
+  toast('New project started', 'success');
+});
+
 document.getElementById('btn-save').addEventListener('click', () => saveProjectUI(projectState));
 document.getElementById('btn-load').addEventListener('click', () => loadProjectUI(projectState));
 document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState, getState()));
