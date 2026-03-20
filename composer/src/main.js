@@ -1,5 +1,5 @@
 import './style.css';
-import { refreshClipLibrary, initGeneratePanel } from './sidebar.js';
+import { refreshClipLibrary, initGeneratePanel, getGenOpts, setGenOpts } from './sidebar.js';
 import { initToolbar, setMode as setToolbarMode } from './toolbar.js';
 import { saveProjectUI, loadProjectUI, exportMixUI } from './project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
@@ -61,6 +61,7 @@ function autoSave() {
     const state = {
       ...projectState,
       engine: engineState,
+      generationOpts: getGenOpts(),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (e) {
@@ -144,6 +145,12 @@ document.getElementById('chk-loop').addEventListener('change', (e) => {
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 initGeneratePanel(projectState);
+
+// Restore generation opts from autosave
+if (saved?.generationOpts) {
+  setGenOpts(saved.generationOpts);
+}
+
 document.getElementById('btn-refresh-clips').addEventListener('click', () => refreshClipLibrary());
 refreshClipLibrary();
 

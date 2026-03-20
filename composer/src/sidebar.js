@@ -1,6 +1,37 @@
 import { fetchClips, generateClip, clipUrl } from './api.js';
 import { showDialog } from './toast.js';
 
+/** Tag dictionary for autocomplete and random prompt generation */
+const TAG_DICTIONARY = {
+  instrument: [
+    'Synth Lead', 'Synth Bass', 'Rhodes Piano', 'Grand Piano', 'Pluck', 'Pad',
+    'Bell', 'FM Synth', 'Violin', 'Cello', 'Flute', 'Pan Flute', 'Marimba',
+    'Electric Guitar', 'Alto Sax', 'Sub Bass', 'Reese Bass', 'Harp', 'Trumpet',
+    'Kalimba', 'Vibraphone', 'Acoustic Guitar', 'Church Organ', 'Texture',
+    'Digital Piano', 'Supersaw', 'Wavetable Bass', 'Electric Bass', 'Brass',
+    'Saxophone', 'Choir', 'Felt Piano', 'Harpsichord', 'Music Box', 'Glockenspiel',
+  ],
+  timbre: [
+    'Warm', 'Bright', 'Dark', 'Soft', 'Crisp', 'Rich', 'Airy', 'Thick',
+    'Gritty', 'Smooth', 'Metallic', 'Spacey', 'Vintage', 'Clean', 'Ambient',
+    'Wide', 'Tight', 'Deep', 'Analog', 'Punchy', 'Breathy', 'Glassy', 'Fat',
+    'Hollow', 'Dreamy', 'Sparkly', 'Present', 'Silky', 'Round', 'Snappy',
+  ],
+  fx: [
+    'Low Reverb', 'Medium Reverb', 'High Reverb', 'Low Delay', 'Medium Delay',
+    'High Delay', 'Low Distortion', 'Medium Distortion', 'Phaser', 'Chorus',
+  ],
+  behavior: [
+    'Melody', 'Chord Progression', 'Arp', 'Bassline', 'Rolling', 'Staccato',
+    'Slow Speed', 'Medium Speed', 'Fast Speed', 'Simple', 'Complex', 'Triplets', 'Alternating',
+  ],
+};
+
+/** Flat list of all tags with category labels for autocomplete */
+const ALL_TAGS = Object.entries(TAG_DICTIONARY).flatMap(
+  ([category, tags]) => tags.map(tag => ({ tag, category }))
+);
+
 /** Default sampler options */
 const defaultOpts = {
   seed: -1,
@@ -11,6 +42,7 @@ const defaultOpts = {
   sigma_max: 500.0,
   cfg_rescale: 0.0,
   negative_prompt: '',
+  summaryMode: 'simple',
   lockKey: true,
   lockBpm: true,
 };
@@ -25,6 +57,108 @@ try {
 function saveOpts() {
   localStorage.setItem('composer_gen_opts', JSON.stringify(advancedOpts));
 }
+
+// ── Autocomplete ────────────────────────────────────────────────────────────
+
+/** Autocomplete state */
+let acHighlight = 0;
+let acVisible = false;
+let acFiltered = [];
+let acBlurTimeout = null;
+
+/** Get the partial text being typed after the last comma */
+function getPartialTag(textarea) {
+  const val = textarea.value.substring(0, textarea.selectionStart);
+  const lastComma = val.lastIndexOf(',');
+  return (lastComma === -1 ? val : val.substring(lastComma + 1)).trim();
+}
+
+/** Get tags already used in the prompt */
+function getUsedTags(textarea) {
+  return textarea.value.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+}
+
+/** Filter and render autocomplete suggestions */
+function updateAutocomplete(textarea) {
+  const dropdown = document.getElementById('prompt-autocomplete');
+  const partial = getPartialTag(textarea);
+
+  if (partial.length < 1) {
+    hideAutocomplete();
+    return;
+  }
+
+  const used = getUsedTags(textarea);
+  const lower = partial.toLowerCase();
+
+  const matches = ALL_TAGS.filter(({ tag }) => {
+    if (used.includes(tag.toLowerCase())) return false;
+    return tag.toLowerCase().includes(lower);
+  });
+
+  matches.sort((a, b) => {
+    const aPrefix = a.tag.toLowerCase().startsWith(lower) ? 0 : 1;
+    const bPrefix = b.tag.toLowerCase().startsWith(lower) ? 0 : 1;
+    if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+    return a.tag.localeCompare(b.tag);
+  });
+
+  acFiltered = matches.slice(0, 8);
+
+  if (acFiltered.length === 0) {
+    hideAutocomplete();
+    return;
+  }
+
+  acHighlight = 0;
+  renderAutocomplete(dropdown);
+  dropdown.classList.add('visible');
+  acVisible = true;
+}
+
+/** Render the filtered suggestions into the dropdown */
+function renderAutocomplete(dropdown) {
+  dropdown.innerHTML = acFiltered.map((item, i) => `
+    <div class="ac-item${i === acHighlight ? ' active' : ''}" data-index="${i}">
+      <span class="ac-tag">${item.tag}</span>
+      <span class="ac-category ac-cat-${item.category}">${item.category}</span>
+    </div>
+  `).join('');
+}
+
+/** Hide the autocomplete dropdown */
+function hideAutocomplete() {
+  const dropdown = document.getElementById('prompt-autocomplete');
+  if (dropdown) dropdown.classList.remove('visible');
+  acVisible = false;
+  acFiltered = [];
+}
+
+/** Accept the currently highlighted suggestion */
+function acceptSuggestion(textarea) {
+  if (!acVisible || acFiltered.length === 0) return false;
+
+  const selected = acFiltered[acHighlight];
+  if (!selected) return false;
+
+  const val = textarea.value;
+  const cursorPos = textarea.selectionStart;
+  const beforeCursor = val.substring(0, cursorPos);
+  const afterCursor = val.substring(cursorPos);
+
+  const lastComma = beforeCursor.lastIndexOf(',');
+  const before = lastComma === -1 ? '' : beforeCursor.substring(0, lastComma + 1) + ' ';
+  const newVal = before + selected.tag + ', ' + afterCursor.trimStart();
+
+  textarea.value = newVal;
+  const newPos = before.length + selected.tag.length + 2;
+  textarea.setSelectionRange(newPos, newPos);
+
+  hideAutocomplete();
+  return true;
+}
+
+// ── Clip Library ────────────────────────────────────────────────────────────
 
 /**
  * Fetch all clips from the API and render them as draggable <li> elements.
@@ -79,6 +213,8 @@ export async function refreshClipLibrary() {
     list.appendChild(li);
   });
 }
+
+// ── Options Modal ───────────────────────────────────────────────────────────
 
 /** Show the advanced options modal */
 function showOptionsModal() {
@@ -152,7 +288,9 @@ function showOptionsModal() {
 
   showDialog('Generation Options', html, [
     { label: 'Reset Defaults', action: () => {
+      const mode = advancedOpts.summaryMode;
       Object.assign(advancedOpts, defaultOpts);
+      advancedOpts.summaryMode = mode;
       saveOpts();
       updateSummary();
     }},
@@ -182,6 +320,8 @@ function showOptionsModal() {
     });
   }, 50);
 }
+
+// ── Prompt Help ─────────────────────────────────────────────────────────────
 
 /** Show prompt help dialog */
 function showPromptHelp() {
@@ -236,20 +376,99 @@ function showPromptHelp() {
   ]);
 }
 
-/** Update the options summary text */
+// ── Settings Info Block ─────────────────────────────────────────────────────
+
+/** Render the settings info block */
 function updateSummary() {
-  const el = document.getElementById('gen-opts-summary');
+  const el = document.getElementById('gen-info-block');
   if (!el) return;
 
-  const parts = [];
-  if (advancedOpts.steps !== 100) parts.push(`${advancedOpts.steps} steps`);
-  if (advancedOpts.cfg_scale !== 7.0) parts.push(`CFG ${advancedOpts.cfg_scale}`);
-  if (advancedOpts.sampler_type !== 'dpmpp-3m-sde') parts.push(advancedOpts.sampler_type);
-  if (advancedOpts.seed !== -1) parts.push(`seed ${advancedOpts.seed}`);
-  if (advancedOpts.negative_prompt) parts.push('neg prompt');
+  const mode = advancedOpts.summaryMode || 'simple';
+  const toggleLabel = mode === 'simple' ? '▸ Advanced' : '▾ Simple';
 
-  el.textContent = parts.length > 0 ? parts.join(' · ') : 'defaults';
+  const d = defaultOpts;
+  const o = advancedOpts;
+
+  if (mode === 'simple') {
+    const parts = [];
+    if (o.steps !== d.steps) parts.push(`Steps: <span class="info-val">${o.steps}</span>`);
+    if (o.cfg_scale !== d.cfg_scale) parts.push(`CFG: <span class="info-val">${o.cfg_scale}</span>`);
+    if (o.sampler_type !== d.sampler_type) parts.push(`<span class="info-val">${o.sampler_type}</span>`);
+    if (o.seed !== d.seed) parts.push(`Seed: <span class="info-val">${o.seed}</span>`);
+    if (o.cfg_rescale !== d.cfg_rescale) parts.push(`Rescale: <span class="info-val">${o.cfg_rescale}</span>`);
+    if (o.sigma_min !== d.sigma_min || o.sigma_max !== d.sigma_max) parts.push(`Sigma: <span class="info-val">${o.sigma_min}–${o.sigma_max}</span>`);
+    if (o.negative_prompt) {
+      const neg = o.negative_prompt.length > 30 ? o.negative_prompt.substring(0, 30) + '...' : o.negative_prompt;
+      parts.push(`Neg: <span class="info-val">${neg}</span>`);
+    }
+
+    el.innerHTML = `
+      <div class="info-header">
+        <span class="info-simple">${parts.length > 0 ? parts.join(' &middot; ') : 'Default settings'}</span>
+        <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
+      </div>`;
+  } else {
+    const cls = (key, val) => {
+      if (key === 'seed') return val !== d.seed ? 'info-changed' : '';
+      if (key === 'steps') return val !== d.steps ? 'info-changed' : '';
+      if (key === 'cfg_scale') return val !== d.cfg_scale ? 'info-changed' : '';
+      if (key === 'sampler_type') return val !== d.sampler_type ? 'info-changed' : '';
+      if (key === 'cfg_rescale') return val !== d.cfg_rescale ? 'info-changed' : '';
+      if (key === 'sigma') return (o.sigma_min !== d.sigma_min || o.sigma_max !== d.sigma_max) ? 'info-changed' : '';
+      if (key === 'negative_prompt') return val ? 'info-changed' : '';
+      return '';
+    };
+
+    const seedStr = o.seed === -1 ? 'random' : String(o.seed);
+    const negStr = o.negative_prompt
+      ? (o.negative_prompt.length > 40 ? o.negative_prompt.substring(0, 40) + '...' : o.negative_prompt)
+      : '(none)';
+
+    el.innerHTML = `
+      <div class="info-header">
+        <span style="color:#666;font-size:10px">Settings</span>
+        <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
+      </div>
+      <div class="info-grid">
+        <span>Steps: <span class="info-val ${cls('steps', o.steps)}">${o.steps}</span></span>
+        <span>CFG: <span class="info-val ${cls('cfg_scale', o.cfg_scale)}">${o.cfg_scale}</span></span>
+        <span>Sampler: <span class="info-val ${cls('sampler_type', o.sampler_type)}">${o.sampler_type}</span></span>
+        <span>Seed: <span class="info-val ${cls('seed', o.seed)}">${seedStr}</span></span>
+        <span>Sigma: <span class="info-val ${cls('sigma', null)}">${o.sigma_min}–${o.sigma_max}</span></span>
+        <span>Rescale: <span class="info-val ${cls('cfg_rescale', o.cfg_rescale)}">${o.cfg_rescale}</span></span>
+        <span class="info-neg">Neg: <span class="info-val ${cls('negative_prompt', o.negative_prompt)}">${negStr}</span></span>
+      </div>`;
+  }
+
+  // Wire toggle click
+  const toggleBtn = document.getElementById('info-toggle-btn');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      advancedOpts.summaryMode = mode === 'simple' ? 'advanced' : 'simple';
+      saveOpts();
+      updateSummary();
+    });
+  }
 }
+
+// ── Cross-Module API ────────────────────────────────────────────────────────
+
+/** Get current generation options (shallow copy, excludes lockKey/lockBpm) */
+export function getGenOpts() {
+  const { lockKey, lockBpm, ...opts } = advancedOpts;
+  return { ...opts };
+}
+
+/** Set generation options from external source (project load, autosave restore) */
+export function setGenOpts(opts) {
+  if (!opts || typeof opts !== 'object') return;
+  const { lockKey, lockBpm, ...safeOpts } = opts;
+  Object.assign(advancedOpts, safeOpts);
+  saveOpts();
+  updateSummary();
+}
+
+// ── Generate Panel ──────────────────────────────────────────────────────────
 
 /**
  * Wire up the generate panel UI to the generateClip API.
@@ -274,6 +493,60 @@ export function initGeneratePanel(projectState) {
       document.getElementById('gen-prompt').value = prompt;
     });
   }
+
+  // Autocomplete
+  const promptTextarea = document.getElementById('gen-prompt');
+  const acDropdown = document.getElementById('prompt-autocomplete');
+
+  promptTextarea.addEventListener('input', () => {
+    updateAutocomplete(promptTextarea);
+  });
+
+  promptTextarea.addEventListener('keydown', (e) => {
+    if (!acVisible) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      acHighlight = (acHighlight + 1) % acFiltered.length;
+      renderAutocomplete(acDropdown);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      acHighlight = (acHighlight - 1 + acFiltered.length) % acFiltered.length;
+      renderAutocomplete(acDropdown);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      if (acceptSuggestion(promptTextarea)) {
+        e.preventDefault();
+      }
+    } else if (e.key === 'Escape') {
+      hideAutocomplete();
+    }
+  });
+
+  promptTextarea.addEventListener('blur', () => {
+    acBlurTimeout = setTimeout(() => hideAutocomplete(), 150);
+  });
+
+  promptTextarea.addEventListener('focus', () => {
+    if (acBlurTimeout) clearTimeout(acBlurTimeout);
+  });
+
+  acDropdown.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const item = e.target.closest('.ac-item');
+    if (item) {
+      acHighlight = parseInt(item.dataset.index, 10);
+      acceptSuggestion(promptTextarea);
+      promptTextarea.focus();
+    }
+  });
+
+  acDropdown.addEventListener('mouseover', (e) => {
+    const item = e.target.closest('.ac-item');
+    if (item) {
+      acHighlight = parseInt(item.dataset.index, 10);
+      renderAutocomplete(acDropdown);
+    }
+  });
 
   // Initial summary
   updateSummary();
@@ -321,32 +594,12 @@ export function initGeneratePanel(projectState) {
   });
 }
 
+// ── Random Prompt ───────────────────────────────────────────────────────────
+
 /** Generate a random prompt combining instrument + timbre + optional FX */
 function generateRandomPrompt() {
-  const instruments = [
-    'Synth Lead', 'Synth Bass', 'Rhodes Piano', 'Grand Piano', 'Pluck', 'Pad',
-    'Bell', 'FM Synth', 'Violin', 'Cello', 'Flute', 'Pan Flute', 'Marimba',
-    'Electric Guitar', 'Alto Sax', 'Sub Bass', 'Reese Bass', 'Harp', 'Trumpet',
-    'Kalimba', 'Vibraphone', 'Acoustic Guitar', 'Church Organ', 'Texture',
-    'Digital Piano', 'Supersaw', 'Wavetable Bass', 'Electric Bass', 'Brass',
-    'Saxophone', 'Choir', 'Felt Piano', 'Harpsichord', 'Music Box', 'Glockenspiel',
-  ];
-  const timbres = [
-    'Warm', 'Bright', 'Dark', 'Soft', 'Crisp', 'Rich', 'Airy', 'Thick',
-    'Gritty', 'Smooth', 'Metallic', 'Spacey', 'Vintage', 'Clean', 'Ambient',
-    'Wide', 'Tight', 'Deep', 'Analog', 'Punchy', 'Breathy', 'Glassy', 'Fat',
-    'Hollow', 'Dreamy', 'Sparkly', 'Present', 'Silky', 'Round', 'Snappy',
-  ];
-  const fx = [
-    'Low Reverb', 'Medium Reverb', 'High Reverb', 'Low Delay', 'Medium Delay',
-    'High Delay', 'Low Distortion', 'Medium Distortion', 'Phaser', 'Chorus',
-    '', '', '', '', // weight toward no FX
-  ];
-  const behaviors = [
-    'Melody', 'Chord Progression', 'Arp', 'Bassline', 'Rolling', 'Staccato',
-    'Slow Speed', 'Medium Speed', 'Fast Speed', 'Simple', 'Complex',
-    '', '', '', // weight toward no behavior
-  ];
+  const fx = [...TAG_DICTIONARY.fx, '', '', '', ''];
+  const behaviors = [...TAG_DICTIONARY.behavior, '', '', ''];
 
   const pick = (arr, n) => {
     const shuffled = [...arr].sort(() => Math.random() - 0.5);
@@ -354,8 +607,8 @@ function generateRandomPrompt() {
   };
 
   const parts = [
-    ...pick(instruments, 1),
-    ...pick(timbres, 2 + Math.floor(Math.random() * 2)),
+    ...pick(TAG_DICTIONARY.instrument, 1),
+    ...pick(TAG_DICTIONARY.timbre, 2 + Math.floor(Math.random() * 2)),
     ...pick(fx, 1),
     ...pick(behaviors, 1),
   ];

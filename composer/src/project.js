@@ -1,5 +1,6 @@
 import { saveProject, loadProject, listProjects, exportMix } from './api.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
+import { getGenOpts, setGenOpts } from './sidebar.js';
 
 /**
  * Prompt user for a project name, then POST to /api/project/{name}.
@@ -9,7 +10,7 @@ export async function saveProjectUI(projectState) {
   if (!name || !name.trim()) return;
 
   try {
-    await saveProject(name.trim(), projectState);
+    await saveProject(name.trim(), { ...projectState, generationOpts: getGenOpts() });
     toast(`Project "${name.trim()}" saved.`, 'success');
   } catch (err) {
     toast(`Failed to save project: ${err.message}`, 'error');
@@ -63,6 +64,11 @@ export async function loadProjectUI(projectState) {
 
   const masterVol = document.getElementById('input-master-vol');
   if (masterVol && projectState.masterVolume != null) masterVol.value = projectState.masterVolume;
+
+  // Restore generation options if present
+  if (loaded.generationOpts) {
+    setGenOpts(loaded.generationOpts);
+  }
 
   toast(`Project "${selected}" loaded.`, 'success');
 }
