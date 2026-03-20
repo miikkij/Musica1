@@ -697,7 +697,7 @@ select:focus {
   color: var(--text);
 }
 
-.dialog-input {
+.dialog-box .dialog-input {
   width: 100%;
   padding: 8px 10px;
   background: var(--input-bg);
