@@ -182,3 +182,6 @@ projects/
 
 # Musica1 analysis / peaks caches (Session 3)
 .musica1_cache/
+
+# Claude Code agent worktrees
+.claude/worktrees/
