@@ -25,7 +25,7 @@ Musica1/
 │   │   │   ├── events.py            # GET /api/events (SSE)
 │   │   │   ├── jobs.py              # GET /api/jobs, GET /api/jobs/{id}, POST /api/jobs/{id}/cancel
 │   │   │   ├── generate.py          # GET /api/generators, POST /api/generate (-> job)
-│   │   │   ├── analyze.py           # POST /api/analyze (inline < 30 s, else a job)
+│   │   │   ├── analyze.py           # POST /api/analyze (inline < 30 s, else a job), POST /api/analyze/override (manual key)
 │   │   │   ├── bpm.py               # POST /api/bpm: thin wrapper over analysis (old shape)
 │   │   │   ├── stems.py             # GET /api/stems/presets, POST /api/stems (-> GPU job)
 │   │   │   ├── stretch.py           # POST /api/stretch: time-stretch / transpose (Signalsmith)
@@ -67,7 +67,11 @@ Musica1/
 │   │   │   ├── transport.js         # PlaybackClock (loop wraps), metronome, structureSignature
 │   │   │   ├── peaks.js             # Multi-resolution min/max waveform peaks
 │   │   │   ├── peak-codec.js        # Decode server int8 peaks into levels
-│   │   │   ├── musickey.js          # Key parse/format/compatibility, projectKey, badge model
+│   │   │   ├── musickey.js          # Key parse/format/spelling/compatibility, projectKey, badge model, key dialog choices
+│   │   │   ├── clipname.js          # displayName(filename, meta) / fullName(filename): short clip names
+│   │   │   ├── libraryfilter.js     # Library search + folder/tempo/key chips, persisted filter state
+│   │   │   ├── sidebarlayout.js     # Sidebar width limits, drag/keyboard resize, persisted prefs
+│   │   │   ├── genresults.js        # Generate panel results, re-run requests (same/new seed)
 │   │   │   ├── derived.js           # Re-render plans for stretched/transposed clips (derivedFrom)
 │   │   │   ├── genform.js           # Generate panel form: modes, schema fields, request, tempo mismatch
 │   │   │   ├── genhistory.js        # Generation history, variation groups, clip meta for drags
@@ -85,13 +89,14 @@ Musica1/
 │   │   │   └── peaks-source.js      # Pluggable waveform peaks source (server, local fallback)
 │   │   ├── view/waveform.js         # Cached waveform bitmaps per clip pass and zoom
 │   │   ├── features/
-│   │   │   ├── generate/            # Generate panel: panel.js (form/jobs/history), state.js, audition.js
+│   │   │   ├── generate/            # Generate panel: panel.js (form/jobs/history), results.js, state.js, audition.js
+│   │   │   ├── library/             # Clip library (library.js), preview(.js, -ui.js), drag.js, exclusive.js, sidebar-layout.js
 │   │   │   ├── region-ai.js         # Timeline AI actions (context menu) -> jobs -> placeGeneratedClip
 │   │   │   ├── events.js            # The one shared EventSource (reconnects with backoff)
 │   │   │   ├── jobs.js              # Jobs panel (progress, cancel) + trackJob(job) -> Promise<result>
 │   │   │   ├── audio-tools.js       # BPM/key badges; Analyze, Match tempo, Transpose, Split to stems
 │   │   │   └── peaks.js             # Plugs GET .../peaks into peaks-source
-│   │   ├── sidebar.js               # Prompt tools (autocomplete, guide, Options) + clip library
+│   │   ├── sidebar.js               # Prompt tools (autocomplete, guide, Options); re-exports the library API
 │   │   ├── minimap.js               # Overview strip with draggable viewport
 │   │   ├── toolbar.js               # Mode buttons, zoom, undo/redo buttons
 │   │   ├── context-menu.js          # Right-click menu (clip / track-header / timeline items)
@@ -135,6 +140,14 @@ Musica1/
 - **Playback** (`audio/player.js`) is a lookahead scheduler (25 ms timer, 100 ms window) driven by `PlaybackClock`. Loop wraps are window boundaries, so looping is seamless. Mixer edits apply live via `setTargetAtTime`. Structural edits while playing (clips, loop region, tempo) reschedule from the heard position. Graph: source → clip gain → automation gain → track gain (volume × mute/solo) → StereoPanner → master, i.e. contract 2, the same law as export.
 - **Rendering:** two stacked canvases. `#timeline-canvas` is static and redrawn only on change through `requestDraw()`. `#timeline-overlay` (playhead) is the only layer repainted during playback. Waveforms are cached bitmaps per (clip pass, zoom) from multi-resolution peaks. `audio/peaks-source.setPeaksProvider()` can plug in server-side peaks.
 - **Clip URLs:** use `clipPathUrl()` from `audio/buffers.js` (encodes each path segment, keeps `/`).
+- **Library & sidebar** (`features/library/`):
+  - Rows show `displayName()` (`model/clipname.js`: cleaned prompt, else the file name without timestamp/hash/seed/metadata, max 5 words); the full file name, folder, duration and BPM/key are in the row tooltip. Rows carry `data-filename` (e2e selectors use it). Timeline labels may import the same `displayName`.
+  - Search (name, file name, folder, prompt; all words must match) and chips (folder, Fits tempo ±0.5 BPM or half/double, Fits key = same pitch set) live in `model/libraryfilter.js`; the state persists in `localStorage.composer_library_filter`.
+  - Preview (`preview.js`): one clip at a time on its own GainNode (0.8) on the shared AudioContext straight to the destination (the mixer graph only exists while the transport plays). Starting another preview or an Audition (`exclusive.js` slot), dragging a clip, or timeline Play stops it. Loop toggle: `composer_preview_loop`.
+  - Every sidebar drag (library rows, Generate results) goes through `drag.js` (`clipPayload`, `attachClipDrag`), so the timeline gets the same payload.
+  - Sidebar width 220-440 px (default 280), collapsed with Ctrl+B / the « button: `localStorage.composer_sidebar`. The timeline follows through its ResizeObserver.
+  - Key badges use conventional spelling (`shortKey`/`spellKey`). Clicking one (library, timeline clip, or the clip menu's Set Key...) posts `POST /api/analyze/override {filename, key, scale}` (key null = back to detection). Overrides live in `<cache>/analysis/overrides.json` keyed by clip path; the clip list reports `meta.keySource: "manual"`, `POST /api/analyze` `key_source: "manual"` + `detected_key`. Timeline clips of the file get the key in one commit.
+  - Generate results (`generate/results.js`): the last 6 finished jobs under the Generate button; history entries keep the `request` body so "Again (same seed)" / "New seed" can re-submit it.
 - **No circular imports** — backend config lives in `composer/server/config.py`, not `app.py`. All routes import from config, never from app
 - **Gradio `/generate` API (upstream v1.4): 25 inputs, mapped by name, never by hand-kept position.** Upstream wraps `generate_cond` in `*args`, so `view_api()` only shows `param_0..param_24`. `gradio_proxy.parse_schema()` maps each input real name → component label → known layout position (v1.4 has 25 inputs, legacy 17), and refuses to call if anything stays unresolved. Canonical order: `prompt, negative_prompt, bars, bpm, note, scale, sample_type_loop, sample_type_oneshot, oneshot_note_name, oneshot_octave, wetdry_dry, wetdry_wet, cfg_scale, steps, preview_every, seed, sampler_type, sigma_min, sigma_max, cfg_rescale, init_audio_checkbox, init_audio_input, init_noise_level, generate_midi, generate_spectrogram`. Gotchas: bars/BPM dropdowns validate **ints** even though the schema says strings, and BPM must be one of the model's choices (100/110/120/128/130/140/150 for Foundation-1); the octave dropdown really uses strings; `steps` must stay an int (a float crashes k-diffusion). The MIDI output comes back as `None` via the API, so the proxy finds the `<stem>_basic_pitch.mid` sibling on disk. A snapshot of the real schema lives in `composer/tests/fixtures/`.
 - **Foundation-1.2 (verified 2026-10-09 on the HF API, repo sha `7b10fbbb`, upstream `43dcbb4`):** `Foundation-1.2-Samples.safetensors` and `Foundation-1.2-Keybeds.safetensors` (2.43 GB each) live in the same `RoyalCities/Foundation-1` repo as `Foundation_1.safetensors` and share its `model_config.json`, so `config.json` `hffs` needs no new entry. Upstream's downloader always fetches the whole repo (all three, ~7.3 GB); to get one file use `hf_hub_download("RoyalCities/Foundation-1", "Foundation-1.2-Samples.safetensors", local_dir="models/RoyalCities-Foundation-1")`. The model dropdown lists every checkpoint under `models/` and auto-loads a name matching `foundation…1.2…samples` first. Keybed behaviour is chosen by file name (`keybed` in the name), so don't rename the files. Same BPM/bars choices as Foundation-1.
@@ -346,6 +359,8 @@ git push origin main     # push to our repo
 - ACE-Step turbo + base + Gradio don't all fit fully resident on one 24 GB GPU when other apps also use VRAM: `start_ace_step.bat` defaults to `ACESTEP_OFFLOAD_TO_CPU=true`; `ACE_STEP_NO_BASE=1` skips the base model (no Add Part / Extract)
 - ACE-Step lego/extract output quality, and how well repaint/extend seams fit musically, have only been checked by ear. Regenerated regions are placed with hard edges (no crossfade)
 - Generation meta (prompt, seed, match-tempo source) is attached to library drags only for clips generated in this browser (`localStorage.composer_gen_history`). The MIDI path comes from the backend, so everyone gets it
+- "Again (same seed)" needs a known seed: RC Gradio loops/one-shots generated with seed -1 don't report the seed Gradio picked, so only "New seed" is offered for them (variations pick and report their seeds)
+- A manual key correction is stored server-side, but undoing the timeline commit doesn't remove the server override (use "Auto" in the key dialog)
 - Projects and autosaves saved before the key became optional usually store `keyNote: "C"`, so they keep C minor (and its tints) until the key is set to "–"
 - Export approximates the browser's mixed mono/stereo up-mix by clip spans; the browser decides per 128-frame render quantum, so the first/last milliseconds of an overlap can differ slightly
 - Stable Audio 3 isn't wired in (gated weights; see `docs/superpowers/specs/2026-10-09-sa3-feasibility.md`)
