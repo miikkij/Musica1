@@ -1,8 +1,8 @@
 {
-  "name": "composer",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "musica1-composer",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Musica1 Composer: browser-based multi-track DAW frontend",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -11,9 +11,7 @@
     "test:watch": "vitest",
     "e2e": "playwright test"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.12"

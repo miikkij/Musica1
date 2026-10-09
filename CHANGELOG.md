@@ -6,6 +6,13 @@ Changes in this fork, on top of the upstream releases listed further down.
 
 ## [Unreleased]
 
+### Dependencies and docs
+#### Changed
+- Security upgrades: pip-audit on the lock went from 24 vulnerable packages to 4 (fastapi 0.143 / starlette 1.7, gradio 6.30, transformers 5.18, scipy 1.11, sentencepiece 0.2, aiohttp, pillow, tornado, urllib3, …). Verified with a live Foundation-1.2 generation through the Composer.
+- `transformers` is capped below 5.19, which needs torch 2.6.
+- README rewritten around the Composer, with screenshots, requirements, a configuration reference, troubleshooting and a development section.
+- `composer/package.json`: private package metadata (name, version, license).
+
 ### Composer core (Session 2)
 #### Added
 - Project format v2: Save/Load and autosave store the whole timeline (tracks, clips, automation, mixer, loop region, time signature); v1 files and autosaves migrate; unknown keys are preserved.

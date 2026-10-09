@@ -1,15 +1,42 @@
-
 # 🎵 Musica1
 
-**AI-powered music composition suite** — generate audio clips with text prompts and arrange them into full songs using a built-in multi-track DAW. Everything runs locally on your own computer.
+**A local AI music studio.** Generate loops, one-shots and full songs from text prompts, then arrange, mix and export them in a browser-based multi-track DAW. Everything runs on your own computer: no cloud APIs, no accounts.
 
-> **🤖 Built with Claude** — This project is an experiment in AI-accelerated development. The entire multi-track composer, Canvas DAW engine, backend APIs, and frontend were designed and implemented in collaboration with [Claude Code](https://claude.ai/claude-code) (Anthropic's coding agent). The idea: explore what it looks like to build a local-first, AI-powered music creation tool at full speed — from concept to working software — using AI models that run on your own hardware, no cloud APIs needed.
+![Musica1 Composer: a six-track arrangement with waveforms, BPM/key badges, a volume automation lane and a loop region](docs/images/composer.png)
 
-Based on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stable-audio-tools) (fork of Stability AI's Stable Audio Tools) with a custom **multi-track composer** for arranging AI-generated clips into compositions.
+Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stable-audio-tools) (RoyalCities' fork of Stability AI's Stable Audio Tools) and adds the **Composer**: a canvas DAW with a generation hub, timeline AI actions and audio analysis tools.
+
+> **🤖 Built with Claude.** Musica1 is an experiment in AI-accelerated development: the Composer, its DAW engine, the backend and the tests were designed and written together with [Claude Code](https://claude.com/claude-code).
 
 ---
 
-## 🚀 Get Started in 3 Steps
+## ✨ Highlights
+
+- **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, loop region, metronome and count-in.
+- **Generation hub.** Generate loops, one-shots, variations and full songs from inside the Composer as background jobs with progress and cancel. Generators: [Foundation-1.2](https://huggingface.co/RoyalCities/Foundation-1) via the Gradio app, and optionally [ACE-Step 1.5](https://github.com/ACE-Step/ACE-Step-1.5).
+- **Timeline AI.** Regenerate a region, extend a clip, add a part over a region, extract an instrument, draft a whole song.
+- **Audio tools.** BPM, key and loudness analysis shown as badges, Match Project Tempo and Transpose (Signalsmith Stretch), Split to Stems (Demucs).
+- **Mastered export.** WAV or MP3 with an optional loudness target (−14 / −16 / −9 LUFS) and a true-peak limiter. Hot mixes are limited, never clipped.
+- **Everything from upstream.** Prompt builders, BPM/bar and key conditioning, automatic MIDI conversion, keybed instruments for DecentSampler/SFZ, batch generation.
+
+| Clip menu: AI actions and audio tools | Generate panel (ACE-Step, full song) | Export with loudness target |
+|:---:|:---:|:---:|
+| <img src="docs/images/context-menu.png" alt="Clip context menu with AI actions, analysis, match tempo, transpose and split to stems" width="280"> | <img src="docs/images/generate-panel.png" alt="Generate panel with generator and mode selectors, prompt and lyrics" width="220"> | <img src="docs/images/export-loudness.png" alt="Export dialog with loudness targets" width="340"> |
+
+---
+
+## 🖥️ Requirements
+
+| | Minimum | Notes |
+|---|---|---|
+| **OS** | Windows 10/11, Linux, macOS | Developed and tested on Windows 11 + NVIDIA. macOS (Apple Silicon) and Linux are supported by upstream; the Composer is not regularly tested there |
+| **GPU** | NVIDIA with 8 GB VRAM | Foundation-1.2 needs about 7 GB. CPU and Apple MPS work, but slowly. ACE-Step adds roughly 5–10 GB (idle models can be kept in system RAM) |
+| **Disk** | ~15 GB | Python environment ~6 GB, a few GB per model. ACE-Step models add ~15 GB |
+| **Software** | Node.js 22.12+, Git | Python 3.10 is installed for you by [uv](https://docs.astral.sh/uv/). FFmpeg is needed only for MP3 export |
+
+---
+
+## 🚀 Get started in 3 steps
 
 ### 1. Clone the repo
 
@@ -23,299 +50,73 @@ cd Musica1
 | Platform | Command |
 |----------|---------|
 | **Windows** | Double-click `setup.bat` |
-| **macOS** | `chmod +x setup.sh && ./setup.sh` |
-| **Linux** | `chmod +x setup.sh && ./setup.sh` |
+| **macOS / Linux** | `chmod +x setup.sh && ./setup.sh` |
 
-The setup script checks your system and installs everything automatically:
-- **Python** — any Python 3 runs the setup script; uv installs Python 3.10 for Musica1 itself
-- **uv** — a fast package manager that sets up the Python environment
-- **Node.js** — needed to build the Composer's browser interface
-- **GPU/CUDA** — detects your graphics card for fast audio generation (works without one too, just slower)
-- **Python packages** — all the AI/audio libraries (PyTorch, librosa, etc.)
-- **Composer frontend** — builds the DAW browser app
-
-If something is missing, the script tells you exactly what to install and where to get it.
+The script checks your system and installs everything: uv and Python 3.10, the Python packages (with CUDA PyTorch on NVIDIA machines), and the Composer frontend. If something is missing, it tells you exactly what to install and where to get it.
 
 ### 3. Start Musica1
 
-**Windows:** Double-click `start.bat`
+**Windows:** double-click `start.bat`. It starts both apps, rebuilds the frontend when its sources changed, and waits until both are up.
 
 **macOS / Linux:**
 ```bash
-# Terminal 1 — AI Audio Generator
-uv run python run_gradio.py
-
-# Terminal 2 — Multi-Track Composer
-uv run python -m composer.server.app
+uv run python run_gradio.py              # terminal 1: audio generator (port 7860)
+uv run python -m composer.server.app     # terminal 2: Composer (port 8000)
 ```
 
-Then open in your browser:
-- **http://localhost:7860** — Audio Generator (create clips from text prompts)
-- **http://localhost:8000** — Multi-Track Composer (arrange clips into songs)
+Then open:
+- **http://localhost:8000**: the Composer (start here)
+- **http://localhost:7860**: the Gradio generator with the upstream tools (keybeds, batch generation, model downloader)
 
-> **First time?** The generator will show a model downloader. Download **RoyalCities/Foundation-1** (recommended) and restart the app. After that, you can generate audio from text descriptions like *"Rhodes Piano, Warm, Rich, Chord Progression, Medium Reverb"*.
+> **First run?** The Gradio app opens a model downloader. Download **RoyalCities/Foundation-1** and restart it. Then try a prompt like *"Rhodes Piano, Warm, Rich, Chord Progression, Medium Reverb"*.
 
 ---
 
-## What's New in Musica1
-
-- **Multi-Track Composer** — browser-based DAW: canvas timeline, multi-clip tracks, undo/redo, live mixer, loop region, metronome
-- **Generation hub** — generate loops, one-shots, variations and (with ACE-Step) full songs from the Composer as background jobs
-- **Timeline AI** — regenerate a region, extend a clip, add a part over a region, extract an instrument
-- **Audio tools** — BPM/key analysis with badges, match tempo, transpose, stem separation
-- **Export** — WAV/MP3 with an optional loudness target (LUFS) and true-peak limiter
-- See [Multi-Track Composer](#multi-track-composer) for the full list and [CHANGELOG.md](CHANGELOG.md) for the history
-
-## Upstream Features
-
-This repo inherits all features from RC Stable Audio Tools:
-
-- **Dynamic Model Loading**: Enables dynamic model swaps of the base model and any future community finetune releases.
-
-<p align="center">
-  <img src="https://i.imgur.com/kB8CQ3J.gif" alt="Model Loader Gif" width="50%">
-</p>
-
-
-- **Random Prompt Button**: A one-click Random Prompt button tied directly onto the loaded models metadata.
-
-<p align="center">
-  <img src="https://i.imgur.com/fNEE8cR.gif" alt="Random Prompt Button Gif" width="95%">
-</p>
-
-
-- **BPM & Bar Selector**: BPM & Bar settings tied to the model's timing conditioning, which will auto-fill any prompt with the needed BPM/Bar info. You can also lock or unlock the BPM if you wish to randomize this as well with the Random Prompt button.
-
-<p align="center">
-  <img src="https://i.imgur.com/hcedPl5.png" alt="BPM and Bar Example Gif" width="50%">
-</p>
-
-- **Key Signature Locking**: Key signature is now tied to UI and can be locked or unlocked with the random prompt button.
-
-<p align="center">
-  <img src="https://i.imgur.com/7IXXDSZ.jpeg" alt="Key Signature Image" width="50%">
-</p>
-
-- **Automatic Sample to MIDI Converter**: The fork will automatically convert all generated samples to .MID format, enabling users to have an infinite source of MIDI.
-
-<p align="center">
-  <img src="https://i.imgur.com/R9ipGiq.gif" alt="Midi Converter Example Gif" width="50%">
-</p>
-
-- **Automatic Sample Trimming**: The fork will automatically trim all generated samples to the exact length desired for easier importing into DAWs.
-
-<p align="center">
-  <img src="https://i.imgur.com/ApH5SOM.gif" alt="Midi Converter Example Gif" width="75%">
-</p>
-
-### Upstream v1.4 features
-
-Synced from RC Stable Audio Tools v1.4 (September 2026):
-
-- **Model-Specific Prompt Builders**: Supported models can expose their own prompt-building controls and vocabularies. Random Prompt generation is synchronized with the builder controls so generated ideas can be adjusted manually afterward.
-
-- **One-Shot Generation**: A dedicated One Shot mode is available for generating individual sounds and samples. One Shot generation works best with models trained for one-shot support.
-
-- **Keybed Generation & Export**: Generate pitch-consistent keybeds across a playable range and export completed instruments to **DecentSampler** or **SFZ**. *Instrument Generation must be used with models trained for keybed support.*
-
-- **Layered Keybeds**: Build multi-layer instruments from up to three generated keybeds, with independent layer controls and shared global effects.
-
-- **Batch Generation**: Generate multiple loops or one-shots in a single run while using the same shared model runtime and prompt-building workflow as the main Generation interface.
-
-New WAVs are saved into subfolders of `generations/` (`Loops/`, `One_Shots/`, `Batch_Generation/`); the Composer's clip library lists them all.
-
-## 🔧 Manual Installation (if you prefer doing it yourself)
-
-### 📥 Clone the Repository
-
-```bash
-git clone https://github.com/miikkij/Musica1.git
-cd Musica1
-```
-
-### 🔧 Setup the Environment
-
-Musica1 runs on **Python 3.10**. Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`, and are installed with [uv](https://docs.astral.sh/uv/):
-
-```bash
-uv venv --python 3.10 .venv   # uv downloads Python 3.10 if needed
-uv sync                       # installs exactly what uv.lock pins
-```
-
-On Windows and Linux the lock uses the **CUDA 12.1** builds of `torch 2.5.1`, `torchaudio` and `torchvision` from the PyTorch index, so no separate CUDA reinstall step is needed. macOS gets the regular PyPI builds (MPS/CPU).
-
-Optional extra: `uv sync --extra audio-ml` adds stem separation (Demucs), neural beat tracking (beat_this) and high-quality stretch (Signalsmith). Without it, BPM/key analysis and stretching fall back to librosa; only stem separation is unavailable. Extra generators such as ACE-Step run as separate services (see *Optional generators*). Dev tools such as pytest are in the default `dev` group.
-
-### 🧪 Optional (Windows / Linux): INT4 / Low-VRAM Mode (TorchAO)
-
-This fork supports **optional** INT4 weight-only inference via TorchAO.  
-It can reduce VRAM usage further, but it can be **very slow on Windows** because Triton fast-kernels are usually unavailable (falls back to slower paths). 
-
-To enable the INT4 toggle in the UI:
-
-**Windows (recommended, pinned):**
-```bash
-uv pip install torchao==0.12.0
-```
-
-**Linux:**
-```bash
-uv pip install torchao
-```
-
-⚠️ On Linux, using the unpinned version may require some tweaking depending on your CUDA, PyTorch, and driver versions. 
-
-If TorchAO isn’t installed or compatible with your environment, the INT4 toggle will remain hidden/disabled.
-
-Note: a plain `uv sync` removes packages that aren't in `uv.lock`. After installing TorchAO this way, use `uv sync --inexact` to keep it.
-
-## ⚙️ Configuration
-
-A sample `config.json` is included in the root directory. Customize it to specify directories for custom models and outputs (.wav and .mid files will be stored here):
-
-```json
-{
-    "model_directory": "models",
-    "output_directory": "generations"
-}
-```
-
-## 🖥️ Usage
-
-### 🎚️ Running the Gradio Interface
-
-Start the Gradio interface using a batch file or directly from the command line:
-
-#### Batch file example
-
-```batch
-@echo off
-cd /d path-to-Musica1
-uv run python run_gradio.py --model-config models/path-to-config/example_config.json --ckpt-path models/path-to-config/example.ckpt
-pause
-```
-
-#### Basic command line example
-
-You can launch the web UI by simply calling:
-
-```bash
-uv run python run_gradio.py
-```
-
-This will start the gradio UI. If you're running for the first time, it will launch a model downloader interface, where you can initialize the app by downloading your first model. After downloading, you will need to restart the app to get the full UI.
-
-When you run the app AFTER downloading a model, the full UI will launch.
-
-
-#### Custom command line example
-
-You can also launch the app with custom flags:
-
-```bash
-uv run python run_gradio.py --model-config models/path-to-config/example_config.json --ckpt-path models/path-to-config/example.ckpt
-```
-
-### 🎶 Generating Audio and MIDI
-
-Input prompts in the Gradio interface to generate audio and MIDI files, which will be saved as specified in `config.json`.
-
-The interface includes Bar/BPM conditioning, MIDI display + conversion, Dynamic Model Loading, model-specific prompt builders, One Shot generation, Keybed generation/export, Layered Keybeds, and Batch Generation.
-
-Models must be stored inside their own sub folder along with their accompanying config files. i.e. A single finetune could have multiple checkpoints. All related checkpoints could go inside of the same "model1" subfolder but its important their associated config file is included within the same folder as the checkpoint itself.
-
-To switch models simply pick the model you want to load using the drop down and pick "Load Model". 
-
-### 🤗 Downloading models from HuggingFace
-
-![hffs.gif](hffs.gif)
-
-When you launch with `uv run python run_gradio.py`, it will:
-
-1. First check if the `models` folder contains a downloaded model.
-2. If a model is available, it will launch the full UI with a checkpoint loaded.
-3. If the models folder is empty, it will launch the Hugging Face model downloader, where you can select from the preset models or enter a Hugging Face repo ID manually. After downloading a model, restart the app to launch the full UI.
-4. To customize the preset models shown in the downloader dropdown, edit the `config.json` file and add entries to the `hffs[0].options` array.
-
-The downloader keeps the files needed to run the model, such as checkpoints, configuration files, README files, and licenses, while avoiding unnecessary repository assets.
-
-## Multi-Track Composer
-
-A built-in browser-based DAW for arranging AI-generated audio clips into full compositions.
-
-### Quick Start
-
-Double-click `start.bat` to launch both the Gradio generator and the Composer. Or run them separately:
-
-```bash
-# Terminal 1: Audio generator
-uv run python run_gradio.py
-
-# Terminal 2: Composer
-uv run python -m composer.server.app
-```
-
-Then open http://localhost:8000 in your browser.
-
-### Setup (first time only)
-
-The composer frontend needs Node.js 22.12+ and is built once (`start.bat` does this for you and rebuilds when the sources change):
-
-```bash
-cd composer
-npm ci
-npm run build
-```
-
-The backend dependencies (FastAPI, uvicorn, …) are part of `uv sync`.
-
-### How it works
-
-1. **Generate clips** in the Gradio UI (port 7860, "Send to Composer") or in the Composer's Generate panel
-2. **Drag clips** from the clip library onto the timeline (below the last track = new track)
-3. **Arrange** — move clips (also between tracks), loop-extend by dragging the right edge, mix with volume/pan/mute/solo
-4. **Play** with Space; loop a region drawn in Select mode; metronome with `M`
-5. **Right-click** a clip for loop, duplicate, mute, analysis, tempo/key and AI actions
-6. **Undo** anything with Ctrl+Z
-7. **Export** the mix (WAV/MP3, optional loudness target); **Save/Load** projects (also auto-saved in the browser)
+## 🎛️ Using the Composer
+
+1. **Generate** clips in the Composer's Generate panel, or in the Gradio app and press *Send to Composer*.
+2. **Drag** clips from the library onto the timeline. Drop below the last track to create a new one.
+3. **Arrange.** Move clips (also between tracks), drag a clip's right edge to loop it, mix with volume, pan, mute and solo, open a track's automation lane with **▸ Auto**.
+4. **Play** with Space. Draw a loop region in Select mode (`3`) and toggle looping with `L`. `M` toggles the metronome.
+5. **Right-click** a clip for duplicate, loop, mute, analysis, tempo and key tools, stems and AI actions.
+6. **Undo** anything with Ctrl+Z.
+7. **Export** the mix as WAV or MP3, and **Save/Load** projects. Work is also auto-saved in the browser.
 
 ### Features
 
 **Timeline and editing**
-- **Canvas timeline** — multi-clip tracks, waveforms (server-side peaks, cached), bar/beat grid, minimap, vertical and horizontal scrolling, zoom
-- **Three modes** — Cursor (seek), Move (drag clips), Select (draw the loop region), keys 1/2/3
-- **Clip looping** — drag the right edge, or Loop x2 / x4 / Loop to Fill from the clip menu
-- **BPM snap** — clips snap to bars when moving (toolbar toggle)
-- **Undo/redo** — every document edit, up to 200 steps (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, toolbar)
-- **Per-clip mute** — mute one clip from its menu; muted clips are dimmed and skipped in playback and export
-- **Volume automation** — per-track lanes with draggable points
-- **Missing audio** — clips whose file is gone stay as red placeholders and are saved unchanged
+- **Canvas timeline**: multi-clip tracks, waveforms (server-side peaks, cached), bar/beat grid, minimap, vertical and horizontal scrolling, zoom
+- **Three modes**: Cursor (seek), Move (drag clips), Select (draw the loop region), keys `1` / `2` / `3`
+- **Clip looping**: drag the right edge, or Loop x2 / x4 / Loop to Fill from the clip menu
+- **BPM snap**: clips snap to bars while moving (toolbar toggle)
+- **Undo/redo**: every document edit, up to 200 steps
+- **Per-clip mute**: muted clips are dimmed and skipped in playback and export
+- **Volume automation**: per-track lanes with draggable points
+- **Missing audio**: clips whose file is gone stay as red placeholders and are saved unchanged
 
 **Mixer and transport**
-- **Live mixer** — track volume, pan, mute/solo and master, applied during playback
-- **Loop region** — draw it in Select mode, drag its edges on the ruler, `L` toggles looping
-- **Metronome** — `M`, accented downbeat, optional one-bar count-in, any time signature
+- **Live mixer**: track volume, pan, mute/solo and master, applied while playing
+- **Loop region**: draw it in Select mode, drag its edges on the ruler, `L` toggles looping
+- **Metronome**: accented downbeat, optional one-bar count-in, any time signature
 - **Auto-stop** at the end of the arrangement
 
 **Generation**
-- **Generate panel** — choose the generator and mode (Loop, One-shot, Variations ×N, Full song); the form follows the generator's parameters; progress with queue position, Cancel and a list of recent generations
+- **Generate panel**: pick the generator and mode (Loop, One-shot, Variations ×N, Full song). The form follows the generator's parameters. Progress shows the queue position, with Cancel and a list of recent generations
 - **Variations** land as a group in the library; **Audition** plays the takes one after another
-- **Match tempo** — Foundation-1 only knows 100/110/120/128/130/140/150 BPM; for other project tempos the panel offers to generate at the nearest one and stretch to yours
-- **Timeline AI actions** (ACE-Step) — Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft
+- **Match tempo**: Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the panel offers to generate at the nearest one and stretch the result to yours
+- **Timeline AI actions** (ACE-Step): Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft. Each is a single undo step
 - **Sampler options, prompt guide, random prompt, tag autocomplete**
-- **Send to Composer** — button in the Gradio UI announces a clip to the open Composer
 
 **Audio tools**
-- **Analysis** — BPM (beat_this, librosa fallback), key and loudness per clip, shown as badges that turn amber when they clash with the project tempo or key (the project key is optional)
-- **Match Project Tempo / Transpose** — high-quality Signalsmith stretch, always re-rendered from the original file
-- **Split to Stems** — Demucs (vocals, 4 or 6 stems) onto new tracks, source muted
-- **Export** — WAV or MP3, optional loudness target (-14/-16/-9 LUFS) with a true-peak limiter; mixes over 0 dBFS are limited, never clipped
+- **Analysis**: BPM (beat_this, librosa fallback), key and loudness per clip, shown as badges that turn amber when they clash with the project tempo or key. The project key is optional
+- **Match Project Tempo / Transpose**: Signalsmith Stretch, always re-rendered from the original file
+- **Split to Stems**: Demucs (vocals, 4 or 6 stems) onto new aligned tracks, with the source track muted
+- **Export**: WAV or MP3, optional loudness target with a true-peak limiter at −1 dBTP
 
 **Project**
-- **Save/Load** as JSON (format v2, older files migrate), autosave in the browser, New Project
-- **Dark theme** consistent with the Gradio UI
+- **Save/Load** as JSON (format v2; older files are migrated), browser autosave, New Project
 
-### Keyboard Shortcuts
+### Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
@@ -328,59 +129,66 @@ The backend dependencies (FastAPI, uvicorn, …) are part of `uv sync`.
 | D | Duplicate the selected clip |
 | L | Loop on/off |
 | M | Metronome on/off |
-| + / = | Zoom in |
-| - | Zoom out |
+| + / = and - | Zoom in / out |
 | Escape | Clear the automation selection, close menus and dialogs |
 | Ctrl+S | Save project |
 | H | Help dialog |
 | Wheel / Shift+wheel / Ctrl+wheel | Scroll tracks / scroll the timeline / zoom |
 
-### Architecture
-
-```
-Browser
-├── Gradio UI (port 7860) ── "Send to Composer" ──┐
-└── Composer App (port 8000)                       │
-    ├── Canvas timeline + Web Audio player         │
-    └── FastAPI backend ◄──────────────────────────┘
-        ├── /api/events          (server-sent events: clips, job progress)
-        ├── /api/jobs            (background jobs: list, status, cancel)
-        ├── /api/generators      (available generators + capabilities)
-        ├── /api/generate        (start a generation job: Gradio or ACE-Step)
-        ├── /api/clips           (list/serve WAVs, Send to Composer notify)
-        ├── /api/clips/…/peaks   (waveform peaks)
-        ├── /api/analyze         (BPM, beats, key, loudness)
-        ├── /api/bpm             (BPM only, older shape)
-        ├── /api/stretch         (time-stretch / transpose)
-        ├── /api/stems           (stem separation job)
-        ├── /api/loop            (render a clip repeated)
-        ├── /api/project         (save/load)
-        └── /api/export          (mix to WAV/MP3, loudness target)
-```
-
-### Syncing with Upstream
-
-This repo tracks [RoyalCities/RC-stable-audio-tools](https://github.com/RoyalCities/RC-stable-audio-tools) as `upstream`:
-
-```bash
-git pull upstream main   # fetch latest changes from RC Stable Audio Tools
-```
-
 ---
 
-## Optional generators
+## 🤖 Generators
 
-The Composer talks to generation backends over HTTP and shows only what is installed and running. A backend that isn't reachable is listed but disabled, and its tooltip says why. Generators run as **separate services in their own folders and virtual environments**, never inside Musica1's `.venv`.
+The Composer talks to generation backends over HTTP and lists only what is reachable. An unavailable backend is shown disabled, and its tooltip says why. Extra generators run as **separate services in their own folders and virtual environments**, never inside Musica1's `.venv`.
 
 | Generator | What it adds | Needs |
 |---|---|---|
-| **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a clip | `run_gradio.py` running (port 7860) |
+| **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a timeline clip | `run_gradio.py` running (port 7860) |
 | **ACE-Step 1.5** (MIT) | Full songs with lyrics; timeline actions Regenerate Region, Extend, Add Part, Extract Instrument | Separate install, ~15 GB of models, NVIDIA GPU (CUDA 12.8 driver) |
-| Stable Audio 3 | Not wired in yet. See `docs/superpowers/specs/2026-10-09-sa3-feasibility.md` | Gated Hugging Face weights |
+| Stable Audio 3 | Not wired in yet; see [the feasibility notes](docs/superpowers/specs/2026-10-09-sa3-feasibility.md) | Gated Hugging Face weights |
 
-**Foundation-1.2:** the *Samples* and *Keybeds* checkpoints are in the same `RoyalCities/Foundation-1` repo as Foundation-1 and are picked up from `models/` automatically; *Samples* loads first.
+### RC Gradio (Foundation-1.2)
 
-### ACE-Step 1.5
+![The Gradio generation app with Foundation-1.2 loaded](docs/images/gradio.png)
+
+The Gradio app is RoyalCities' generator with all of its tools: model-specific prompt builders, BPM/bar and key conditioning, One Shot mode, keybed instruments exported to **DecentSampler** or **SFZ** (up to three layers), batch generation, and automatic MIDI conversion of every sample. Musica1 adds the **Send to Composer** button.
+
+**Models.** The *Foundation-1.2 Samples* and *Keybeds* checkpoints live in the `RoyalCities/Foundation-1` repo and are picked up from `models/` automatically. Each model goes in its own subfolder next to its config file. Switch models with the dropdown and **Load Model**. New WAVs are saved under `generations/` (`Loops/`, `One_Shots/`, `Batch_Generation/`), and the Composer's library lists them all.
+
+<details>
+<summary><b>Upstream feature tour (GIFs)</b></summary>
+
+- **Dynamic model loading**: swap the base model and community finetunes at runtime.
+
+  <img src="https://i.imgur.com/kB8CQ3J.gif" alt="Model loader" width="50%">
+
+- **Random prompt**: one click, driven by the loaded model's metadata.
+
+  <img src="https://i.imgur.com/fNEE8cR.gif" alt="Random prompt button" width="95%">
+
+- **BPM and bar selector** tied to the model's timing conditioning, lockable for random prompts.
+
+  <img src="https://i.imgur.com/hcedPl5.png" alt="BPM and bar settings" width="50%">
+
+- **Key signature locking.**
+
+  <img src="https://i.imgur.com/7IXXDSZ.jpeg" alt="Key signature" width="50%">
+
+- **Automatic sample-to-MIDI conversion.**
+
+  <img src="https://i.imgur.com/R9ipGiq.gif" alt="MIDI converter" width="50%">
+
+- **Automatic trimming** to the exact length for easy import into other DAWs.
+
+  <img src="https://i.imgur.com/ApH5SOM.gif" alt="Sample trimming" width="75%">
+
+- **Hugging Face model downloader** on first run. Edit `hffs[0].options` in `config.json` to change the preset list.
+
+  <img src="hffs.gif" alt="Model downloader" width="75%">
+
+</details>
+
+### ACE-Step 1.5 (optional)
 
 ```powershell
 # outside the Musica1 folder (it needs Python 3.11 and its own torch)
@@ -392,30 +200,148 @@ cd ..\Musica1
 start_ace_step.bat                                  # or set "ace_step_autostart": true for start.bat
 ```
 
-`config.json` settings: `ace_step_url` (default `http://127.0.0.1:8011`), `ace_step_dir` (default `../ACE-Step-1.5`) and `ace_step_autostart`.
-
 - The script loads the turbo model plus the base model, which **Add Part** and **Extract** need. Set `ACE_STEP_NO_BASE=1` to save about 5 GB of VRAM; those two actions are then unavailable.
-- It keeps idle models in system RAM (`ACESTEP_OFFLOAD_TO_CPU=true`) so they fit next to the Gradio model on a 24 GB GPU.
+- Idle models are kept in system RAM (`ACESTEP_OFFLOAD_TO_CPU=true`) so they fit next to the Gradio model on a 24 GB GPU.
 - Generated files go to `generations/ACE/`.
 
-**Timeline actions.** Draw a region in Select mode (key `3`), then right-click:
-- **Regenerate Region**: a new take of that part of a clip. It goes on a new track; the original track is muted for A/B, not deleted.
+**Timeline actions.** Draw a region in Select mode (`3`), then right-click:
+- **Regenerate Region**: a new take of that part of a clip, on a new track. Only the original clip is muted, for A/B; nothing is deleted.
 - **Extend Clip**: continues a clip by 2, 4, 8 or 16 bars.
 - **Add Part Over Region**: a bass, drums or other part generated against the mix of the region.
 - **Extract Instrument**: isolates one instrument from a clip.
 - **Full Song Draft**: a whole song from a prompt and optional lyrics, at the project tempo and key.
 
-Every action is a single undo step.
+---
 
-## 🛠️ Advanced Usage
+## ⚙️ Configuration
 
-For detailed instructions on training and inference commands, flags, and additional options, refer to the main GitHub documentation:
-[Stable Audio Tools Detailed Usage](https://github.com/Stability-AI/stable-audio-tools)
+`config.json` in the repo root. All keys are optional except the two directories:
+
+| Key | Default | Purpose |
+|---|---|---|
+| `models_directory` | `models` | Where models are stored and downloaded |
+| `generations_directory` | `generations` | Where WAV and MIDI output goes (shared by both apps) |
+| `projects_directory` | `projects` | Saved Composer projects |
+| `hffs` | preset list | Models offered by the Gradio downloader |
+| `gradio_url` / `gradio_auth` | `http://127.0.0.1:7860` / none | How the Composer reaches the Gradio app; auth as `["user", "pass"]` |
+| `ace_step_url` / `ace_step_dir` / `ace_step_autostart` | `http://127.0.0.1:8011` / `../ACE-Step-1.5` / `false` | ACE-Step service |
+| `ace_step_base_model` / `ace_step_api_key` | `acestep-v15-base` / none | ACE-Step base model slot and optional API key |
+| `audio_ml_device` | `auto` | `auto`, `cuda` or `cpu` for stem separation (beat tracking runs on the CPU) |
+| `auto_analyze` | `true` | Analyse new clips in the background for the BPM/key badges |
+| `cache_directory` | `.musica1_cache` | Analysis and waveform-peak caches |
+| `separator_models_directory` | `models/separator` | Demucs model cache |
+| `audio_separator_cmd` | none | Optional external audio-separator CLI for the BS-RoFormer vocals preset |
+
+Most keys can also be set with `MUSICA1_*` environment variables, for example `MUSICA1_GENERATIONS_DIR` or `MUSICA1_GRADIO_URL`.
 
 ---
 
-~~I did my best to make sure the code is OS agnostic but I've only been able to test this with Windows / NVIDIA. Hopefully it works for other operating systems.~~ The project now fully supports macOS and Apple Silicon (M1 and above). Special thanks to [@cocktailpeanut](https://github.com/cocktailpeanut) for their help!
+## 🔧 Manual installation
 
-If theres any other features or tooling that you may want let me know on here or by contacting me on [Twitter](https://x.com/RoyalCities). I'm just a hobbyist but if it can be done I'll see what I can do.
+Musica1 runs on **Python 3.10**. Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`:
 
-Have fun!
+```bash
+uv venv --python 3.10 .venv   # uv downloads Python 3.10 if needed
+uv sync                       # installs exactly what uv.lock pins
+cd composer && npm ci && npm run build
+```
+
+On Windows and Linux the lock uses the **CUDA 12.1** builds of `torch 2.5.1`, `torchaudio` and `torchvision` from the PyTorch index. macOS gets the regular PyPI builds (MPS/CPU).
+
+**Optional extra:** `uv sync --extra audio-ml` adds stem separation (Demucs), neural beat tracking (beat_this) and high-quality stretch (Signalsmith). Without it, BPM/key analysis and stretching fall back to librosa, and only stem separation is unavailable.
+
+<details>
+<summary><b>Optional: INT4 / low-VRAM mode (TorchAO)</b></summary>
+
+The Gradio app supports optional INT4 weight-only inference via TorchAO. It reduces VRAM further, but can be **very slow on Windows** because Triton fast kernels are usually unavailable.
+
+```bash
+uv pip install torchao==0.12.0   # Windows (pinned)
+uv pip install torchao           # Linux (may need tweaking for your CUDA/PyTorch/driver)
+```
+
+If TorchAO isn't installed or compatible, the INT4 toggle stays hidden. A plain `uv sync` removes packages that aren't in `uv.lock`, so use `uv sync --inexact` afterwards to keep it.
+
+</details>
+
+<details>
+<summary><b>Gradio command-line options</b></summary>
+
+```bash
+uv run python run_gradio.py                                   # first run opens the model downloader
+uv run python run_gradio.py --model-config models/<model>/model_config.json --ckpt-path models/<model>/model.safetensors
+uv run python run_gradio.py --username me --password secret   # password-protect the UI
+```
+
+Set `gradio_auth` in `config.json` when you password-protect the UI so the Composer can still reach it.
+
+</details>
+
+---
+
+## 🩺 Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| A generator is greyed out in the Composer | Hover it: the tooltip says why. Usually the Gradio app (port 7860) or ACE-Step (port 8011) isn't running |
+| "95 BPM isn't supported by …" when generating | Foundation-1 only knows 100–150 BPM steps. Use the panel's *generate at nearest BPM and match tempo* option |
+| MP3 export fails | Install FFmpeg and make sure `ffmpeg` is on your PATH, or export WAV |
+| Split to Stems returns "not installed" | Run `uv sync --extra audio-ml` |
+| Generation is very slow | Check that the CUDA build of PyTorch is installed: `uv run python -c "import torch; print(torch.cuda.is_available())"` |
+| `npm ci` fails with EPERM on Windows | A Vite dev server is running from `composer/` and locks a file. Stop it first |
+| The Composer shows old UI after an update | Run `start.bat` (it rebuilds when sources changed) or `cd composer && npm run build` |
+| Out of VRAM with ACE-Step and Gradio together | Keep `ACESTEP_OFFLOAD_TO_CPU=true`, set `ACE_STEP_NO_BASE=1`, or close other GPU apps |
+
+Known limitations are listed in [CLAUDE.md](CLAUDE.md#known-limitations).
+
+---
+
+## 🧑‍💻 Development
+
+```bash
+uv run python run_gradio.py                 # terminal 1: Gradio (7860)
+uv run python -m composer.server.app        # terminal 2: Composer backend (8000)
+cd composer && npx vite                     # terminal 3: dev server with hot reload, proxies /api to 8000
+```
+
+**Tests**
+
+```bash
+uv run pytest composer/tests                # backend (slow real-model tests: --run-slow)
+cd composer && npm test                     # Vitest unit tests
+cd composer && npm run e2e                  # Playwright end-to-end (mocked API, no GPU needed)
+```
+
+**Architecture**
+
+```
+Browser
+├── Gradio UI (port 7860) ── "Send to Composer" ──┐
+└── Composer (port 8000)                           │
+    ├── Canvas timeline + Web Audio player         │
+    └── FastAPI backend ◄──────────────────────────┘
+        ├── /api/events          server-sent events: clips, job progress
+        ├── /api/jobs            background jobs: list, status, cancel
+        ├── /api/generators      available generators and capabilities
+        ├── /api/generate        start a generation job (Gradio or ACE-Step)
+        ├── /api/clips           list/serve WAVs, Send to Composer notify
+        ├── /api/clips/…/peaks   waveform peaks
+        ├── /api/analyze         BPM, beats, key, loudness
+        ├── /api/stretch         time-stretch / transpose
+        ├── /api/stems           stem separation job
+        ├── /api/loop            render a clip repeated
+        ├── /api/project         save/load
+        └── /api/export          mix to WAV/MP3, loudness target
+```
+
+[CLAUDE.md](CLAUDE.md) has the full technical guide: repository layout, conventions, contracts between frontend and backend, and known limitations. Design specs and implementation plans live in [docs/superpowers](docs/superpowers). The history is in [CHANGELOG.md](CHANGELOG.md).
+
+**Syncing with upstream.** This repo tracks [RoyalCities/RC-stable-audio-tools](https://github.com/RoyalCities/RC-stable-audio-tools) as `upstream`: `git pull upstream main`. For training and other Stable Audio Tools commands, see the [Stable Audio Tools documentation](https://github.com/Stability-AI/stable-audio-tools).
+
+---
+
+## 📜 License and credits
+
+- **Code:** MIT ([LICENSE](LICENSE)), inherited from Stability AI's Stable Audio Tools. Third-party licenses are in [LICENSES/](LICENSES).
+- **Models** have their own licenses. Foundation-1 and Stable Audio Open use the [Stability AI Community License](https://huggingface.co/RoyalCities/Foundation-1) (free commercial use under USD 1M annual revenue). ACE-Step 1.5 and Demucs are MIT.
+- **Thanks to** [RoyalCities](https://github.com/RoyalCities) for RC Stable Audio Tools and the Foundation models, [Stability AI](https://github.com/Stability-AI/stable-audio-tools) for Stable Audio Tools, [@cocktailpeanut](https://github.com/cocktailpeanut) for macOS support upstream, and the [ACE-Step](https://github.com/ACE-Step/ACE-Step-1.5), [beat_this](https://github.com/CPJKU/beat_this), [Demucs](https://github.com/adefossez/demucs) and [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) projects.
