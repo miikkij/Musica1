@@ -4,6 +4,8 @@ import soundfile as sf
 from pathlib import Path
 from pydub import AudioSegment
 
+from composer.server.services.paths import safe_join
+
 
 def detect_bpm(filepath: Path) -> float | None:
     try:
@@ -85,7 +87,7 @@ def mix_down(tracks: list[dict], generations_dir: Path, bpm: float) -> AudioSegm
     max_end_ms = 0
     for track in active_tracks:
         for clip in track.get("clips", []):
-            filepath = generations_dir / clip["filename"]
+            filepath = safe_join(generations_dir, clip["filename"])
             if not filepath.exists():
                 continue
             audio = AudioSegment.from_wav(str(filepath))
@@ -106,7 +108,7 @@ def mix_down(tracks: list[dict], generations_dir: Path, bpm: float) -> AudioSegm
             auto_points = automation["points"]
 
         for clip in track.get("clips", []):
-            filepath = generations_dir / clip["filename"]
+            filepath = safe_join(generations_dir, clip["filename"])
             if not filepath.exists():
                 continue
             audio = AudioSegment.from_wav(str(filepath))

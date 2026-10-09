@@ -5,6 +5,8 @@ import composer.server.config as _config
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
+from composer.server.services.paths import safe_join
+
 router = APIRouter(prefix="/api/clips", tags=["clips"])
 
 _notify_queue: list[str] = []
@@ -41,9 +43,9 @@ def list_clips():
     return clips
 
 
-@router.get("/{filename}")
-def serve_clip(filename: str):
-    filepath = _config.GENERATIONS_DIR / filename
+@router.get("/{path:path}")
+def serve_clip(path: str):
+    filepath = safe_join(_config.GENERATIONS_DIR, path)
     if not filepath.exists() or not filepath.is_file():
         raise HTTPException(status_code=404, detail="Clip not found")
     return FileResponse(filepath, media_type="audio/wav")
