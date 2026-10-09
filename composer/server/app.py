@@ -1,5 +1,8 @@
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(title="Composer API")
 
@@ -10,6 +13,7 @@ from composer.server.routes.export import router as export_router  # noqa: E402
 from composer.server.routes.stretch import router as stretch_router  # noqa: E402
 from composer.server.routes.generate import router as generate_router  # noqa: E402
 from composer.server.routes.loop import router as loop_router  # noqa: E402
+from composer.server.routes.events import router as events_router  # noqa: E402
 app.include_router(clips_router)
 app.include_router(bpm_router)
 app.include_router(project_router)
@@ -17,10 +21,16 @@ app.include_router(export_router)
 app.include_router(stretch_router)
 app.include_router(generate_router)
 app.include_router(loop_router)
+app.include_router(events_router)
 
+# Gradio's "Send to Composer" button posts from port 7860; browsers may open it
+# as either localhost or 127.0.0.1, which are different origins.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:7860", "http://localhost:3000"],
+    allow_origins=[
+        "http://localhost:7860", "http://127.0.0.1:7860",
+        "http://localhost:3000", "http://127.0.0.1:3000",
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -31,14 +41,12 @@ def health():
     return {"status": "ok"}
 
 
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("composer.server.app:app", host="127.0.0.1", port=8000)
-
-from pathlib import Path
-from fastapi.staticfiles import StaticFiles
-
 # Serve built frontend — MUST be last so API routes take precedence
 dist_dir = Path(__file__).parent.parent / "dist"
 if dist_dir.exists():
     app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("composer.server.app:app", host="127.0.0.1", port=8000)

@@ -204,6 +204,7 @@ let lastClips = [];
  * Fetch all clips from the API and render them as draggable <li> elements.
  */
 export async function refreshClipLibrary() {
+  subscribeClipEvents();
   const list = document.getElementById('clip-list');
   list.innerHTML = '<li style="color:#888;font-size:11px;padding:6px">Loading...</li>';
 
@@ -225,6 +226,29 @@ export async function refreshClipLibrary() {
   renderClipList(clips);
 }
 
+// ── Live library updates (Session 1: GET /api/events SSE) ──────────────────
+let clipEvents = null;
+let clipEventsTimer = null;
+
+/** Refresh the library when the backend reports new or changed clips. Idempotent. */
+function subscribeClipEvents() {
+  if (clipEvents || typeof EventSource === 'undefined') return;
+  clipEvents = new EventSource('/api/events');
+  clipEvents.onmessage = (e) => {
+    let evt;
+    try { evt = JSON.parse(e.data); } catch { return; }
+    if (evt.type !== 'clip_added' && evt.type !== 'clips_changed') return;
+    clearTimeout(clipEventsTimer);
+    clipEventsTimer = setTimeout(async () => {
+      try {
+        lastClips = (await fetchClips()) || [];
+        renderClipList(lastClips);
+      } catch { /* next event or manual refresh will retry */ }
+    }, 300);
+  };
+}
+// ── end live library updates ───────────────────────────────────────────────
+
 /** Render clips into the list (used by both refresh and re-sort) */
 function renderClipList(clips) {
   const list = document.getElementById('clip-list');
@@ -237,7 +261,16 @@ function renderClipList(clips) {
 
     const name = document.createElement('span');
     name.className = 'clip-name';
-    name.textContent = clip.filename;
+    name.textContent = clip.name || clip.filename;
+    name.title = clip.filename;
+    if (clip.folder) {
+      // Session 1: clips live in subfolders (Loops/, One_Shots/, Batch_Generation/...)
+      const folder = document.createElement('span');
+      folder.className = 'clip-folder';
+      folder.textContent = clip.folder;
+      folder.style.cssText = 'font-size:9px;opacity:.65;margin-right:4px;padding:0 3px;border:1px solid currentColor;border-radius:3px';
+      name.prepend(folder);
+    }
 
     const meta = document.createElement('span');
     meta.className = 'clip-meta';

@@ -2534,25 +2534,41 @@ def create_sampling_ui(model_config, initial_ckpt, inpainting=False):
 
     send_to_init_button.click(fn=lambda audio: audio, inputs=[audio_output], outputs=[init_audio_input])
 
+    # Musica1: JS-only event (fn=None), so there's no server round trip and the
+    # behaviour doesn't change with Gradio >= 6.18 running `js` alongside `fn`.
+    # The audio value is a FileData object pointing at Gradio's cache copy;
+    # Composer finds the clip in generations/ by its original filename.
     send_to_composer_button.click(
-        fn=lambda audio: audio,
+        fn=None,
         inputs=[audio_output],
-        outputs=[audio_output],
+        outputs=None,
         js="""
         (audio) => {
-            if (audio) {
-                const filename = audio.split('/').pop().split('\\\\').pop();
-                fetch('http://localhost:8000/api/clips/notify', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({file: filename})
-                }).then(() => {
-                    alert('Sent to Composer!');
-                }).catch(() => {
-                    alert('Composer not running. Start it on port 8000.');
-                });
-            }
-            return audio;
+            const notice = (text, ok) => {
+                const el = document.createElement('div');
+                el.textContent = text;
+                el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9999;padding:10px 14px;' +
+                    'border-radius:6px;font:14px sans-serif;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4);' +
+                    'background:' + (ok ? '#2e7d32' : '#c62828');
+                document.body.appendChild(el);
+                setTimeout(() => el.remove(), 3000);
+            };
+            if (!audio) { notice('Generate a clip first.', false); return; }
+            const src = typeof audio === 'object'
+                ? (audio.orig_name || audio.path || audio.url || '')
+                : String(audio);
+            const filename = src.split('?')[0].split('/').pop().split('\\\\').pop();
+            const composer = window.location.protocol + '//' + window.location.hostname + ':8000';
+            fetch(composer + '/api/clips/notify', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({file: filename})
+            }).then((res) => {
+                if (res.ok) { notice('Sent to Composer: ' + filename, true); return; }
+                return res.json().then((b) => notice('Composer: ' + (b.detail || res.status), false));
+            }).catch(() => {
+                notice('Composer not running. Start it on port 8000.', false);
+            });
         }
         """
     )

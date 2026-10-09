@@ -39,6 +39,7 @@ from gradio_client import Client, handle_file
 from gradio_client.exceptions import AppError
 
 import composer.server.config as _config
+from composer.server.services.library import find_generated, find_midi
 from composer.server.services.paths import rel_posix
 
 API_NAME = "/generate"
@@ -326,23 +327,6 @@ def _output_name(value: Any) -> str | None:
     return Path(str(value)).name
 
 
-def _find_generated(gen_dir: Path, name: str) -> Path | None:
-    for sub in ("Loops", "One_Shots", ""):
-        candidate = gen_dir / sub / name
-        if candidate.is_file():
-            return candidate
-    matches = [p for p in gen_dir.rglob(name) if p.is_file()]
-    return max(matches, key=lambda p: p.stat().st_mtime) if matches else None
-
-
-def find_midi_sibling(wav: Path) -> Path | None:
-    """Upstream writes ``<stem>_basic_pitch.mid`` (or ``<stem>.mid``) next to the WAV."""
-    for candidate in (wav.with_suffix(".mid"), wav.with_name(f"{wav.stem}_basic_pitch.mid")):
-        if candidate.is_file():
-            return candidate
-    return None
-
-
 def resolve_result(result: Any, ignored: list[str] | None = None) -> dict:
     """Turn a /generate result tuple into contract-1 paths under GENERATIONS_DIR."""
     gen_dir = _config.GENERATIONS_DIR
@@ -350,7 +334,7 @@ def resolve_result(result: Any, ignored: list[str] | None = None) -> dict:
     name = _output_name(outputs[0] if outputs else None)
     if not name:
         raise GenerationError("Gradio returned no audio file")
-    wav = _find_generated(gen_dir, name)
+    wav = find_generated(gen_dir, name)
     if wav is None:
         raise GenerationError(
             f"Generated file {name} not found under {gen_dir}. "
@@ -359,8 +343,8 @@ def resolve_result(result: Any, ignored: list[str] | None = None) -> dict:
     midi = None
     midi_name = _output_name(outputs[3]) if len(outputs) > 3 else None
     if midi_name:
-        midi = _find_generated(gen_dir, midi_name)
-    midi = midi or find_midi_sibling(wav)
+        midi = find_generated(gen_dir, midi_name)
+    midi = midi or find_midi(wav)
     return {
         "status": "ok",
         "filename": rel_posix(gen_dir, wav),

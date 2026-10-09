@@ -3,6 +3,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
+from composer.server.services import events
 from composer.server.services.gradio_proxy import GenerationError, GenerationInputError, generate_audio
 
 router = APIRouter(prefix="/api", tags=["generate"])
@@ -44,7 +45,7 @@ class GenerateRequest(BaseModel):
 @router.post("/generate")
 def generate(req: GenerateRequest):
     try:
-        return generate_audio(**req.model_dump(exclude_none=True))
+        result = generate_audio(**req.model_dump(exclude_none=True))
     except GenerationInputError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except GenerationError as e:
@@ -52,3 +53,6 @@ def generate(req: GenerateRequest):
         if e.unavailable:
             detail = f"Generation service not available — start the Gradio app on port 7860 ({e})"
         raise HTTPException(status_code=502, detail=detail) from e
+
+    events.publish({"type": "clip_added", "filename": result["filename"], "source": "composer", "midi": result["midi"]})
+    return result
