@@ -1,0 +1,223 @@
+/**
+ * Timeline AI actions (context menu): Regenerate region, Extend clip, Add part over
+ * region, Extract instrument, Full song draft. Each runs a generation job on the first
+ * available generator with the capability (ACE-Step today) and places the result with
+ * one undoable store action. Menu items are greyed out with the reason when no
+ * generator can do them. Placement math lives in model/regionai.js.
+ */
+import { startGeneration } from '../api.js';
+import { trackJob } from './jobs.js';
+import { toast, dialogPrompt, dialogSelect, showDialog } from '../toast.js';
+import { doc, trackOfClip, placeGeneratedClip } from '../store.js';
+import { setItemState } from '../context-menu.js';
+import {
+  ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams,
+} from '../model/regionai.js';
+import { getGenerators, refreshGenerators, onGeneratorsChange, recordJob, recordResult, updateJob } from './generate/state.js';
+import { jobLabel } from '../model/genform.js';
+
+let projectState = null;
+let states = actionStates([]);
+
+const LABELS = {
+  'ai-repaint': 'AI: Regenerate region',
+  'ai-extend': 'AI: Extend clip',
+  'ai-add-part': 'AI: Add part',
+  'ai-extract': 'AI: Extract instrument',
+  'ai-song': 'AI: Full song draft',
+};
+
+function updateMenu() {
+  states = actionStates(getGenerators());
+  for (const action of Object.keys(ACTIONS)) {
+    setItemState(action, { disabled: !states[action].enabled, title: states[action].title });
+  }
+}
+
+export function initRegionAI(opts) {
+  projectState = opts.projectState;
+  onGeneratorsChange(updateMenu);
+  updateMenu();
+}
+
+/** Call before showing the context menu: menu reflects the latest availability. */
+export function refreshRegionMenu() {
+  updateMenu();
+  refreshGenerators();
+}
+
+export function isRegionAction(action) {
+  return action in ACTIONS;
+}
+
+function project() {
+  return {
+    bpm: doc.bpm,
+    keyNote: projectState?.keyNote,
+    keyScale: projectState?.keyScale,
+    timeSignature: doc.timeSignature,
+  };
+}
+
+function trackNames(generator) {
+  return generator?.params_schema?.properties?.track?.enum
+    || ['drums', 'bass', 'guitar', 'keyboard', 'synth', 'strings', 'brass', 'woodwinds', 'percussion', 'vocals',
+      'backing_vocals', 'fx'];
+}
+
+async function run(action, mode, params, label, place) {
+  const generator = states[action].generator;
+  const body = { generator: generator.id, mode, params: { ...projectParams(project()), ...params } };
+  let job;
+  try {
+    job = await startGeneration(body);
+  } catch (err) {
+    toast(`${LABELS[action]}: ${err.message}`, 'error', 8000);
+    refreshGenerators({ fresh: true });
+    return;
+  }
+  const jobName = jobLabel(generator, mode, params.prompt || params.track || '');
+  recordJob({ id: job.id, generator: generator.id, mode, label: jobName, prompt: params.prompt || '', state: job.state });
+  toast(`${LABELS[action]} started (progress in the jobs panel)`, 'info', 2500);
+  let result;
+  try {
+    result = await trackJob(job, { label: jobName });
+  } catch (err) {
+    updateJob(job.id, { state: err.cancelled ? 'cancelled' : 'error', message: err.message });
+    return; // the jobs widget already showed the error
+  }
+  recordResult(job.id, result);
+  const item = result.items?.[0];
+  if (!item) {
+    toast(`${LABELS[action]}: the generator returned no audio`, 'error');
+    return;
+  }
+  try {
+    const { track } = await placeGeneratedClip({ ...place(item), filename: item.filename, meta: item.meta || {}, label });
+    toast(`${label}: placed on ${track.name}`, 'success', 3000);
+  } catch (err) {
+    toast(`${label}: couldn't load ${item.filename}: ${err.message}`, 'error', 8000);
+  }
+}
+
+async function askPrompt(title, fallback = '') {
+  const text = await dialogPrompt(title, fallback);
+  return text === null ? null : text.trim();
+}
+
+/**
+ * Run a timeline AI action.
+ * @param {string} action  'ai-repaint' | 'ai-extend' | 'ai-add-part' | 'ai-extract' | 'ai-song'
+ * @param {{clip?: object}} ctx  the clip the menu was opened on, if any
+ */
+export async function runRegionAction(action, { clip = null } = {}) {
+  updateMenu();
+  const state = states[action];
+  if (!state?.enabled) {
+    toast(state?.title || 'Not available', 'warning', 6000);
+    return;
+  }
+  const track = clip ? trackOfClip(clip.id) : null;
+  if (clip?.missing) {
+    toast('This clip\'s audio is missing', 'warning');
+    return;
+  }
+
+  switch (action) {
+    case 'ai-repaint': {
+      const region = regionInClip(clip, doc.loopRegion);
+      if (!region) {
+        toast('Draw a region over the clip first (Select mode, key 3)', 'warning', 5000);
+        return;
+      }
+      const prompt = await askPrompt('Describe the regenerated section:', clip.meta?.prompt || '');
+      if (prompt === null) return;
+      const plan = repaintPlan(clip, region);
+      const trackName = `${track?.name || 'Track'} (regen)`.slice(0, 32);
+      await run(action, 'repaint', { prompt, ...plan.params }, 'AI: Regenerate region', () => ({
+        newTrackName: trackName, muteTrackId: track?.id, ...plan.place,
+      }));
+      return;
+    }
+    case 'ai-extend': {
+      const choice = await dialogSelect('Extend the clip by:', ['2 bars', '4 bars', '8 bars', '16 bars']);
+      const bars = parseInt(choice, 10);
+      if (!bars) return;
+      const prompt = await askPrompt('Describe how it continues:', clip.meta?.prompt || '');
+      if (prompt === null) return;
+      const plan = extendPlan(clip, bars, doc.bpm, doc.timeSignature);
+      await run(action, 'extend', { prompt, ...plan.params }, 'AI: Extend clip', () => ({
+        trackId: track?.id, newTrackName: 'Extended', ...plan.place,
+      }));
+      return;
+    }
+    case 'ai-add-part': {
+      const region = doc.loopRegion
+        || (clip ? { start: clip.startTime, end: clip.startTime + clip.duration * (clip.loopCount || 1) } : null);
+      if (!region || region.end - region.start < 1) {
+        toast('Draw a region first (Select mode, key 3): the part is generated over it', 'warning', 5000);
+        return;
+      }
+      const part = await dialogSelect('Which part to add?', trackNames(state.generator));
+      if (!part) return;
+      const prompt = await askPrompt(`Describe the ${part} (style, feel):`, '');
+      if (prompt === null) return;
+      const plan = addPartPlan(doc, region);
+      await run(action, 'add_part', { prompt: prompt || part, track: part, ...plan.params }, `AI: Add ${part}`,
+        () => ({ newTrackName: `AI ${part}`, ...plan.place }));
+      return;
+    }
+    case 'ai-extract': {
+      const part = await dialogSelect('Which instrument to extract?', trackNames(state.generator));
+      if (!part) return;
+      const plan = extractPlan(clip);
+      await run(action, 'extract_stem', { track: part, ...plan.params }, `AI: Extract ${part}`, () => ({
+        newTrackName: `${track?.name || 'Clip'} – ${part}`.slice(0, 32), ...plan.place,
+      }));
+      return;
+    }
+    case 'ai-song': {
+      const form = await songDialog();
+      if (!form) return;
+      const start = doc.loopRegion?.start ?? 0;
+      await run(action, 'song', form, 'AI: Full song draft', () => ({ newTrackName: 'AI song', startTime: start }));
+      return;
+    }
+    default:
+      toast(`Unknown action ${action}`, 'error');
+  }
+}
+
+function songDialog() {
+  const p = project();
+  const ts = p.timeSignature || [4, 4];
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; resolve(value); } };
+    showDialog('Full song draft', `
+      <div class="ai-song-form">
+        <label>Style / prompt<textarea id="ai-song-prompt" rows="2" placeholder="e.g. synthwave, driving bass, female vocals"></textarea></label>
+        <label>Lyrics (empty = instrumental)<textarea id="ai-song-lyrics" rows="6" placeholder="[verse]&#10;...&#10;[chorus]&#10;..."></textarea></label>
+        <label>Length (seconds)<input id="ai-song-duration" type="number" min="10" max="600" value="90"></label>
+        <p class="opt-desc">Uses the project tempo (${Math.round(p.bpm)} BPM), key and time signature (${ts[0]}/${ts[1]}). The result goes on a new track at the loop region start (or 0:00).</p>
+      </div>`, [
+      { label: 'Cancel', action: () => finish(null) },
+      {
+        label: 'Generate', primary: true, action: () => {
+          const prompt = document.getElementById('ai-song-prompt').value.trim();
+          if (!prompt) { toast('Enter a style prompt', 'warning'); finish(null); return; }
+          finish({
+            prompt,
+            lyrics: document.getElementById('ai-song-lyrics').value,
+            duration: Number(document.getElementById('ai-song-duration').value) || 90,
+          });
+        },
+      },
+    ]);
+    // Closing with Escape or a click outside resolves as cancelled.
+    const overlay = document.querySelector('.dialog-overlay:last-of-type');
+    new MutationObserver((_, obs) => {
+      if (!document.body.contains(overlay)) { obs.disconnect(); finish(null); }
+    }).observe(document.body, { childList: true });
+  });
+}

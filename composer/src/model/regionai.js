@@ -1,0 +1,140 @@
+/**
+ * Timeline AI actions (pure): what audio each action sends as context and where
+ * the generated result goes on the timeline. No DOM, audio or network.
+ *
+ * Sources follow the backend generator contract: {project, start, end} renders that
+ * range of a (mini) project with the contract-2 gain law, so trimmed, offset and
+ * looped clips are sent exactly as they sound.
+ */
+import { clipEnd } from './loop.js';
+import { barsToSeconds } from './timebase.js';
+
+/** Timeline AI actions: menu action id -> generator capability. */
+export const ACTIONS = {
+  'ai-repaint': 'repaint',
+  'ai-extend': 'extend',
+  'ai-add-part': 'add_part',
+  'ai-extract': 'extract_stem',
+  'ai-song': 'song',
+};
+
+function clipSpec(clip) {
+  return {
+    filename: clip.filename,
+    startTime: clip.startTime,
+    offset: clip.offset || 0,
+    duration: clip.duration,
+    loopCount: clip.loopCount || 1,
+  };
+}
+
+/** One clip at unity gain, exactly as placed (offset, loops), from its start to its end. */
+export function clipSource(clip) {
+  return {
+    project: { masterVolume: 1, tracks: [{ volume: 1, pan: 0, mute: false, solo: false, automation: [], clips: [clipSpec(clip)] }] },
+    start: clip.startTime,
+    end: clipEnd(clip),
+  };
+}
+
+/** The audible arrangement (mute/solo/volume/pan/automation, master) between start and end. */
+export function mixSource(doc, start, end) {
+  return {
+    project: {
+      masterVolume: doc.masterVolume ?? 1,
+      tracks: doc.tracks.map((t) => ({
+        volume: t.volume,
+        pan: t.pan || 0,
+        mute: !!t.mute,
+        solo: !!t.solo,
+        automation: (t.automation || []).map((p) => ({ time: p.time, value: p.value })),
+        clips: t.clips.filter((c) => !c.missing).map(clipSpec),
+      })),
+    },
+    start,
+    end,
+  };
+}
+
+/** Part of `region` that overlaps the clip, or null (needs at least `minLength` s). */
+export function regionInClip(clip, region, minLength = 0.5) {
+  if (!region) return null;
+  const start = Math.max(region.start, clip.startTime);
+  const end = Math.min(region.end, clipEnd(clip));
+  return end - start >= minLength ? { start, end } : null;
+}
+
+/**
+ * Regenerate `region` of `clip`. The backend repaints that window inside the clip's
+ * own render and returns the whole render; only the region is placed, on a new track.
+ */
+export function repaintPlan(clip, region) {
+  const source = clipSource(clip);
+  const regionStart = region.start - clip.startTime;
+  const regionEnd = region.end - clip.startTime;
+  return {
+    params: { source, region_start: round3(regionStart), region_end: round3(regionEnd) },
+    place: { startTime: region.start, offset: regionStart, duration: region.end - region.start },
+  };
+}
+
+/** Continue `clip` by `bars` bars; the result is the clip plus the new part, which is appended. */
+export function extendPlan(clip, bars, bpm, timeSignature) {
+  const seconds = barsToSeconds(bars, bpm, timeSignature);
+  const source = clipSource(clip);
+  const length = source.end - source.start;
+  return {
+    params: { source, extend_seconds: round3(seconds) },
+    place: { startTime: source.end, offset: length, duration: seconds },
+  };
+}
+
+/** New instrument over `region` of the mix, placed at the region start. */
+export function addPartPlan(doc, region) {
+  return {
+    params: { source: mixSource(doc, region.start, region.end) },
+    place: { startTime: region.start, offset: 0, duration: region.end - region.start },
+  };
+}
+
+/** Isolate one instrument from a clip (as placed), aligned under the clip. */
+export function extractPlan(clip) {
+  const source = clipSource(clip);
+  return {
+    params: { source },
+    place: { startTime: clip.startTime, offset: 0, duration: source.end - source.start },
+  };
+}
+
+/** Project values every action sends (generators ignore what they don't use). */
+export function projectParams(project) {
+  const ts = project.timeSignature || [4, 4];
+  return {
+    bpm: Math.round(project.bpm),
+    key: `${project.keyNote || 'C'} ${project.keyScale || 'minor'}`,
+    time_signature: `${ts[0]}/${ts[1]}`,
+  };
+}
+
+/** Menu state for each action: enabled when an available generator has the capability. */
+export function actionStates(generators) {
+  const states = {};
+  for (const [action, cap] of Object.entries(ACTIONS)) {
+    const capable = (generators || []).filter((g) => g.capabilities?.includes(cap));
+    const ready = capable.find((g) => g.available);
+    states[action] = ready
+      ? { enabled: true, generator: ready, title: `Uses ${ready.name}` }
+      : {
+        enabled: false,
+        generator: null,
+        title: capable.length
+          ? capable.map((g) => `${g.name}: ${g.reason || 'unavailable'}`).join('\n')
+          : 'No generator supports this. Install ACE-Step (README: Optional generators).',
+      };
+  }
+  return states;
+}
+
+function round3(x) {
+  return Math.round(x * 1000) / 1000;
+}

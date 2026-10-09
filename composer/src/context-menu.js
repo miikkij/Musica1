@@ -12,6 +12,7 @@ export function initContextMenu(onAction) {
   menu.querySelectorAll('.ctx-item').forEach(item => {
     item.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (item.classList.contains('disabled')) return; // greyed out: its title says why
       const action = item.dataset.action;
       hideContextMenu();
       if (actionCallback) actionCallback(action);
@@ -31,12 +32,23 @@ export function showContextMenu(x, y, kind = 'clip') {
   menu.querySelectorAll('[data-kind]').forEach(el => {
     el.style.display = el.dataset.kind === kind ? '' : 'none';
   });
-  const posX = Math.min(x, window.innerWidth - 170);
-  const posY = Math.min(y, window.innerHeight - 210);
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.classList.add('visible');
+  const posX = Math.min(x, window.innerWidth - Math.max(170, menu.offsetWidth));
+  const posY = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4));
 
   menu.style.left = posX + 'px';
   menu.style.top = posY + 'px';
   menu.classList.add('visible');
+}
+
+/** Grey out (or re-enable) every item with this action; `title` explains why. */
+export function setItemState(action, { disabled = false, title = '' } = {}) {
+  menu.querySelectorAll(`.ctx-item[data-action="${action}"]`).forEach((el) => {
+    el.classList.toggle('disabled', disabled);
+    el.title = title;
+  });
 }
 
 export function hideContextMenu() {

@@ -1,0 +1,94 @@
+import { test, expect, mockApi, getState, getHistory, trackY, timeX } from './fixtures.js';
+
+const ACE = {
+  id: 'ace_step', name: 'ACE-Step 1.5', capabilities: ['add_part', 'extend', 'extract_stem', 'repaint', 'song'],
+  available: true, reason: '',
+  params_schema: { type: 'object', properties: { track: { type: 'string', enum: ['bass', 'drums'] } } },
+};
+
+const project = {
+  version: 2, name: 'ai', bpm: 120, timeSignature: [4, 4], masterVolume: 1, loopRegion: { start: 0.5, end: 1.5 },
+  generationOpts: {},
+  tracks: [{
+    id: 't1', name: 'Keys', color: '#e94560', volume: 1, pan: 0, mute: false, solo: false, automation: [],
+    clips: [{ id: 'c1', filename: 'Loops/beat.wav', startTime: 0, offset: 0, duration: 2, loopCount: 1, meta: { prompt: 'rhodes' } }],
+  }],
+};
+
+async function setup(page, { available = true } = {}) {
+  await page.addInitScript((p) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('composer_autosave', JSON.stringify(p));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, project);
+  const api = await mockApi(page);
+  const gen = { posts: [] };
+  const ace = available ? ACE : { ...ACE, available: false, reason: 'ACE-Step API not running at http://127.0.0.1:8011' };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [ace] }));
+  await page.route('**/api/generate', (route) => {
+    gen.posts.push(JSON.parse(route.request().postData()));
+    api.clips.push('ACE/Repaint/r.wav');
+    return route.fulfill({ status: 202, json: { id: 'job1', job_id: 'job1', kind: 'generate', state: 'queued', progress: 0 } });
+  });
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: {
+    id: 'job1', kind: 'generate', state: 'done', progress: 1, message: 'Done',
+    result: { files: ['ACE/Repaint/r.wav'], items: [{ filename: 'ACE/Repaint/r.wav', midi: null,
+      meta: { generator: 'ace_step', mode: 'repaint', region: [0.5, 1.5] } }], meta: {} },
+  } }));
+  await page.goto('/');
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(1);
+  return gen;
+}
+
+test('regenerate region: repaint job, result on a new track, original muted, one undo', async ({ page, pageErrors }) => {
+  const gen = await setup(page);
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
+  await expect(item).toBeVisible();
+  await expect(item).not.toHaveClass(/disabled/);
+  await item.click();
+
+  await expect(page.locator('.dialog-input')).toHaveValue('rhodes');   // defaults to the clip's prompt
+  await page.fill('.dialog-input', 'brighter keys');
+  await page.keyboard.press('Enter');
+
+  await expect.poll(() => gen.posts.length).toBe(1);
+  expect(gen.posts[0]).toMatchObject({
+    generator: 'ace_step', mode: 'repaint',
+    params: { prompt: 'brighter keys', region_start: 0.5, region_end: 1.5, bpm: 120, key: 'C minor', time_signature: '4/4',
+      source: { start: 0, end: 2 } },
+  });
+
+  await expect.poll(async () => (await getState(page)).tracks.length, { timeout: 10000 }).toBe(2);
+  const state = await getState(page);
+  expect(state.tracks[0].mute).toBe(true);
+  expect(state.tracks[1].name).toBe('Keys (regen)');
+  expect(state.tracks[1].clips[0]).toMatchObject({ filename: 'ACE/Repaint/r.wav', startTime: 0.5, offset: 0.5, duration: 1 });
+  expect((await getHistory(page)).undoLabel).toBe('AI: Regenerate region');
+
+  await page.keyboard.press('Control+z');
+  const undone = await getState(page);
+  expect(undone.tracks).toHaveLength(1);
+  expect(undone.tracks[0].mute).toBe(false);
+});
+
+test('AI actions are greyed out with the reason when no generator is available', async ({ page, pageErrors }) => {
+  const gen = await setup(page, { available: false });
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-extend"]');
+  await expect(item).toHaveClass(/disabled/);
+  await expect(item).toHaveAttribute('title', /not running/);
+  await item.click();
+  expect(gen.posts).toHaveLength(0);
+
+  // Empty timeline area: the timeline menu offers Full song draft (also greyed out).
+  await page.keyboard.press('Escape');
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 3)), { button: 'right' });
+  await expect(page.locator('#context-menu .ctx-item[data-kind="timeline"][data-action="ai-song"]')).toBeVisible();
+});
+
+async function canvasPoint(page, t, trackIndex) {
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  return [box.x + timeX(t), box.y + trackY(trackIndex)];
+}

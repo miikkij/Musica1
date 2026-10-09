@@ -9,6 +9,7 @@ import { legacyView } from './model/project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
+import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { clipEnd, contentEnd } from './model/loop.js';
@@ -35,7 +36,7 @@ import {
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
-  removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume, moveTrack, findTrack,
+  removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume, moveTrack, findTrack, findClip,
   setTimeSignature, loopClipUntil,
 } from './store.js';
 import * as player from './audio/player.js';
@@ -192,6 +193,7 @@ document.getElementById('select-time-sig').addEventListener('change', (e) => {
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 initGeneratePanel(projectState);
+initRegionAI({ projectState });
 
 document.getElementById('btn-refresh-clips').addEventListener('click', () => refreshClipLibrary());
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
@@ -264,20 +266,32 @@ function doRedo() {
 
 // ── Context menu ──────────────────────────────────────────────────────────────
 let menuTrackId = null;
+let menuClipId = null;
 playlistContainer.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const hit = hitTest(e.clientX, e.clientY);
+  menuClipId = null;
+  refreshRegionMenu();
   if (hit.area === 'header') {
     menuTrackId = hit.track.id;
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
+    menuClipId = getSelectedClip().id;
     showContextMenu(e.clientX, e.clientY, 'clip');
+  } else {
+    showContextMenu(e.clientX, e.clientY, 'timeline');
   }
 });
 
 initContextMenu(async (action) => {
   const clip = getSelectedClip();
   const menuTrack = menuTrackId ? findTrack(menuTrackId) : null;
+
+  if (isRegionAction(action)) {
+    // AI actions run a job; the clip is looked up again in case the menu outlived it.
+    await runRegionAction(action, { clip: (menuClipId && findClip(menuClipId)) || clip });
+    return;
+  }
 
   switch (action) {
     case 'track-rename':

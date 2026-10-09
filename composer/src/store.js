@@ -297,6 +297,41 @@ export async function addClipFromLibrary({ trackId = null, newTrackName = null, 
   return { track, clip };
 }
 
+/**
+ * Place a generated file (timeline AI actions): on `trackId`, or on a new track named
+ * `newTrackName`, playing `duration` s of the file from `offset`. `muteTrackId`
+ * mutes that track in the same step (the original stays for A/B). One undo entry.
+ * Throws when the audio can't be loaded.
+ */
+export async function placeGeneratedClip({
+  trackId = null, newTrackName = null, filename, startTime, offset = 0, duration = null,
+  meta = {}, muteTrackId = null, label = 'AI clip',
+}) {
+  const buffer = await loadAudioBuffer(filename);
+  missingFiles.delete(filename);
+  const track = (trackId && findTrack(trackId)) || createTrack(newTrackName);
+  const off = Math.max(0, Math.min(offset, buffer.duration - 0.05));
+  const available = buffer.duration - off;
+  const clip = {
+    id: newId(),
+    trackId: track.id,
+    filename,
+    startTime: Math.max(0, startTime),
+    offset: off,
+    duration: duration > 0 ? Math.min(duration, available) : available,
+    loopCount: 1,
+    meta: { ...meta },
+    extra: {},
+    buffer,
+    missing: false,
+  };
+  track.clips.push(clip);
+  const muted = muteTrackId && muteTrackId !== track.id ? findTrack(muteTrackId) : null;
+  if (muted) muted.mute = true;
+  commit(label);
+  return { track, clip };
+}
+
 export function removeClip(clipId) {
   for (const track of doc.tracks) {
     const idx = track.clips.findIndex(c => c.id === clipId);

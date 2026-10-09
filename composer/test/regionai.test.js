@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+import {
+  clipSource, mixSource, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams, actionStates,
+} from '../src/model/regionai.js';
+
+const clip = { id: 'c', filename: 'Loops/a.wav', startTime: 8, offset: 1, duration: 4, loopCount: 2, meta: {}, buffer: {} };
+
+describe('regionai', () => {
+  it('renders a clip exactly as placed, at unity gain', () => {
+    expect(clipSource(clip)).toEqual({
+      project: { masterVolume: 1, tracks: [{ volume: 1, pan: 0, mute: false, solo: false, automation: [],
+        clips: [{ filename: 'Loops/a.wav', startTime: 8, offset: 1, duration: 4, loopCount: 2 }] }] },
+      start: 8,
+      end: 16,
+    });
+  });
+
+  it('renders the audible mix and skips missing clips', () => {
+    const doc = { masterVolume: 0.8, tracks: [
+      { volume: 0.5, pan: -0.2, mute: true, solo: false, automation: [{ time: 0, value: 1 }],
+        clips: [clip, { ...clip, id: 'm', missing: true }] },
+    ] };
+    const src = mixSource(doc, 2, 6);
+    expect(src.start).toBe(2);
+    expect(src.project.masterVolume).toBe(0.8);
+    expect(src.project.tracks[0]).toMatchObject({ volume: 0.5, pan: -0.2, mute: true });
+    expect(src.project.tracks[0].clips).toHaveLength(1);
+    expect(src.project.tracks[0].clips[0].buffer).toBeUndefined();
+  });
+
+  it('intersects the loop region with the clip', () => {
+    expect(regionInClip(clip, { start: 6, end: 10 })).toEqual({ start: 8, end: 10 });
+    expect(regionInClip(clip, { start: 15.8, end: 30 })).toBeNull();      // < 0.5 s overlap
+    expect(regionInClip(clip, null)).toBeNull();
+  });
+
+  it('repaint: region relative to the clip render, only the region is placed', () => {
+    const plan = repaintPlan(clip, { start: 10, end: 12.5 });
+    expect(plan.params).toMatchObject({ region_start: 2, region_end: 4.5 });
+    expect(plan.params.source.start).toBe(8);
+    expect(plan.place).toEqual({ startTime: 10, offset: 2, duration: 2.5 });
+  });
+
+  it('extend: N bars appended after the clip, skipping the original part of the result', () => {
+    const plan = extendPlan(clip, 4, 120, [4, 4]);
+    expect(plan.params.extend_seconds).toBe(8);
+    expect(plan.place).toEqual({ startTime: 16, offset: 8, duration: 8 });
+    expect(extendPlan(clip, 2, 120, [3, 4]).params.extend_seconds).toBe(3);
+  });
+
+  it('add part and extract align to the region / clip start', () => {
+    const doc = { masterVolume: 1, tracks: [{ volume: 1, clips: [clip] }] };
+    expect(addPartPlan(doc, { start: 4, end: 12 }).place).toEqual({ startTime: 4, offset: 0, duration: 8 });
+    expect(addPartPlan(doc, { start: 4, end: 12 }).params.source).toMatchObject({ start: 4, end: 12 });
+    expect(extractPlan(clip).place).toEqual({ startTime: 8, offset: 0, duration: 8 });
+  });
+
+  it('sends project tempo, key and time signature', () => {
+    expect(projectParams({ bpm: 121.6, keyNote: 'F#', keyScale: 'major', timeSignature: [6, 8] }))
+      .toEqual({ bpm: 122, key: 'F# major', time_signature: '6/8' });
+  });
+
+  it('enables actions only when an available generator has the capability', () => {
+    const states = actionStates([
+      { id: 'rc', name: 'RC', capabilities: ['loop'], available: true },
+      { id: 'ace', name: 'ACE', capabilities: ['song', 'repaint'], available: false, reason: 'not running' },
+    ]);
+    expect(states['ai-repaint']).toMatchObject({ enabled: false, title: 'ACE: not running' });
+    expect(states['ai-add-part'].title).toMatch(/No generator supports this/);
+    const up = actionStates([{ id: 'ace', name: 'ACE', capabilities: ['repaint'], available: true }]);
+    expect(up['ai-repaint']).toMatchObject({ enabled: true, title: 'Uses ACE' });
+    expect(up['ai-repaint'].generator.id).toBe('ace');
+  });
+});
