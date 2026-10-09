@@ -1,6 +1,6 @@
 import { saveProject, loadProject, listProjects, exportMix } from './api.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
-import { getGenOpts, setGenOpts, resetGenOpts } from './sidebar.js';
+import { getGenOpts, loadGenOpts, resetGenOpts } from './sidebar.js';
 import { serializeProject, deserializeProject } from './model/project.js';
 import { getState, loadDocument, clearDocument } from './store.js';
 import { resetView } from './engine.js';
@@ -67,7 +67,7 @@ export async function applyProject(json, projectState, { label = 'Project' } = {
     projectState.keyNote = doc.extras.keyNote ?? '';   // projects without a key stay keyless
     projectState.keyScale = doc.extras.keyScale ?? projectState.keyScale ?? 'minor';
     projectState.targetLength = doc.extras.targetLength ?? null;
-    if (doc.generationOpts && Object.keys(doc.generationOpts).length) setGenOpts(doc.generationOpts);
+    loadGenOpts(doc.generationOpts || {});
 
     player.stop();
     const { missing } = await loadDocument(doc);

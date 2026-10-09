@@ -613,12 +613,12 @@ export function getGenOpts() {
 }
 
 /**
- * Set generation options from an external source (project load, autosave restore).
- * Untrusted: every value is validated; invalid ones keep the current value.
+ * Generation options of a loaded project (or autosave): the defaults, overlaid with the
+ * project's own values. Nothing is inherited from the previously open project.
+ * Untrusted input: every value is validated; invalid ones fall back to the default.
  */
-export function setGenOpts(opts) {
-  if (!opts || typeof opts !== 'object') return;
-  advancedOpts = sanitizeGenOpts(opts, advancedOpts);
+export function loadGenOpts(opts) {
+  advancedOpts = sanitizeGenOpts(opts, { ...defaultOpts, summaryMode: advancedOpts.summaryMode });
   saveOpts();
   updateSummary();
 }

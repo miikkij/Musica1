@@ -68,3 +68,25 @@ test('New Project resets the generation options to defaults', async ({ page, pag
   const opts = await page.evaluate(() => JSON.parse(localStorage.getItem('composer_gen_opts')));
   expect(opts).toMatchObject({ steps: 100, cfg_scale: 7, negative_prompt: '' });
 });
+
+test('loading a project resets generation options before applying its own', async ({ page, pageErrors }) => {
+  await seed(page, JSON.stringify({ version: 2, tracks: [] }), { steps: 33, negative_prompt: 'noise', sampler_type: 'k-heun' });
+  const base = { version: 2, bpm: 120, timeSignature: [4, 4], masterVolume: 1, loopRegion: null, tracks: [] };
+  await mockApi(page, { projects: {
+    withOpts: { ...base, name: 'withOpts', generationOpts: { cfg_scale: 5 } },
+    noOpts: { ...base, name: 'noOpts', generationOpts: {} },
+  } });
+  await page.goto('/');
+  const opts = () => page.evaluate(() => JSON.parse(localStorage.getItem('composer_gen_opts')));
+
+  await page.click('#btn-load');
+  await page.click('.dialog-list-item:has-text("withOpts")');
+  await expect.poll(async () => (await opts()).cfg_scale).toBe(5);
+  expect(await opts()).toMatchObject({ steps: 100, negative_prompt: '', sampler_type: 'dpmpp-3m-sde' });
+
+  await page.evaluate(() => localStorage.setItem('composer_gen_opts', JSON.stringify({ steps: 44 })));
+  await page.click('#btn-load');
+  await page.click('.dialog-list-item:has-text("noOpts")');
+  await expect.poll(async () => (await opts()).cfg_scale).toBe(7);
+  expect((await opts()).steps).toBe(100);
+});
