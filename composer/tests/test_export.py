@@ -1,8 +1,32 @@
 import io
+import time
 import wave
+from unittest.mock import patch
 
+import numpy as np
 import pytest
+import soundfile as sf
+
+from composer.server.services.audio import mix_down
 from composer.tests.conftest import create_test_wav
+
+SR = 44100
+
+
+def write_wav(path, data, sr=SR):
+    """data: (frames,) mono or (frames, 2) stereo float."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(path), np.asarray(data, dtype=np.float32), sr, subtype="FLOAT")
+
+
+def dc(seconds, value=0.5, channels=1, sr=SR):
+    n = int(seconds * sr)
+    return np.full((n,) if channels == 1 else (n, channels), value, dtype=np.float32)
+
+
+def read_mix(resp):
+    data, sr = sf.read(io.BytesIO(resp.content), dtype="float32", always_2d=True)
+    return data, sr
 
 
 @pytest.fixture
@@ -26,6 +50,12 @@ def make_project(tracks=None, bpm=120):
     return {"bpm": bpm, "tracks": tracks}
 
 
+def track(clips, **kw):
+    return {"id": kw.pop("id", "t"), "clips": clips, **kw}
+
+
+# ── HTTP behaviour (kept from the original suite) ───────────────────────────
+
 def test_export_returns_wav(client, setup_export_clips):
     resp = client.post("/api/export", json=make_project())
     assert resp.status_code == 200
@@ -36,81 +66,186 @@ def test_export_wav_is_valid(client, setup_export_clips):
     resp = client.post("/api/export", json=make_project())
     buf = io.BytesIO(resp.content)
     with wave.open(buf) as f:
-        assert f.getnchannels() in (1, 2)
+        assert f.getnchannels() == 2
         assert f.getnframes() > 0
 
 
 def test_export_empty_tracks_returns_silence(client):
-    project = {"bpm": 120, "tracks": []}
-    resp = client.post("/api/export", json=project)
+    resp = client.post("/api/export", json={"bpm": 120, "tracks": []})
     assert resp.status_code == 200
-    buf = io.BytesIO(resp.content)
-    with wave.open(buf) as f:
-        assert f.getnframes() > 0
-
-
-def test_export_muted_track_excluded(client, tmp_generations, setup_export_clips):
-    project = {
-        "bpm": 120,
-        "tracks": [
-            {
-                "id": "1",
-                "name": "Drums",
-                "clips": [{"filename": "drums.wav", "startTime": 0, "loopCount": 1}],
-                "volume": 1.0,
-                "muted": True,
-                "solo": False,
-            }
-        ],
-    }
-    resp = client.post("/api/export", json=project)
-    assert resp.status_code == 200
-
-
-def test_export_solo_track(client, tmp_generations, setup_export_clips):
-    project = {
-        "bpm": 120,
-        "tracks": [
-            {
-                "id": "1",
-                "name": "Drums",
-                "clips": [{"filename": "drums.wav", "startTime": 0, "loopCount": 1}],
-                "volume": 1.0,
-                "muted": False,
-                "solo": True,
-            },
-            {
-                "id": "2",
-                "name": "Bass",
-                "clips": [{"filename": "bass.wav", "startTime": 0, "loopCount": 1}],
-                "volume": 1.0,
-                "muted": False,
-                "solo": False,
-            },
-        ],
-    }
-    resp = client.post("/api/export", json=project)
-    assert resp.status_code == 200
+    data, _ = read_mix(resp)
+    assert len(data) > 0 and not data.any()
 
 
 def test_export_with_automation_and_loops(client, setup_export_clips):
-    project = {
-        "bpm": 120,
-        "tracks": [
-            {
-                "id": "1",
-                "name": "Drums",
-                "clips": [{"filename": "drums.wav", "startTime": 0.5, "loopCount": 1.5}],
-                "volume": 0.8,
-                "muted": False,
-                "solo": False,
-                "automation": {"points": [{"time": 0, "value": 1}, {"time": 3, "value": 0.2}]},
-            }
-        ],
-    }
+    project = make_project([track([{"filename": "drums.wav", "startTime": 0.5, "loopCount": 1.5}],
+                                  volume=0.8, automation={"points": [{"time": 0, "value": 1}, {"time": 3, "value": 0.2}]})])
     resp = client.post("/api/export", json=project)
     assert resp.status_code == 200
     with wave.open(io.BytesIO(resp.content)) as f:
         duration = f.getnframes() / f.getframerate()
     # 0.5 s offset + 2 s clip * 1.5 loops
-    assert duration == pytest.approx(3.5, abs=0.05)
+    assert duration == pytest.approx(3.5, abs=0.01)
+
+
+def test_missing_clip_files_are_listed(client, setup_export_clips):
+    project = make_project([track([{"filename": "drums.wav", "startTime": 0},
+                                   {"filename": "Loops/gone.wav", "startTime": 1},
+                                   {"filename": "lost.wav", "startTime": 2}])])
+    resp = client.post("/api/export", json=project)
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert "Loops/gone.wav" in detail and "lost.wav" in detail and "drums.wav" not in detail
+
+
+def test_mp3_without_ffmpeg_is_501(client, setup_export_clips):
+    with patch("composer.server.routes.export.shutil.which", return_value=None):
+        resp = client.post("/api/export?format=mp3", json=make_project())
+    assert resp.status_code == 501
+    assert "FFmpeg" in resp.json()["detail"]
+
+
+def test_unknown_format_rejected(client, setup_export_clips):
+    assert client.post("/api/export?format=ogg", json=make_project()).status_code == 422
+
+
+# ── Gain law (contract 2) ───────────────────────────────────────────────────
+
+def test_master_track_and_automation_multiply(tmp_generations):
+    write_wav(tmp_generations / "dc.wav", dc(2.0, 0.5, channels=2))
+    project = {"masterVolume": 0.5, "tracks": [track(
+        [{"filename": "dc.wav", "startTime": 0}], volume=0.8,
+        automation=[{"time": 0.0, "value": 1.0}, {"time": 1.0, "value": 0.0}])]}
+    mix = mix_down(project, tmp_generations).audio
+    # t=0: 0.5 * 0.5 * 0.8 * 1.0
+    assert mix[0, 0] == pytest.approx(0.2, abs=1e-4)
+    # t=0.5: automation 0.5 → 0.1
+    assert mix[SR // 2, 0] == pytest.approx(0.1, abs=1e-3)
+    # after the last point the value holds (0)
+    assert abs(mix[int(1.5 * SR), 0]) < 1e-6
+
+
+def test_automation_holds_first_value_before_first_point(tmp_generations):
+    write_wav(tmp_generations / "dc.wav", dc(2.0, 0.5, channels=2))
+    project = {"tracks": [track([{"filename": "dc.wav", "startTime": 0}],
+                                automation={"points": [{"time": 1.0, "value": 0.5}, {"time": 2.0, "value": 1.0}]})]}
+    mix = mix_down(project, tmp_generations).audio
+    assert mix[100, 0] == pytest.approx(0.25, abs=1e-4)
+
+
+def test_no_automation_means_unity(tmp_generations):
+    write_wav(tmp_generations / "dc.wav", dc(1.0, 0.5, channels=2))
+    mix = mix_down({"tracks": [track([{"filename": "dc.wav", "startTime": 0}], automation=[])]}, tmp_generations).audio
+    assert mix[0, 0] == pytest.approx(0.5, abs=1e-5)
+
+
+def test_mute_and_solo(tmp_generations):
+    write_wav(tmp_generations / "a.wav", dc(1.0, 0.25, channels=2))
+    write_wav(tmp_generations / "b.wav", dc(1.0, 0.5, channels=2))
+    a = track([{"filename": "a.wav", "startTime": 0}], id="a")
+    b = track([{"filename": "b.wav", "startTime": 0}], id="b")
+    assert mix_down({"tracks": [a, {**b, "mute": True}]}, tmp_generations).audio[0, 0] == pytest.approx(0.25)
+    assert mix_down({"tracks": [a, {**b, "muted": True}]}, tmp_generations).audio[0, 0] == pytest.approx(0.25)
+    assert mix_down({"tracks": [a, {**b, "solo": True}]}, tmp_generations).audio[0, 0] == pytest.approx(0.5)
+
+
+# ── Pan (StereoPannerNode equal-power law) ──────────────────────────────────
+
+@pytest.mark.parametrize("pan", [-1.0, -0.5, 0.0, 0.3, 1.0])
+def test_pan_mono_source(tmp_generations, pan):
+    write_wav(tmp_generations / "m.wav", dc(0.5, 0.8))
+    mix = mix_down({"tracks": [track([{"filename": "m.wav", "startTime": 0}], pan=pan)]}, tmp_generations).audio
+    x = (pan + 1) / 2
+    assert mix[0, 0] == pytest.approx(0.8 * np.cos(x * np.pi / 2), abs=1e-4)
+    assert mix[0, 1] == pytest.approx(0.8 * np.sin(x * np.pi / 2), abs=1e-4)
+    # equal power: total energy constant
+    assert mix[0, 0] ** 2 + mix[0, 1] ** 2 == pytest.approx(0.64, abs=1e-3)
+
+
+def test_pan_stereo_source(tmp_generations):
+    lr = np.stack([dc(0.5, 0.4), dc(0.5, 0.2)], axis=1)
+    write_wav(tmp_generations / "s.wav", lr)
+    clip = [{"filename": "s.wav", "startTime": 0}]
+    center = mix_down({"tracks": [track(clip, pan=0)]}, tmp_generations).audio[0]
+    assert center == pytest.approx([0.4, 0.2], abs=1e-4)
+    hard_left = mix_down({"tracks": [track(clip, pan=-1)]}, tmp_generations).audio[0]
+    assert hard_left == pytest.approx([0.6, 0.0], abs=1e-4)
+    right = mix_down({"tracks": [track(clip, pan=0.5)]}, tmp_generations).audio[0]
+    g = np.pi / 4  # pan 0.5 → x = 0.5
+    assert right == pytest.approx([0.4 * np.cos(g), 0.2 + 0.4 * np.sin(g)], abs=1e-4)
+
+
+def test_mono_clip_upmixed_when_track_has_stereo(tmp_generations):
+    write_wav(tmp_generations / "m.wav", dc(0.5, 0.3))
+    write_wav(tmp_generations / "s.wav", dc(0.5, 0.1, channels=2))
+    mix = mix_down({"tracks": [track([{"filename": "m.wav", "startTime": 0},
+                                      {"filename": "s.wav", "startTime": 0}])]}, tmp_generations).audio
+    assert mix[0] == pytest.approx([0.4, 0.4], abs=1e-4)
+
+
+# ── Clip placement ──────────────────────────────────────────────────────────
+
+def test_offset_duration_and_fractional_loops(tmp_generations):
+    ramp = np.linspace(0, 1, SR, endpoint=False, dtype=np.float32)  # 1 s, value == time
+    write_wav(tmp_generations / "Loops" / "ramp.wav", ramp)
+    clip = {"filename": "Loops/ramp.wav", "startTime": 1.0, "offset": 0.25, "duration": 0.5, "loopCount": 2.5}
+    mix = mix_down({"tracks": [track([clip], pan=-1)]}, tmp_generations).audio[:, 0]  # hard-left: mono gain 1
+    assert len(mix) == int(1.0 * SR + 1.25 * SR)
+    assert not mix[: SR].any()
+    assert mix[SR] == pytest.approx(0.25, abs=1e-3)            # starts at offset
+    assert mix[SR + SR // 2 - 1] == pytest.approx(0.75, abs=1e-3)
+    assert mix[SR + SR // 2] == pytest.approx(0.25, abs=1e-3)  # loops back
+    assert mix[-1] == pytest.approx(0.5, abs=1e-3)             # half of 3rd loop
+
+
+def test_resamples_other_rates(tmp_generations):
+    write_wav(tmp_generations / "lo.wav", dc(1.0, 0.5, sr=22050), sr=22050)
+    result = mix_down({"tracks": [track([{"filename": "lo.wav", "startTime": 0}])]}, tmp_generations)
+    assert result.sample_rate == SR
+    assert len(result.audio) == pytest.approx(SR, abs=64)
+
+
+# ── Normalisation and clip guard ────────────────────────────────────────────
+
+def test_normalize_off_by_default(client, tmp_generations):
+    write_wav(tmp_generations / "q.wav", dc(0.5, 0.1, channels=2))
+    project = {"tracks": [track([{"filename": "q.wav", "startTime": 0}])]}
+    data, _ = read_mix(client.post("/api/export", json=project))
+    assert np.max(np.abs(data)) == pytest.approx(0.1, abs=1e-3)
+
+    resp = client.post("/api/export?normalize=true", json=project)
+    assert resp.headers["X-Musica1-Normalized"] == "true"
+    data, _ = read_mix(resp)
+    assert np.max(np.abs(data)) == pytest.approx(10 ** (-1 / 20), abs=1e-3)
+
+    data, _ = read_mix(client.post("/api/export", json={**project, "normalize": True}))
+    assert np.max(np.abs(data)) == pytest.approx(10 ** (-1 / 20), abs=1e-3)
+
+
+def test_clip_guard_warns(client, tmp_generations):
+    write_wav(tmp_generations / "loud.wav", dc(0.5, 0.9, channels=2))
+    clips = [{"filename": "loud.wav", "startTime": 0}]
+    project = {"tracks": [track(clips, id="a"), track(clips, id="b")]}
+    resp = client.post("/api/export", json=project)
+    assert resp.status_code == 200
+    assert "clipped" in resp.headers["X-Musica1-Warning"]
+    assert float(resp.headers["X-Musica1-Peak-dBFS"]) > 0
+    data, _ = read_mix(resp)
+    assert np.max(np.abs(data)) <= 1.0
+
+
+# ── Performance ─────────────────────────────────────────────────────────────
+
+@pytest.mark.perf
+def test_120s_clip_with_automation_is_fast(tmp_generations):
+    rng = np.random.default_rng(0)
+    write_wav(tmp_generations / "long.wav", (rng.standard_normal((120 * SR, 2)) * 0.1).astype(np.float32))
+    project = {"tracks": [track([{"filename": "long.wav", "startTime": 0}], volume=0.9, pan=0.2,
+                                automation=[{"time": t, "value": (t % 7) / 7} for t in range(0, 120, 3)])]}
+    mix_down(project, tmp_generations)  # warm-up (imports, page cache)
+    timings = []
+    for _ in range(3):  # best of 3: robust to a busy machine
+        t0 = time.perf_counter()
+        mix_down(project, tmp_generations)
+        timings.append(time.perf_counter() - t0)
+    assert min(timings) < 0.2, f"mix took {min(timings):.3f}s (old chunked pydub path: ~4.25s)"

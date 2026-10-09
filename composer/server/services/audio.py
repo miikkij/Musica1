@@ -1,6 +1,10 @@
+import io
+from dataclasses import dataclass
+
 import librosa
 import numpy as np
 import soundfile as sf
+import soxr
 from pathlib import Path
 from pydub import AudioSegment
 
@@ -19,136 +23,201 @@ def detect_bpm(filepath: Path) -> float | None:
         return None
 
 
-def _get_automation_volume_at(points: list[dict], time_s: float) -> float:
-    """Linear interpolation of automation volume at a given time (seconds).
-    Returns 1.0 if no points exist.
+# ── Mix-down (contract 2) ───────────────────────────────────────────────────
+
+MIX_SAMPLE_RATE = 44100
+
+
+class MissingClipsError(Exception):
+    def __init__(self, filenames: list[str]):
+        super().__init__(f"Missing clip files: {', '.join(filenames)}")
+        self.filenames = filenames
+
+
+@dataclass
+class MixResult:
+    audio: np.ndarray          # float32, shape (frames, 2)
+    sample_rate: int
+    peak_dbfs: float           # before any normalisation / clip guard
+    clipped: bool              # peak exceeded 0 dBFS and was hard-limited
+    normalized: bool
+
+
+def _num(value, default: float) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    return v if np.isfinite(v) else default
+
+
+def _automation_points(track: dict) -> list[tuple[float, float]]:
+    """Contract 3 uses a list; engine.js getState() uses {points: [...]}."""
+    auto = track.get("automation")
+    if isinstance(auto, dict):
+        auto = auto.get("points")
+    if not isinstance(auto, list):
+        return []
+    return sorted((_num(p.get("time"), 0.0), _num(p.get("value"), 1.0)) for p in auto if isinstance(p, dict))
+
+
+def _is_muted(track: dict) -> bool:
+    return bool(track.get("mute", track.get("muted", False)))
+
+
+def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray]:
+    """Decode every referenced file once, at MIX_SAMPLE_RATE, as float32 (frames, channels)."""
+    cache: dict[str, np.ndarray] = {}
+    missing: list[str] = []
+    for track in tracks:
+        for clip in track.get("clips") or []:
+            name = clip.get("filename")
+            if not name or name in cache or name in missing:
+                continue
+            path = safe_join(gen_dir, name)
+            if not path.is_file():
+                missing.append(name)
+                continue
+            data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+            if data.shape[1] > 2:
+                data = data[:, :2]
+            if sr != MIX_SAMPLE_RATE and len(data):
+                data = soxr.resample(data, sr, MIX_SAMPLE_RATE).astype(np.float32, copy=False)
+            cache[name] = data
+    if missing:
+        raise MissingClipsError(missing)
+    return cache
+
+
+def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
+    """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed)."""
+    offset = max(0, int(round(_num(clip.get("offset"), 0.0) * sr)))
+    seg = source[offset:]
+    duration = _num(clip.get("duration"), 0.0)
+    if duration > 0:
+        seg = seg[: int(round(duration * sr))]
+    loop_count = max(0.0, _num(clip.get("loopCount"), 1.0))
+    total = int(round(len(seg) * loop_count))
+    if total == 0 or len(seg) == 0:
+        return seg[:0]
+    reps = -(-total // len(seg))  # ceil
+    return np.tile(seg, (reps, 1))[:total] if reps > 1 else seg[:total]
+
+
+def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
+    """Add ``buf`` into stereo ``dest`` using the Web Audio StereoPannerNode
+    equal-power algorithm (separate mono and stereo variants)."""
+    pan = float(np.clip(pan, -1.0, 1.0))
+    if buf.shape[1] == 1:
+        x = (pan + 1.0) / 2.0
+        mono = buf[:, 0]
+        dest[:, 0] += mono * np.float32(np.cos(x * np.pi / 2))
+        dest[:, 1] += mono * np.float32(np.sin(x * np.pi / 2))
+        return
+    if pan == 0.0:
+        dest += buf
+        return
+    left, right = buf[:, 0], buf[:, 1]
+    x = pan + 1.0 if pan < 0 else pan
+    g_l, g_r = np.float32(np.cos(x * np.pi / 2)), np.float32(np.sin(x * np.pi / 2))
+    if pan < 0:
+        dest[:, 0] += left
+        dest[:, 0] += right * g_l
+        dest[:, 1] += right * g_r
+    else:
+        dest[:, 0] += left * g_l
+        dest[:, 1] += right
+        dest[:, 1] += left * g_r
+
+
+def mix_down(project: dict, generations_dir: Path, normalize: bool = False) -> MixResult:
+    """Render the project like the browser plays it (contract 2).
+
+    gain(t) = masterVolume × track.volume × automation(t), with automation
+    linearly interpolated, held flat outside its points, and 1 when there
+    are none. Mute/solo follow engine semantics. Pan uses the equal-power
+    StereoPannerNode law. A track whose clips are all mono pans as mono, as a
+    Web Audio graph does. Peak normalisation to -1 dBFS only happens when
+    ``normalize``; otherwise anything over 0 dBFS is hard-limited and reported.
+
+    Accepts both the engine.js getState() shape (muted, automation.points) and
+    project format v2 (mute, automation list, pan, offset/duration, masterVolume).
+    Raises MissingClipsError listing every clip file that doesn't exist.
     """
-    if not points:
-        return 1.0
-    if time_s <= points[0]["time"]:
-        return points[0]["value"]
-    if time_s >= points[-1]["time"]:
-        return points[-1]["value"]
-    for i in range(len(points) - 1):
-        t0, v0 = points[i]["time"], points[i]["value"]
-        t1, v1 = points[i + 1]["time"], points[i + 1]["value"]
-        if t0 <= time_s <= t1:
-            t = (time_s - t0) / (t1 - t0) if t1 != t0 else 0
-            return v0 + t * (v1 - v0)
-    return points[-1]["value"]
+    sr = MIX_SAMPLE_RATE
+    tracks = [t for t in (project.get("tracks") or []) if isinstance(t, dict)]
+    any_solo = any(t.get("solo") for t in tracks)
+    active = [t for t in tracks if not _is_muted(t) and (not any_solo or t.get("solo"))]
 
+    sources = _load_clips(active, generations_dir)
+    master = _num(project.get("masterVolume"), 1.0)
 
-def _apply_automation(audio: AudioSegment, points: list[dict], start_time_s: float) -> AudioSegment:
-    """Apply volume automation to an audio segment by processing in small chunks."""
-    if not points:
-        return audio
-
-    chunk_ms = 50  # 50ms chunks for smooth automation
-    result = AudioSegment.empty()
-    total_ms = len(audio)
-
-    for pos_ms in range(0, total_ms, chunk_ms):
-        end_ms = min(pos_ms + chunk_ms, total_ms)
-        chunk = audio[pos_ms:end_ms]
-
-        # Get automation volume at the midpoint of this chunk
-        mid_time_s = start_time_s + (pos_ms + (end_ms - pos_ms) / 2) / 1000.0
-        vol = _get_automation_volume_at(points, mid_time_s)
-
-        if vol <= 0.001:
-            result += AudioSegment.silent(duration=end_ms - pos_ms, frame_rate=audio.frame_rate)
+    rendered: list[tuple[np.ndarray, int, dict]] = []  # (track buffer, start frame, track)
+    end_frame = 0
+    for track in active:
+        placed = []
+        for clip in track.get("clips") or []:
+            if not clip.get("filename"):
+                continue
+            samples = _clip_samples(clip, sources[clip["filename"]], sr)
+            if len(samples) == 0:
+                continue
+            start = max(0, int(round(_num(clip.get("startTime"), 0.0) * sr)))
+            placed.append((start, samples))
+        if not placed:
+            continue
+        t_start = min(s for s, _ in placed)
+        t_end = max(s + len(x) for s, x in placed)
+        channels = max(x.shape[1] for _, x in placed)
+        if len(placed) == 1:
+            buf = placed[0][1]  # read-only view of the decoded source; never mutated below
         else:
-            vol_db = 20 * np.log10(vol)
-            result += chunk + vol_db
+            buf = np.zeros((t_end - t_start, channels), dtype=np.float32)
+            for start, samples in placed:
+                if samples.shape[1] < channels:  # Web Audio "speakers" up-mix: L = R = mono
+                    samples = np.repeat(samples, channels, axis=1)
+                buf[start - t_start:start - t_start + len(samples)] += samples
+        rendered.append((buf, t_start, track))
+        end_frame = max(end_frame, t_end)
 
-    return result
+    if end_frame == 0:
+        return MixResult(np.zeros((sr, 2), dtype=np.float32), sr, float("-inf"), False, False)
+
+    mix = np.zeros((end_frame, 2), dtype=np.float32)
+    for buf, t_start, track in rendered:
+        gain = master * _num(track.get("volume"), 1.0)
+        points = _automation_points(track)
+        if points:
+            # Interpolate in frame units (relative to this track's buffer) to skip a divide.
+            xp = [t * sr - t_start for t, _ in points]
+            curve = np.interp(np.arange(len(buf), dtype=np.float32), xp, [v * gain for _, v in points])
+            buf = buf * curve.astype(np.float32, copy=False)[:, None]
+        elif gain != 1.0:
+            buf = buf * np.float32(gain)
+        _pan_into(mix[t_start:t_start + len(buf)], buf, _num(track.get("pan"), 0.0))
+
+    peak = float(max(mix.max(), -mix.min()))
+    peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")
+    clipped = False
+    if normalize and peak > 0:
+        mix *= np.float32(10 ** (-1.0 / 20) / peak)
+    elif peak > 1.0:
+        np.clip(mix, -1.0, 1.0, out=mix)
+        clipped = True
+    return MixResult(mix, sr, peak_dbfs, clipped, normalize and peak > 0)
 
 
-def mix_down(tracks: list[dict], generations_dir: Path, bpm: float) -> AudioSegment:
-    """Mix all tracks into a single AudioSegment.
-
-    Expected track format (from engine.js getState()):
-      { volume, muted, solo, automation: { points: [{time, value}] },
-        clips: [{ filename, startTime, loopCount }] }
-    """
-    any_solo = any(t.get("solo", False) for t in tracks)
-    active_tracks = []
-    for t in tracks:
-        if t.get("muted", False):
-            continue
-        if any_solo and not t.get("solo", False):
-            continue
-        active_tracks.append(t)
-
-    if not active_tracks:
-        return AudioSegment.silent(duration=1000)
-
-    # Calculate total duration
-    max_end_ms = 0
-    for track in active_tracks:
-        for clip in track.get("clips", []):
-            filepath = safe_join(generations_dir, clip["filename"])
-            if not filepath.exists():
-                continue
-            audio = AudioSegment.from_wav(str(filepath))
-            loop_count = clip.get("loopCount", 1)
-            start_ms = int(clip["startTime"] * 1000)
-            clip_dur_ms = len(audio) * loop_count
-            end_ms = start_ms + int(clip_dur_ms)
-            if end_ms > max_end_ms:
-                max_end_ms = end_ms
-
-    mix = AudioSegment.silent(duration=max_end_ms, frame_rate=44100)
-
-    for track in active_tracks:
-        volume = track.get("volume", 1.0)
-        auto_points = []
-        automation = track.get("automation")
-        if automation and automation.get("points"):
-            auto_points = automation["points"]
-
-        for clip in track.get("clips", []):
-            filepath = safe_join(generations_dir, clip["filename"])
-            if not filepath.exists():
-                continue
-            audio = AudioSegment.from_wav(str(filepath))
-            if audio.channels == 1:
-                audio = audio.set_channels(2)
-            if audio.frame_rate != 44100:
-                audio = audio.set_frame_rate(44100)
-
-            loop_count = clip.get("loopCount", 1)
-            # Loop the audio
-            if loop_count > 1:
-                full_loops = int(loop_count)
-                looped = audio * full_loops
-                # Handle fractional loops
-                frac = loop_count - full_loops
-                if frac > 0:
-                    partial_ms = int(len(audio) * frac)
-                    looped += audio[:partial_ms]
-                audio = looped
-
-            start_time_s = clip["startTime"]
-            start_ms = int(start_time_s * 1000)
-
-            # Apply static track volume
-            if volume < 0.999:
-                volume_db = 20 * np.log10(max(volume, 0.001))
-                audio = audio + volume_db
-
-            # Apply volume automation
-            if auto_points:
-                audio = _apply_automation(audio, auto_points, start_time_s)
-
-            mix = mix.overlay(audio, position=start_ms)
-
-    # Normalize to -1dB peak
-    if mix.dBFS != float("-inf"):
-        change_in_dBFS = -1.0 - mix.max_dBFS
-        mix = mix.apply_gain(change_in_dBFS)
-
-    return mix
+def encode_mix(result: MixResult, fmt: str) -> tuple[bytes, str, str]:
+    """Encode to (bytes, media type, extension). MP3 needs ffmpeg on PATH (checked by the route)."""
+    if fmt == "mp3":
+        pcm = (np.clip(result.audio, -1.0, 1.0) * 32767).astype("<i2")
+        seg = AudioSegment(pcm.tobytes(), frame_rate=result.sample_rate, sample_width=2, channels=2)
+        buf = io.BytesIO()
+        seg.export(buf, format="mp3", bitrate="320k")
+        return buf.getvalue(), "audio/mpeg", "mp3"
+    buf = io.BytesIO()
+    sf.write(buf, result.audio, result.sample_rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue(), "audio/wav", "wav"
 
 
 def loop_clip(filepath: Path, repeat_count: int, output_dir: Path) -> Path:
