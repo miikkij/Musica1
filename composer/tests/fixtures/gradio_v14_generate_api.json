@@ -1,0 +1,1073 @@
+{
+ "named_endpoints": {
+  "/generate": {
+   "parameters": [
+    {
+     "label": "parameter_10",
+     "parameter_name": "param_0",
+     "parameter_has_default": false,
+     "parameter_default": null,
+     "type": {
+      "type": "string"
+     },
+     "python_type": {
+      "type": "str",
+      "description": ""
+     },
+     "component": "Textbox",
+     "example_input": "Hello!!"
+    },
+    {
+     "label": "parameter_11",
+     "parameter_name": "param_1",
+     "parameter_has_default": true,
+     "parameter_default": "",
+     "type": {
+      "type": "string"
+     },
+     "python_type": {
+      "type": "str",
+      "description": ""
+     },
+     "component": "Textbox",
+     "example_input": "Hello!!"
+    },
+    {
+     "label": "Bars",
+     "parameter_name": "param_2",
+     "parameter_has_default": true,
+     "parameter_default": 8,
+     "type": {
+      "type": "string",
+      "enum": [
+       4,
+       8
+      ]
+     },
+     "python_type": {
+      "type": "Literal['4', '8']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": 4
+    },
+    {
+     "label": "BPM",
+     "parameter_name": "param_3",
+     "parameter_has_default": true,
+     "parameter_default": 128,
+     "type": {
+      "type": "string",
+      "enum": [
+       100,
+       110,
+       120,
+       128,
+       130,
+       140,
+       150
+      ]
+     },
+     "python_type": {
+      "type": "Literal['100', '110', '120', '128', '130', '140', '150']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": 100
+    },
+    {
+     "label": "Key",
+     "parameter_name": "param_4",
+     "parameter_has_default": true,
+     "parameter_default": "F",
+     "type": {
+      "type": "string",
+      "enum": [
+       "A",
+       "A#",
+       "B",
+       "C",
+       "C#",
+       "D",
+       "D#",
+       "E",
+       "F",
+       "F#",
+       "G",
+       "G#"
+      ]
+     },
+     "python_type": {
+      "type": "Literal['A', 'A#', 'B', 'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": "A"
+    },
+    {
+     "label": "Scale",
+     "parameter_name": "param_5",
+     "parameter_has_default": true,
+     "parameter_default": "minor",
+     "type": {
+      "type": "string",
+      "enum": [
+       "major",
+       "minor"
+      ]
+     },
+     "python_type": {
+      "type": "Literal['major', 'minor']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": "major"
+    },
+    {
+     "label": "Loop",
+     "parameter_name": "param_6",
+     "parameter_has_default": true,
+     "parameter_default": true,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    },
+    {
+     "label": "One Shot",
+     "parameter_name": "param_7",
+     "parameter_has_default": true,
+     "parameter_default": false,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    },
+    {
+     "label": "Note",
+     "parameter_name": "param_8",
+     "parameter_has_default": true,
+     "parameter_default": "F#",
+     "type": {
+      "type": "string",
+      "enum": [
+       "C",
+       "C#",
+       "D",
+       "D#",
+       "E",
+       "F",
+       "F#",
+       "G",
+       "G#",
+       "A",
+       "A#",
+       "B"
+      ]
+     },
+     "python_type": {
+      "type": "Literal['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": "C"
+    },
+    {
+     "label": "Octave",
+     "parameter_name": "param_9",
+     "parameter_has_default": true,
+     "parameter_default": "4",
+     "type": {
+      "type": "string",
+      "enum": [
+       "0",
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6",
+       "7"
+      ]
+     },
+     "python_type": {
+      "type": "Literal['0', '1', '2', '3', '4', '5', '6', '7']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": "0"
+    },
+    {
+     "label": "Dry",
+     "parameter_name": "param_10",
+     "parameter_has_default": true,
+     "parameter_default": false,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    },
+    {
+     "label": "Wet",
+     "parameter_name": "param_11",
+     "parameter_has_default": true,
+     "parameter_default": true,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    },
+    {
+     "label": "CFG scale",
+     "parameter_name": "param_12",
+     "parameter_has_default": true,
+     "parameter_default": 7.0,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 0.0 and 25.0"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 0.0
+    },
+    {
+     "label": "Steps",
+     "parameter_name": "param_13",
+     "parameter_has_default": true,
+     "parameter_default": 75,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 1 and 500"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 1
+    },
+    {
+     "label": "Preview Every",
+     "parameter_name": "param_14",
+     "parameter_has_default": true,
+     "parameter_default": 0,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 0 and 100"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 0
+    },
+    {
+     "label": "Seed (set to -1 for random)",
+     "parameter_name": "param_15",
+     "parameter_has_default": true,
+     "parameter_default": "-1",
+     "type": {
+      "type": "string"
+     },
+     "python_type": {
+      "type": "str",
+      "description": ""
+     },
+     "component": "Textbox",
+     "example_input": "Hello!!"
+    },
+    {
+     "label": "Sampler type",
+     "parameter_name": "param_16",
+     "parameter_has_default": true,
+     "parameter_default": "dpmpp-3m-sde",
+     "type": {
+      "type": "string",
+      "enum": [
+       "dpmpp-2m-sde",
+       "dpmpp-3m-sde",
+       "k-heun",
+       "k-lms",
+       "k-dpmpp-2s-ancestral",
+       "k-dpm-2",
+       "k-dpm-fast"
+      ]
+     },
+     "python_type": {
+      "type": "Literal['dpmpp-2m-sde', 'dpmpp-3m-sde', 'k-heun', 'k-lms', 'k-dpmpp-2s-ancestral', 'k-dpm-2', 'k-dpm-fast']",
+      "description": ""
+     },
+     "component": "Dropdown",
+     "example_input": "dpmpp-2m-sde"
+    },
+    {
+     "label": "Sigma min",
+     "parameter_name": "param_17",
+     "parameter_has_default": true,
+     "parameter_default": 0.03,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 0.0 and 2.0"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 0.0
+    },
+    {
+     "label": "Sigma max",
+     "parameter_name": "param_18",
+     "parameter_has_default": true,
+     "parameter_default": 500,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 0.0 and 1000.0"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 0.0
+    },
+    {
+     "label": "CFG rescale amount",
+     "parameter_name": "param_19",
+     "parameter_has_default": true,
+     "parameter_default": 0.0,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 0.0 and 1"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 0.0
+    },
+    {
+     "label": "Use for Style Transfer",
+     "parameter_name": "param_20",
+     "parameter_has_default": true,
+     "parameter_default": false,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    },
+    {
+     "label": "Input audio",
+     "parameter_name": "param_21",
+     "parameter_has_default": false,
+     "parameter_default": null,
+     "type": {
+      "$defs": {
+       "FileDataMeta": {
+        "properties": {
+         "_type": {
+          "const": "gradio.FileData",
+          "title": "Type",
+          "type": "string"
+         }
+        },
+        "required": [
+         "_type"
+        ],
+        "title": "FileDataMeta",
+        "type": "object"
+       }
+      },
+      "properties": {
+       "path": {
+        "title": "Path",
+        "type": "string"
+       },
+       "url": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Url"
+       },
+       "size": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Size"
+       },
+       "orig_name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Orig Name"
+       },
+       "mime_type": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Mime Type"
+       },
+       "is_stream": {
+        "default": false,
+        "title": "Is Stream",
+        "type": "boolean"
+       },
+       "meta": {
+        "$ref": "#/$defs/FileDataMeta"
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "title": "FileData",
+      "type": "object",
+      "additional_description": "The FileData class is a subclass of the GradioModel class that represents a file object within a Gradio interface. It is used to store file data and metadata when a file is uploaded.\n\nAttributes:\n    path: The server file path where the file is stored.\n    url: The normalized server URL pointing to the file.\n    size: The size of the file in bytes.\n    orig_name: The original filename before upload.\n    mime_type: The MIME type of the file.\n    is_stream: Indicates whether the file is a stream.\n    meta: Additional metadata used internally (should not be changed)."
+     },
+     "python_type": {
+      "type": "filepath",
+      "description": "The FileData class is a subclass of the GradioModel class that represents a file object within a Gradio interface. It is used to store file data and metadata when a file is uploaded.\n\nAttributes:\n    path: The server file path where the file is stored.\n    url: The normalized server URL pointing to the file.\n    size: The size of the file in bytes.\n    orig_name: The original filename before upload.\n    mime_type: The MIME type of the file.\n    is_stream: Indicates whether the file is a stream.\n    meta: Additional metadata used internally (should not be changed)."
+     },
+     "component": "Audio",
+     "example_input": {
+      "path": "https://github.com/gradio-app/gradio/raw/main/test/test_files/audio_sample.wav",
+      "meta": {
+       "_type": "gradio.FileData"
+      },
+      "orig_name": "audio_sample.wav",
+      "url": "https://github.com/gradio-app/gradio/raw/main/test/test_files/audio_sample.wav"
+     }
+    },
+    {
+     "label": "Init noise level",
+     "parameter_name": "param_22",
+     "parameter_has_default": true,
+     "parameter_default": 0.9,
+     "type": {
+      "type": "number",
+      "description": "numeric value between 0.1 and 5.0"
+     },
+     "python_type": {
+      "type": "float",
+      "description": ""
+     },
+     "component": "Slider",
+     "example_input": 0.1
+    },
+    {
+     "label": "MIDI Output",
+     "parameter_name": "param_23",
+     "parameter_has_default": true,
+     "parameter_default": true,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    },
+    {
+     "label": "Spectrogram Output",
+     "parameter_name": "param_24",
+     "parameter_has_default": true,
+     "parameter_default": true,
+     "type": {
+      "type": "boolean"
+     },
+     "python_type": {
+      "type": "bool",
+      "description": ""
+     },
+     "component": "Checkbox",
+     "example_input": true
+    }
+   ],
+   "returns": [
+    {
+     "label": "Output audio",
+     "type": {
+      "$defs": {
+       "FileDataMeta": {
+        "properties": {
+         "_type": {
+          "const": "gradio.FileData",
+          "title": "Type",
+          "type": "string"
+         }
+        },
+        "required": [
+         "_type"
+        ],
+        "title": "FileDataMeta",
+        "type": "object"
+       }
+      },
+      "properties": {
+       "path": {
+        "title": "Path",
+        "type": "string"
+       },
+       "url": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Url"
+       },
+       "size": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Size"
+       },
+       "orig_name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Orig Name"
+       },
+       "mime_type": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Mime Type"
+       },
+       "is_stream": {
+        "default": false,
+        "title": "Is Stream",
+        "type": "boolean"
+       },
+       "meta": {
+        "$ref": "#/$defs/FileDataMeta"
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "title": "FileData",
+      "type": "object",
+      "additional_description": "The FileData class is a subclass of the GradioModel class that represents a file object within a Gradio interface. It is used to store file data and metadata when a file is uploaded.\n\nAttributes:\n    path: The server file path where the file is stored.\n    url: The normalized server URL pointing to the file.\n    size: The size of the file in bytes.\n    orig_name: The original filename before upload.\n    mime_type: The MIME type of the file.\n    is_stream: Indicates whether the file is a stream.\n    meta: Additional metadata used internally (should not be changed)."
+     },
+     "python_type": {
+      "type": "filepath",
+      "description": ""
+     },
+     "component": "Audio"
+    },
+    {
+     "label": "Output spectrogram",
+     "type": {
+      "$defs": {
+       "FileData": {
+        "description": "The FileData class is a subclass of the GradioModel class that represents a file object within a Gradio interface. It is used to store file data and metadata when a file is uploaded.\n\nAttributes:\n    path: The server file path where the file is stored.\n    url: The normalized server URL pointing to the file.\n    size: The size of the file in bytes.\n    orig_name: The original filename before upload.\n    mime_type: The MIME type of the file.\n    is_stream: Indicates whether the file is a stream.\n    meta: Additional metadata used internally (should not be changed).",
+        "properties": {
+         "path": {
+          "title": "Path",
+          "type": "string"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "$ref": "#/$defs/FileDataMeta"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "title": "FileData",
+        "type": "object"
+       },
+       "FileDataMeta": {
+        "properties": {
+         "_type": {
+          "const": "gradio.FileData",
+          "title": "Type",
+          "type": "string"
+         }
+        },
+        "required": [
+         "_type"
+        ],
+        "title": "FileDataMeta",
+        "type": "object"
+       },
+       "GalleryImage": {
+        "properties": {
+         "image": {
+          "$ref": "#/$defs/ImageData"
+         },
+         "caption": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Caption"
+         }
+        },
+        "required": [
+         "image"
+        ],
+        "title": "GalleryImage",
+        "type": "object"
+       },
+       "GalleryVideo": {
+        "properties": {
+         "video": {
+          "$ref": "#/$defs/FileData"
+         },
+         "caption": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Caption"
+         }
+        },
+        "required": [
+         "video"
+        ],
+        "title": "GalleryVideo",
+        "type": "object"
+       },
+       "ImageData": {
+        "description": "For input, either path or url must be provided. For output, path is always provided.",
+        "properties": {
+         "path": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Path to a local file",
+          "title": "Path"
+         },
+         "url": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Publicly available url or base64 encoded image",
+          "title": "Url"
+         },
+         "size": {
+          "anyOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Size of image in bytes",
+          "title": "Size"
+         },
+         "orig_name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Original filename",
+          "title": "Orig Name"
+         },
+         "mime_type": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "mime type of image",
+          "title": "Mime Type"
+         },
+         "is_stream": {
+          "default": false,
+          "description": "Can always be set to False",
+          "title": "Is Stream",
+          "type": "boolean"
+         },
+         "meta": {
+          "additionalProperties": true,
+          "default": {
+           "_type": "gradio.FileData"
+          },
+          "title": "Meta",
+          "type": "object"
+         }
+        },
+        "title": "ImageData",
+        "type": "object"
+       }
+      },
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/GalleryImage"
+        },
+        {
+         "$ref": "#/$defs/GalleryVideo"
+        }
+       ]
+      },
+      "title": "GalleryData",
+      "type": "array",
+      "additional_description": null
+     },
+     "python_type": {
+      "type": "list[dict(image: dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any)), caption: str | None) | dict(video: filepath, caption: str | None)]",
+      "description": ""
+     },
+     "component": "Gallery"
+    },
+    {
+     "label": "MIDI Piano Roll",
+     "type": {
+      "properties": {
+       "path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Path to a local file",
+        "title": "Path"
+       },
+       "url": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Publicly available url or base64 encoded image",
+        "title": "Url"
+       },
+       "size": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Size of image in bytes",
+        "title": "Size"
+       },
+       "orig_name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Original filename",
+        "title": "Orig Name"
+       },
+       "mime_type": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "mime type of image",
+        "title": "Mime Type"
+       },
+       "is_stream": {
+        "default": false,
+        "description": "Can always be set to False",
+        "title": "Is Stream",
+        "type": "boolean"
+       },
+       "meta": {
+        "additionalProperties": true,
+        "default": {
+         "_type": "gradio.FileData"
+        },
+        "title": "Meta",
+        "type": "object"
+       }
+      },
+      "title": "ImageData",
+      "type": "object",
+      "additional_description": "For input, either path or url must be provided. For output, path is always provided."
+     },
+     "python_type": {
+      "type": "dict(path: str | None (Path to a local file), url: str | None (Publicly available url or base64 encoded image), size: int | None (Size of image in bytes), orig_name: str | None (Original filename), mime_type: str | None (mime type of image), is_stream: bool (Can always be set to False), meta: dict(str, Any))",
+      "description": ""
+     },
+     "component": "Image"
+    },
+    {
+     "label": "Download MIDI",
+     "type": {
+      "$defs": {
+       "FileDataMeta": {
+        "properties": {
+         "_type": {
+          "const": "gradio.FileData",
+          "title": "Type",
+          "type": "string"
+         }
+        },
+        "required": [
+         "_type"
+        ],
+        "title": "FileDataMeta",
+        "type": "object"
+       }
+      },
+      "properties": {
+       "path": {
+        "title": "Path",
+        "type": "string"
+       },
+       "url": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Url"
+       },
+       "size": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Size"
+       },
+       "orig_name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Orig Name"
+       },
+       "mime_type": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Mime Type"
+       },
+       "is_stream": {
+        "default": false,
+        "title": "Is Stream",
+        "type": "boolean"
+       },
+       "meta": {
+        "$ref": "#/$defs/FileDataMeta"
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "title": "FileData",
+      "type": "object",
+      "additional_description": "The FileData class is a subclass of the GradioModel class that represents a file object within a Gradio interface. It is used to store file data and metadata when a file is uploaded.\n\nAttributes:\n    path: The server file path where the file is stored.\n    url: The normalized server URL pointing to the file.\n    size: The size of the file in bytes.\n    orig_name: The original filename before upload.\n    mime_type: The MIME type of the file.\n    is_stream: Indicates whether the file is a stream.\n    meta: Additional metadata used internally (should not be changed)."
+     },
+     "python_type": {
+      "type": "filepath",
+      "description": ""
+     },
+     "component": "File"
+    }
+   ],
+   "description": "Forward main-tab inputs while keeping optional extras keyword-only. The two final UI inputs are intentionally stripped before the call so they cannot slide into the older positional mask/output arguments."
+  }
+ },
+ "unnamed_endpoints": {}
+}
