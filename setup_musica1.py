@@ -358,7 +358,7 @@ def print_summary(results):
     print(f"  {'═' * 50}\n")
 
     all_ok = all(results.values())
-    critical_ok = results.get("Python", False) and results.get("uv", False) and results.get("Node.js", False)
+    critical_ok = results.get("Python", False) and results.get("uv", False) and results.get("Node.js & npm", False)
 
     for name, passed in results.items():
         status = f"{GREEN}OK{RESET}" if passed else f"{RED}NEEDS FIX{RESET}"

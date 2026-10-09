@@ -38,6 +38,8 @@ def _locate(gen_dir: Path, file: str) -> Path | None:
     """Accept a contract-1 relative path, or just a basename (what the Gradio UI
     knows: its output value points at Gradio's cache copy, not our folder)."""
     name = file.replace("\\", "/").rsplit("/", 1)[-1]
+    if ":" in name:  # NTFS stream / drive syntax: never a clip, and Windows path calls raise on it
+        return None
     try:
         direct = safe_join(gen_dir, file)
         if direct.is_file():

@@ -118,7 +118,6 @@ def test_broken_health_check_reports_unavailable():
     try:
         info = {g["id"]: g for g in generators.describe_all(fresh=True)}["broken"]
         assert info["available"] is False and "boom" in info["reason"]
-        assert generators.find_capable("song") is None or generators.find_capable("song").id != "broken"
     finally:
         generators.unregister("broken")
 

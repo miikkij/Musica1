@@ -1,0 +1,59 @@
+"""Review fixes: Host header check, notify with odd names, dead helpers, setup summary."""
+import importlib.util
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from composer.tests.conftest import create_test_wav
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+# ── TrustedHostMiddleware ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8000", "localhost:8000", "localhost", "127.0.0.1"])
+def test_local_hosts_are_accepted(tmp_generations, tmp_projects, host):
+    from composer.server.app import app
+    assert TestClient(app).get("/api/health", headers={"host": host}).status_code == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "192.168.1.5:8000"])
+def test_other_hosts_are_rejected(tmp_generations, tmp_projects, host):
+    """DNS rebinding: a page on another name must not reach the local API."""
+    from composer.server.app import app
+    assert TestClient(app).get("/api/health", headers={"host": host}).status_code == 400
+
+
+# ── Send to Composer with odd names ─────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["a:b.wav", "Loops/a:b.wav", "C:\\Temp\\gradio\\x\\a:b.wav", "file.wav:stream"])
+def test_notify_with_colon_is_404_not_500(client, tmp_generations, name):
+    create_test_wav(tmp_generations / "real.wav", duration_s=0.2)
+    resp = client.post("/api/clips/notify", json={"file": name})
+    assert resp.status_code == 404, resp.text
+
+
+# ── Dead helpers are gone ───────────────────────────────────────────────────
+
+def test_dead_helpers_removed():
+    from composer.server.services import generators, gradio_proxy, jobs
+    assert not hasattr(gradio_proxy, "generate_audio")
+    assert not hasattr(jobs, "gpu_lock")
+    assert not hasattr(generators, "find_capable")
+
+
+# ── setup_musica1.py summary ────────────────────────────────────────────────
+
+def _load_setup():
+    spec = importlib.util.spec_from_file_location("setup_musica1", ROOT / "setup_musica1.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_setup_summary_reads_the_node_result(capsys):
+    setup = _load_setup()
+    setup.print_summary({"Python": True, "uv": True, "Node.js & npm": True, "Models": False})
+    out = capsys.readouterr().out
+    assert "Almost there" in out and "prerequisites are missing" not in out

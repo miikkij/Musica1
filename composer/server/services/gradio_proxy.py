@@ -16,13 +16,12 @@ If an input still can't be identified, generation fails with a clear error
 rather than guessing.
 
 Public API:
-- ``generate_audio(**params) -> dict``: blocking; used by POST /api/generate.
 - ``submit_generation(**params) -> GenerationJob``: non-blocking, built on
   ``Client.submit()``. The job's ``status()`` reports queue position, ETA and
-  progress, ``cancel()`` cancels it, and ``result()`` gives the same dict as
-  ``generate_audio``. Session 4's job system is built on this.
+  progress, ``cancel()`` cancels it, and ``result()`` waits for the output.
+  The generator jobs are built on this.
 
-Both return ``{"status": "ok", "filename": <contract-1 relative path>,
+``result()`` returns ``{"status": "ok", "filename": <contract-1 relative path>,
 "audio_path": <absolute path>, "midi": <relative .mid path or None>,
 "ignored": [canonical params this Gradio version doesn't accept]}``.
 """
@@ -386,26 +385,6 @@ def check_params(**params: Any) -> list[str]:
     """
     params = _split_key(params)
     return _with_reconnect(lambda client, schema: build_args(schema, params)[1])
-
-
-def generate_audio(**params: Any) -> dict:
-    """Generate one clip and block until done. Raises GenerationError."""
-    params = _split_key(params)
-
-    def run(client: Client, schema: list[ParamSpec]):
-        args, ignored = build_args(schema, params)
-        try:
-            result = client.predict(*args, api_name=API_NAME)
-        except AppError as e:
-            raise GenerationError(f"Gradio generation failed: {e}") from e
-        return resolve_result(result, ignored)
-
-    try:
-        return _with_reconnect(run)
-    except GenerationError:
-        raise
-    except Exception as e:
-        raise GenerationError(f"Generation failed: {e}") from e
 
 
 class GenerationJob:

@@ -40,7 +40,7 @@ def tmp_projects(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_generations, tmp_projects):
     from composer.server.app import app
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")  # TrustedHostMiddleware: local names only
 
 
 # ── Session 3: audio tools ──────────────────────────────────────────────────

@@ -112,11 +112,3 @@ def describe(gen: Generator, *, fresh: bool = False) -> dict:
 
 def describe_all(*, fresh: bool = False) -> list[dict]:
     return [describe(g, fresh=fresh) for g in all_generators()]
-
-
-def find_capable(capability: str) -> Generator | None:
-    """First available generator with ``capability`` (registration order)."""
-    for gen in all_generators():
-        if capability in gen.capabilities and availability(gen)[0]:
-            return gen
-    return None

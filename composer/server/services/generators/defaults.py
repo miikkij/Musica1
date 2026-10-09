@@ -1,7 +1,7 @@
 """Built-in generators, registered on first use of the registry.
 
-Order matters: for a capability, the first available generator wins
-(``generators.find_capable``).
+Order matters: for a capability, the first available generator in this order
+is the one the timeline AI actions use (model/regionai.js actionStates).
 """
 from __future__ import annotations
 
