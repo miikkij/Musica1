@@ -801,8 +801,8 @@ function drawClip(clip, track, trackY) {
   }
   ctx.restore();
 
-  drawFades(clip, x1, x2, clipY, clipH, isSelected);
   drawEdgeHandles(clip, x1, x2, clipY, clipH, isSelected);
+  drawFades(clip, x1, x2, clipY, clipH, isSelected); // fade handles sit on top of the edge zones
 
   if (clipW > 40) {
     ctx.fillStyle = '#ddd';
