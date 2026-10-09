@@ -197,3 +197,45 @@ def test_real_demucs_4stem(tmp_generations, song, monkeypatch, tmp_path):
     src, _ = sf.read(str(tmp_generations / song), always_2d=True)
     assert total.shape == src.shape
     assert np.sqrt(np.mean((total - src) ** 2)) < 0.05 * np.sqrt(np.mean(src ** 2))
+
+
+def test_cancel_kills_the_whole_process_tree_and_stays_cancelled(client, tmp_path, song, monkeypatch):
+    """A CLI that spawned a worker: cancel must kill both, and a busy temp dir must not
+    turn the cancellation into an error."""
+    psutil = pytest.importorskip("psutil")
+    pid_file = tmp_path / "grandchild.pid"
+    fake = tmp_path / "spawner.py"
+    worker = tmp_path / "worker.py"
+    worker.write_text(textwrap.dedent("""
+        import os, sys, time
+        f = open(sys.argv[1], 'w')   # keeps a file in the temp dir open
+        open(os.environ['MUSICA1_TEST_PIDFILE'], 'w').write(str(os.getpid()))
+        time.sleep(120)
+    """))
+    fake.write_text(textwrap.dedent("""
+        import subprocess, sys, time
+        out = sys.argv[sys.argv.index('--output_dir') + 1]
+        subprocess.Popen([sys.executable, WORKER, out + '/busy.tmp'])
+        print('started', flush=True)
+        time.sleep(120)
+    """).replace("WORKER", repr(str(worker))))
+    monkeypatch.setenv("MUSICA1_TEST_PIDFILE", str(pid_file))
+    monkeypatch.setattr(stems, "audio_separator_cmd", lambda: [sys.executable, str(fake)])
+    job_id = client.post("/api/stems", json={"filename": song, "preset": "vocals-roformer"}).json()["job"]["id"]
+    for _ in range(200):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        time.sleep(0.05)
+    grandchild = int(pid_file.read_text())
+    assert client.post(f"/api/jobs/{job_id}/cancel").json()["cancelled"] is True
+    job = jobs.wait(job_id, 30)
+    try:
+        assert job.state == "cancelled", (job.state, job.error)
+        for _ in range(50):
+            if not psutil.pid_exists(grandchild):
+                break
+            time.sleep(0.1)
+        assert not psutil.pid_exists(grandchild), "the CLI's worker process survived the cancel"
+    finally:
+        if psutil.pid_exists(grandchild):
+            psutil.Process(grandchild).kill()

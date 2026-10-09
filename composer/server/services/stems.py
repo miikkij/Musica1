@@ -17,8 +17,10 @@ rate, same length as the source), reused while newer than the source.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -202,10 +204,25 @@ def _tail(path: Path, chars: int = LOG_TAIL_CHARS) -> str:
 
 
 def _stop(proc: subprocess.Popen) -> None:
-    proc.terminate()
+    """Kill the CLI and everything it started (model workers would otherwise keep the
+    GPU and files in the temp dir)."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)  # started with start_new_session: its own group
+        except ProcessLookupError:
+            pass
     try:
         proc.wait(10)
     except subprocess.TimeoutExpired:
+        if os.name != "nt":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         proc.kill()
         proc.wait(10)
 
@@ -215,7 +232,8 @@ def _separate_cli(src: Path, preset: Preset, ctx) -> tuple[dict[str, np.ndarray]
     if not cmd:
         raise mlutil.MissingDependency("audio-separator", "BS-RoFormer separation")
     report = ctx.progress if ctx else (lambda p, m="": None)
-    with tempfile.TemporaryDirectory(prefix="musica1-sep-") as tmp:
+    # ignore_cleanup_errors: a file still held open must not turn JobCancelled into an error.
+    with tempfile.TemporaryDirectory(prefix="musica1-sep-", ignore_cleanup_errors=True) as tmp:
         args = [*cmd, str(src), "--model_filename", preset.model, "--output_dir", tmp,
                 "--output_format", "WAV", "--model_file_dir", str(_config.SEPARATOR_MODELS_DIR)]
         report(0.05, "Separating (audio-separator)")
@@ -223,7 +241,8 @@ def _separate_cli(src: Path, preset: Preset, ctx) -> tuple[dict[str, np.ndarray]
         # block forever and keep the GPU lock.
         log_path = Path(tmp) / "audio-separator.log"
         with open(log_path, "wb") as log:
-            proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    start_new_session=os.name != "nt")
             deadline = time.monotonic() + CLI_TIMEOUT
             while proc.poll() is None:
                 if ctx and ctx.cancelled():
