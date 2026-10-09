@@ -46,4 +46,8 @@ describe('rescaleClip', () => {
     expect(r).toEqual({ offset: 1, duration: 2 });
     expect(rescaleClip({ offset: 1, duration: 6 }, 2, 10, null)).toEqual({ offset: 2, duration: 8 });
   });
+
+  it('scales the loop phase with the audio', () => {
+    expect(rescaleClip({ offset: 0, duration: 8, phase: 2 }, 0.5, 4, 8)).toEqual({ offset: 0, duration: 4, phase: 1 });
+  });
 });

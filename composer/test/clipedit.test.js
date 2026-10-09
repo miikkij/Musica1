@@ -1,0 +1,125 @@
+import { describe, it, expect } from 'vitest';
+import {
+  isLooped, sourcePositionAt, normalizePlacement, trimStartFields, MIN_TRIM_LENGTH,
+} from '../src/model/clipedit.js';
+import { clipEnd, passesInWindow } from '../src/model/loop.js';
+
+const clip = (o = {}) => ({ startTime: 2, offset: 0, duration: 4, loopCount: 1, phase: 0, ...o });
+const SR = 1000; // sample grid for mapping comparisons (sample centres avoid pass boundaries)
+
+/** Source positions at every sample centre of [a, b). */
+function mapping(c, a, b) {
+  const out = [];
+  for (let i = Math.round(a * SR); i < Math.round(b * SR); i++) out.push(sourcePositionAt(c, (i + 0.5) / SR));
+  return out;
+}
+
+function expectSameMapping(a, b) {
+  expect(a.length).toBe(b.length);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === null || b[i] === null) expect(b[i]).toBe(a[i]);
+    else expect(Math.abs(a[i] - b[i])).toBeLessThan(1e-6);
+  }
+}
+
+describe('sourcePositionAt', () => {
+  it('maps timeline time to the looped source position', () => {
+    const c = clip({ offset: 1, loopCount: 2.5 });
+    expect(sourcePositionAt(c, 1.9)).toBeNull();
+    expect(sourcePositionAt(c, 2)).toBeCloseTo(1);
+    expect(sourcePositionAt(c, 5)).toBeCloseTo(4);
+    expect(sourcePositionAt(c, 7)).toBeCloseTo(2); // second pass
+    expect(sourcePositionAt(c, 12)).toBeNull();     // end is exclusive
+  });
+
+  it('starts mid-loop with a phase', () => {
+    const c = clip({ phase: 3, loopCount: 1 });
+    expect(sourcePositionAt(c, 2)).toBeCloseTo(3);
+    expect(sourcePositionAt(c, 3.5)).toBeCloseTo(0.5); // wrapped
+  });
+
+  it('agrees with the playback passes', () => {
+    const c = clip({ offset: 0.5, phase: 1.5, loopCount: 2.25 });
+    const passes = passesInWindow(c, 0, 100);
+    expect(passes[0]).toEqual({ time: 2, bufferOffset: 2, length: 2.5 });
+    for (const p of passes) {
+      const mid = p.time + p.length / 2;
+      expect(sourcePositionAt(c, mid)).toBeCloseTo(p.bufferOffset + p.length / 2);
+    }
+    const total = passes.reduce((s, p) => s + p.length, 0);
+    expect(total).toBeCloseTo(9);
+  });
+});
+
+describe('normalizePlacement', () => {
+  it('turns a phased clip that never wraps into a plain offset clip', () => {
+    const n = normalizePlacement({ startTime: 0, offset: 1, duration: 4, loopCount: 0.5, phase: 1 });
+    expect(n).toEqual({ startTime: 0, offset: 2, duration: 3, loopCount: 2 / 3, phase: 0 });
+  });
+
+  it('keeps the phase of a wrapping clip, reduced into the segment', () => {
+    const n = normalizePlacement({ startTime: 0, offset: 0, duration: 4, loopCount: 2, phase: 9 });
+    expect(n.phase).toBeCloseTo(1);
+    expect(n.loopCount).toBe(2);
+  });
+});
+
+describe('trimStartFields', () => {
+  it('moves start and offset together on a single-pass clip', () => {
+    const c = clip();
+    const t = trimStartFields(c, 3);
+    expect(t).toEqual({ startTime: 3, offset: 1, duration: 3, loopCount: 1, phase: 0 });
+    expect(clipEnd({ ...c, ...t })).toBeCloseTo(clipEnd(c));
+    expectSameMapping(mapping(c, 3, 6), mapping({ ...c, ...t }, 3, 6));
+  });
+
+  it('keeps a right-shortened clip ending where it did', () => {
+    const c = clip({ loopCount: 0.5 }); // 2..4
+    const t = trimStartFields(c, 3);
+    expect(t.startTime).toBe(3);
+    expect(t.offset).toBe(1);
+    expect(clipEnd({ ...c, ...t })).toBeCloseTo(4);
+    expectSameMapping(mapping(c, 3, 4), mapping({ ...c, ...t }, 3, 4));
+  });
+
+  it('clamps at the file start, at timeline 0 and at the minimum length', () => {
+    expect(trimStartFields(clip(), 0).startTime).toBe(2); // offset 0: can't extend left
+    const off = clip({ offset: 1.5 });
+    expect(trimStartFields(off, 0)).toMatchObject({ startTime: 0.5, offset: 0, duration: 5.5 });
+    expect(trimStartFields(clip({ startTime: 0.5, offset: 3, duration: 1 }), -1)).toMatchObject({ startTime: 0, offset: 2.5 });
+    const min = trimStartFields(clip(), 100);
+    expect(min.startTime).toBeCloseTo(6 - MIN_TRIM_LENGTH);
+    expect(min.duration * min.loopCount).toBeCloseTo(MIN_TRIM_LENGTH);
+  });
+
+  it('trims a looped clip by moving its phase, so later passes stay in place', () => {
+    const c = clip({ offset: 0.5, loopCount: 3 }); // 2..14, segment 0.5..4.5
+    const t = trimStartFields(c, 3.25);
+    expect(t).toMatchObject({ startTime: 3.25, offset: 0.5, duration: 4 });
+    expect(t.phase).toBeCloseTo(1.25);
+    expect(clipEnd({ ...c, ...t })).toBeCloseTo(14);
+    expectSameMapping(mapping(c, 3.25, 14), mapping({ ...c, ...t }, 3.25, 14));
+    // Past a whole pass the phase wraps again.
+    const t2 = trimStartFields(c, 7);
+    expect(t2.phase).toBeCloseTo(1);
+    expectSameMapping(mapping(c, 7, 14), mapping({ ...c, ...t2 }, 7, 14));
+  });
+
+  it('extends a looped clip to the left with earlier passes', () => {
+    const c = clip({ startTime: 4, loopCount: 2 }); // 4..12
+    const t = trimStartFields(c, 1);
+    expect(t.startTime).toBe(1);
+    expect(t.phase).toBeCloseTo(1); // 3 s earlier = one pass minus 1 s
+    expect(t.loopCount).toBeCloseTo(11 / 4);
+    expectSameMapping(mapping(c, 4, 12), mapping({ ...c, ...t }, 4, 12));
+  });
+
+  it('a looped clip trimmed into its last pass becomes single-pass', () => {
+    const c = clip({ loopCount: 2 }); // 2..10
+    const t = trimStartFields(c, 7);
+    expect(t).toMatchObject({ startTime: 7, offset: 1, duration: 3, phase: 0 });
+    expect(t.loopCount).toBeCloseTo(1);
+    expect(isLooped({ ...c, ...t })).toBe(false);
+    expectSameMapping(mapping(c, 7, 10), mapping({ ...c, ...t }, 7, 10));
+  });
+});

@@ -57,6 +57,7 @@ function passBitmap(levels, clip, pps, h, color, dpr) {
 
 /**
  * Draw a clip's waveform for all its loop passes, limited to [viewLeft, viewRight].
+ * `x` is the clip's start; with a `phase` the first pass is drawn from mid-segment.
  * @returns {boolean} false when peaks aren't available yet
  */
 export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, viewRight, dpr = 1 }) {
@@ -68,15 +69,18 @@ export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, vie
   const right = Math.min(x + totalW, viewRight);
   if (right <= left) return true;
 
+  const phase = clip.phase || 0;
+  const originX = x - phase * pps; // where pass 0 would start
+  const passCount = Math.ceil((phase + clip.duration * clip.loopCount) / clip.duration - 1e-9);
   const useBitmap = passW * dpr <= MAX_BITMAP_PX;
   const bmp = useBitmap ? passBitmap(levels, clip, pps, h, color, dpr) : null;
-  const first = Math.max(0, Math.floor((left - x) / passW));
-  const last = Math.min(Math.ceil(clip.loopCount) - 1, Math.floor((right - x) / passW));
+  const first = Math.max(0, Math.floor((left - originX) / passW));
+  const last = Math.min(passCount - 1, Math.floor((right - originX) / passW));
 
   ctx.save();
   ctx.fillStyle = color;
   for (let i = first; i <= last; i++) {
-    const passX = x + i * passW;
+    const passX = originX + i * passW;
     const s = Math.max(left, passX);
     const e = Math.min(right, passX + passW);
     if (e <= s) continue;

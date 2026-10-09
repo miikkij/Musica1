@@ -25,6 +25,7 @@ function clipSpec(clip, { keepMute = false } = {}) {
     offset: clip.offset || 0,
     duration: clip.duration,
     loopCount: clip.loopCount || 1,
+    ...(clip.phase > 0 ? { phase: clip.phase } : {}),
     ...(keepMute && clip.mute ? { mute: true } : {}),
   };
 }

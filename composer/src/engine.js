@@ -9,6 +9,7 @@ import {
   DEFAULT_SNAP, isSnapDivision,
 } from './model/timebase.js';
 import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
+import { trimStartFields } from './model/clipedit.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
@@ -33,6 +34,7 @@ let dragState = null;
 let selectRegion = null; // { start, end }
 let selectedAutomationPoint = null; // { trackId, pointIndex } or null
 let hoveredAutomationPoint = null;  // { trackId, pointIndex } or null
+let hoveredEdge = null;             // { clipId, edge: 'start' | 'end' } under the pointer (Move mode)
 let onSelectCallback = null;
 let onChangeCallback = null;
 let clipDecorator = null; // features can draw extras (badges) on top of each clip
@@ -228,6 +230,23 @@ function trackAtY(y) {
   }
   return { track: null, index: list.length, relY: 0, inAutomationLane: false };
 }
+
+/**
+ * Edge zone of `clip` at x: 'start' (trim the start) or 'end' (loop-extend / shorten).
+ * Zones are RESIZE_HANDLE_WIDTH wide, narrower on short clips so the middle stays grabbable.
+ */
+function clipEdgeAt(clip, x) {
+  const x1 = timeToX(clip.startTime);
+  const x2 = timeToX(clipEnd(clip));
+  const zone = Math.min(RESIZE_HANDLE_WIDTH, (x2 - x1) / 3);
+  if (x >= x2 - zone && x <= x2) return 'end';
+  if (x >= x1 && x <= x1 + zone) return 'start';
+  return null;
+}
+
+const CLIP_STATE_KEYS = ['startTime', 'offset', 'duration', 'loopCount', 'phase'];
+const clipPlacement = (c) => Object.fromEntries(CLIP_STATE_KEYS.map(k => [k, c[k] || 0]));
+const samePlacement = (a, b) => CLIP_STATE_KEYS.every(k => Math.abs((a[k] || 0) - (b[k] || 0)) < 1e-9);
 
 function clipAtPos(x, y) {
   const { track, inAutomationLane } = trackAtY(y);
@@ -600,9 +619,10 @@ function drawClip(clip, track, trackY) {
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    for (let i = 1; i < clip.loopCount; i++) {
-      const lx = x1 + i * passW;
-      if (lx < TRACK_HEADER_WIDTH || lx > viewRight) continue;
+    const originX = x1 - (clip.phase || 0) * pixelsPerSecond; // pass boundaries, phase-shifted
+    for (let i = 1; originX + i * passW < x2 - 0.5; i++) {
+      const lx = originX + i * passW;
+      if (lx <= x1 + 0.5 || lx < TRACK_HEADER_WIDTH || lx > viewRight) continue;
       ctx.moveTo(lx, clipY);
       ctx.lineTo(lx, clipY + clipH);
     }
@@ -611,9 +631,7 @@ function drawClip(clip, track, trackY) {
   }
   ctx.restore();
 
-  // Right edge resize/loop handle
-  ctx.fillStyle = isSelected ? '#4dabf7' : 'rgba(255,255,255,0.3)';
-  ctx.fillRect(x2 - RESIZE_HANDLE_WIDTH, clipY, RESIZE_HANDLE_WIDTH, clipH);
+  drawEdgeHandles(clip, x1, x2, clipY, clipH, isSelected);
 
   if (clipW > 40) {
     ctx.fillStyle = '#ddd';
@@ -630,6 +648,35 @@ function drawClip(clip, track, trackY) {
   if (clipDecorator) {
     ctx.save();
     try { clipDecorator(ctx, clip, { x: x1, y: clipY, w: clipW, h: clipH }); } finally { ctx.restore(); }
+  }
+}
+
+/**
+ * Edge affordances: the right edge is the loop/resize handle (always shown), the left
+ * edge a trim bracket that appears on hover in Move mode. The hovered zone lights up.
+ */
+function drawEdgeHandles(clip, x1, x2, y, h, isSelected) {
+  const zone = Math.min(RESIZE_HANDLE_WIDTH, (x2 - x1) / 3);
+  const hover = hoveredEdge?.clipId === clip.id ? hoveredEdge.edge : null;
+  const active = dragState && dragState.clip === clip
+    ? (dragState.type === 'trimStart' ? 'start' : dragState.type === 'loop' ? 'end' : null) : null;
+  const lit = active || hover;
+
+  ctx.fillStyle = lit === 'end' ? '#9fd4ff' : isSelected ? '#4dabf7' : 'rgba(255,255,255,0.3)';
+  ctx.fillRect(x2 - zone, y, zone, h);
+  if (lit === 'end' && zone >= 6) {
+    // Loop arrow: the right edge repeats the audio.
+    ctx.fillStyle = '#0d1b2a';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('↻', x2 - zone / 2, y + h / 2 + 3);
+  }
+  if (lit === 'start' || (mode === 'move' && isSelected)) {
+    // Trim bracket: the left edge cuts the start.
+    ctx.fillStyle = lit === 'start' ? '#ffd27f' : 'rgba(255, 210, 127, 0.45)';
+    ctx.fillRect(x1, y, Math.max(2, zone / 3), h);
+    ctx.fillRect(x1, y, zone, 2);
+    ctx.fillRect(x1, y + h - 2, zone, 2);
   }
 }
 
@@ -761,6 +808,9 @@ function automationValueAtY(trackIndex, y) {
 function setupInteraction() {
   canvas.addEventListener('mousedown', onMouseDown);
   canvas.addEventListener('mousemove', onHover);
+  canvas.addEventListener('mouseleave', () => {
+    if (hoveredEdge && !dragState) { hoveredEdge = null; requestDraw(); }
+  });
   window.addEventListener('mousemove', onDragMove);
   window.addEventListener('mouseup', onMouseUp);
   canvas.addEventListener('dblclick', onDblClick);
@@ -959,9 +1009,13 @@ function onMouseDown(e) {
     selectedTrack = track;
     selectedClip = clip;
     if (clip) {
-      const clipEndX = timeToX(clipEnd(clip));
-      if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
+      const edge = clipEdgeAt(clip, pos.x);
+      if (edge === 'end') {
         dragState = { type: 'loop', clip, originalLoopCount: clip.loopCount, startX: pos.x };
+      } else if (edge === 'start') {
+        dragState = {
+          type: 'trimStart', clip, orig: clipPlacement(clip), grabDX: pos.x - timeToX(clip.startTime), startX: pos.x,
+        };
       } else {
         dragState = { type: 'move', clip, offsetX: pos.x - timeToX(clip.startTime) };
       }
@@ -995,6 +1049,16 @@ function onDragMove(e) {
       } else {
         const rawEnd = c.startTime + c.duration * dragState.originalLoopCount + (pos.x - dragState.startX) / pixelsPerSecond;
         c.loopCount = loopCountForLength(snap(rawEnd, e.altKey) - c.startTime, c.duration);
+      }
+      touch();
+    } else if (dragState.type === 'trimStart') {
+      // The start follows the pointer (snapped, Alt: free); the end and the audio stay put.
+      const c = dragState.clip;
+      if (Math.abs(pos.x - dragState.startX) < 3) {
+        Object.assign(c, dragState.orig);
+      } else {
+        const newStart = snap(xToTime(pos.x - dragState.grabDX), e.altKey);
+        Object.assign(c, trimStartFields({ ...c, ...dragState.orig }, newStart));
       }
       touch();
     } else if (dragState.type === 'automation') {
@@ -1054,14 +1118,19 @@ function onHover(e) {
     hoveredAutomationPoint = null;
     if (mode === 'move') {
       const clip = clipAtPos(pos.x, pos.y);
+      const edge = clip ? clipEdgeAt(clip, pos.x) : null;
+      const prevEdge = hoveredEdge;
+      hoveredEdge = edge ? { clipId: clip.id, edge } : null;
+      if (prevEdge?.clipId !== hoveredEdge?.clipId || prevEdge?.edge !== hoveredEdge?.edge) requestDraw();
       if (clip) {
-        const clipEndX = timeToX(clipEnd(clip));
-        canvas.style.cursor = (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) ? 'ew-resize' : 'grab';
+        // Left edge: trim (column cursor); right edge: loop-extend / shorten (arrows).
+        canvas.style.cursor = edge === 'start' ? 'col-resize' : edge === 'end' ? 'ew-resize' : 'grab';
       } else {
         const { inAutomationLane } = trackAtY(pos.y);
         canvas.style.cursor = inAutomationLane ? 'crosshair' : 'default';
       }
     } else {
+      if (hoveredEdge) { hoveredEdge = null; requestDraw(); }
       canvas.style.cursor = mode === 'cursor' ? 'default' : 'crosshair';
     }
   }
@@ -1088,6 +1157,8 @@ function onMouseUp(e) {
       commit('Move clip');
     } else if (d.type === 'loop') {
       commit('Resize clip');
+    } else if (d.type === 'trimStart') {
+      if (!samePlacement(d.clip, d.orig)) commit('Trim clip start');
     } else if (d.type === 'volume') {
       commit('Track volume', { coalesceKey: `vol:${d.track.id}` });
     } else if (d.type === 'pan') {

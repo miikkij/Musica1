@@ -1,6 +1,7 @@
 /**
  * Clip loop math. A clip plays `duration` seconds of its source starting at `offset`,
  * repeated `loopCount` times (fractional counts allowed: the last pass is cut short).
+ * An optional `phase` starts the first pass mid-segment (see clipedit.js).
  * Pure functions, no DOM or audio dependencies.
  */
 
@@ -50,7 +51,8 @@ export function contentEnd(tracks) {
  * A pass starting inside the window is returned whole. When `fromStart` is true
  * (first window after play, seek or loop wrap), a pass already sounding at t0 is
  * returned too, starting at t0 with a matching buffer offset. Passes are cut at
- * `limit` (the loop region end), so nothing plays past the wrap point.
+ * `limit` (the loop region end), so nothing plays past the wrap point. With a
+ * `phase` (see clipedit.js) the first pass starts mid-segment.
  *
  * @returns {Array<{time:number, bufferOffset:number, length:number}>}
  */
@@ -59,17 +61,20 @@ export function passesInWindow(clip, t0, t1, { fromStart = false, limit = Infini
   const dur = clip.duration;
   if (!(dur > 0) || !(clip.loopCount > 0)) return out;
   const end = Math.min(clipEnd(clip), limit);
-  const passes = Math.ceil(clip.loopCount - 1e-9);
+  const phase = clip.phase || 0;
+  const base = clip.startTime - phase; // where pass 0 would start without the phase
+  const passes = Math.ceil((phase + clipLength(clip)) / dur - 1e-9);
   const offset = clip.offset || 0;
   for (let i = 0; i < passes; i++) {
-    const passStart = clip.startTime + i * dur;
+    const nominal = base + i * dur;
+    const passStart = Math.max(nominal, clip.startTime);
     if (passStart >= t1 || passStart >= end) break;
-    const passEnd = Math.min(passStart + dur, end);
+    const passEnd = Math.min(nominal + dur, end);
     if (passEnd <= t0) continue;
     if (passStart >= t0) {
-      out.push({ time: passStart, bufferOffset: offset, length: passEnd - passStart });
+      out.push({ time: passStart, bufferOffset: offset + (passStart - nominal), length: passEnd - passStart });
     } else if (fromStart) {
-      out.push({ time: t0, bufferOffset: offset + (t0 - passStart), length: passEnd - t0 });
+      out.push({ time: t0, bufferOffset: offset + (t0 - nominal), length: passEnd - t0 });
     }
   }
   return out;

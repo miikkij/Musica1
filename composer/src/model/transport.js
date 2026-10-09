@@ -110,7 +110,7 @@ export function structureSignature(doc, loop) {
   for (const t of doc.tracks) {
     parts.push(t.id);
     for (const c of t.clips) {
-      parts.push(`${c.id}:${c.filename}:${c.startTime}:${c.offset}:${c.duration}:${c.loopCount}:`
+      parts.push(`${c.id}:${c.filename}:${c.startTime}:${c.offset}:${c.duration}:${c.loopCount}:${c.phase || 0}:`
         + `${c.buffer ? 1 : 0}:${c.mute ? 1 : 0}`);
     }
   }

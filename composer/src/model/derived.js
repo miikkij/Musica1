@@ -54,5 +54,7 @@ export function rescaleClip(clip, ratio, newFileDuration, oldFileDuration = null
   const playedToEnd = oldFileDuration != null
     && Math.abs((oldFileDuration - (clip.offset || 0)) - clip.duration) < 0.01;
   const duration = playedToEnd ? available : Math.min(available, clip.duration * ratio);
-  return { offset, duration };
+  if (!(clip.phase > 0)) return { offset, duration };
+  // A clip starting mid-loop keeps starting at the same musical point.
+  return { offset, duration, phase: Math.min(clip.phase * ratio, Math.max(0, duration - 1e-6)) };
 }

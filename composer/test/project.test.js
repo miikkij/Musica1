@@ -180,3 +180,23 @@ describe('per-clip mute', () => {
     expect(serializeProject(model, { history: true }).tracks[0].clips[0].mute).toBe(true);
   });
 });
+
+describe('clip phase (loop start inside the segment)', () => {
+  it('round-trips phase, omits it at 0 and reduces it into the segment', () => {
+    const json = {
+      version: 2, bpm: 120, tracks: [{ id: 't', clips: [
+        { id: 'a', filename: 'a.wav', startTime: 0, duration: 4, loopCount: 2, phase: 1.5 },
+        { id: 'b', filename: 'b.wav', startTime: 1, duration: 4, loopCount: 1 },
+        { id: 'c', filename: 'c.wav', startTime: 2, duration: 4, loopCount: 2, phase: 9 },
+        { id: 'd', filename: 'd.wav', startTime: 3, duration: 4, loopCount: 2, phase: -2 },
+      ] }],
+    };
+    const model = deserializeProject(json);
+    expect(model.tracks[0].clips.map((c) => c.phase)).toEqual([1.5, 0, 1, 0]);
+    expect(model.tracks[0].clips[0].extra.phase).toBeUndefined();
+    const out = serializeProject(model);
+    expect(out.tracks[0].clips[0].phase).toBe(1.5);
+    expect('phase' in out.tracks[0].clips[1]).toBe(false);
+    expect(serializeProject(model, { history: true }).tracks[0].clips[0].phase).toBe(1.5);
+  });
+});

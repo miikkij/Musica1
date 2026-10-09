@@ -81,7 +81,12 @@ def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray]:
 
 
 def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
-    """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed)."""
+    """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed).
+
+    ``phase`` (seconds, optional) starts the first pass that far into the segment, so the
+    sample at clip time t is segment[(phase + t) mod duration] (model/clipedit.js
+    ``sourcePositionAt``, the same mapping the browser schedules).
+    """
     offset = max(0, int(round(_num(clip.get("offset"), 0.0) * sr)))
     seg = source[offset:]
     duration = _num(clip.get("duration"), 0.0)
@@ -91,8 +96,11 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
     total = int(round(len(seg) * loop_count))
     if total == 0 or len(seg) == 0:
         return seg[:0]
-    reps = -(-total // len(seg))  # ceil
-    return np.tile(seg, (reps, 1))[:total] if reps > 1 else seg[:total]
+    phase = int(round(max(0.0, _num(clip.get("phase"), 0.0)) * sr)) % len(seg)
+    reps = -(-(phase + total) // len(seg))  # ceil
+    if reps > 1:
+        return np.tile(seg, (reps, 1))[phase:phase + total]
+    return seg[phase:phase + total]
 
 
 def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
