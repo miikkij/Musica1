@@ -67,6 +67,7 @@ OUT_FOLDERS = {"song": "Songs", "repaint": "Repaint", "extend": "Extend", "add_p
 
 POLL_SECONDS = 1.0
 UNKNOWN_TASK_TIMEOUT = 120.0     # status 0 with no record: ACE restarted or lost the task
+POLL_ERROR_GRACE = 120.0         # a busy ACE (GPU-bound, VRAM spilling) can miss a few polls
 TASK_TIMEOUT = 45 * 60.0
 
 PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "vocal_language", "seed",
@@ -345,14 +346,22 @@ class AceStepGenerator:
 
     def _wait(self, task_id: str, report: ProgressReporter) -> dict:
         started = self.clock()
+        failing_since = None
         with self._client(30.0) as c:
             while True:
                 if report.ctx.cancelled():
                     raise GenerationCancelled("Cancelled (ACE-Step finishes the task in the background)")
                 try:
                     q = self._query(c, task_id)
+                    failing_since = None
                 except httpx.HTTPError as e:
-                    raise GenerationFailed(f"Lost connection to ACE-Step: {e}") from e
+                    now = self.clock()
+                    failing_since = failing_since or now
+                    if now - failing_since > POLL_ERROR_GRACE:
+                        raise GenerationFailed(f"Lost connection to ACE-Step: {e}") from e
+                    report(report._last[0] if report._last else 0.0, "ACE-Step is busy, still waiting...")
+                    time.sleep(self.poll_seconds)
+                    continue
                 items = q["items"]
                 first = items[0] if items and isinstance(items[0], dict) else {}
                 if q["status"] == 1:

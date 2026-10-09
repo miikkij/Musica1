@@ -203,6 +203,32 @@ def test_failure_and_lost_task_end_job_with_error(client, fake, monkeypatch):
     assert job["state"] == "error" and "lost the task" in job["error"]
 
 
+def test_transient_poll_timeouts_are_tolerated(client, fake):
+    real = fake.handler
+    calls = {"n": 0}
+
+    def flaky(request):
+        if request.url.path == "/query_result":
+            calls["n"] += 1
+            if calls["n"] in (1, 2):
+                raise httpx.ReadTimeout("busy")
+        return real(request)
+
+    fake.gen.transport = httpx.MockTransport(flaky)
+    job = run_job(client, {"mode": "song", "params": {"prompt": "x"}})
+    assert job["state"] == "done", job
+
+
+def test_poll_errors_fail_after_the_grace_period(client, fake):
+    real = fake.handler
+    fake.gen.transport = httpx.MockTransport(
+        lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("busy")) if r.url.path == "/query_result" else real(r))
+    t = iter(range(0, 10_000, 50))
+    fake.gen.clock = lambda: float(next(t))
+    job = run_job(client, {"mode": "song", "params": {"prompt": "x"}})
+    assert job["state"] == "error" and "Lost connection" in job["error"]
+
+
 def test_ace_down_is_502(client, fake):
     fake.gen.transport = httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused")))
     resp = client.post("/api/generate", json={"generator": "ace_step", "mode": "song", "params": {"prompt": "x"}})
