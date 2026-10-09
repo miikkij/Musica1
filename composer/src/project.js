@@ -178,6 +178,7 @@ export async function exportMixUI(projectState) {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     toast(`Mix exported as ${fmt.toUpperCase()}!`, 'success');
+    if (blob.warning) toast(blob.warning, 'warning', 10000);
   } catch (err) {
     toast(`Export failed: ${err.message}`, 'error');
   } finally {

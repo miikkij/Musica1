@@ -119,7 +119,10 @@ export async function exportMix(project, format = 'wav') {
     } catch { /* ignore */ }
     throw new Error(msg);
   }
-  return res.blob();
+  const blob = await res.blob();
+  // Backend clip/peak warning (contract 2 export), e.g. "Mix peaked at +6.0 dBFS..."
+  blob.warning = res.headers.get('X-Musica1-Warning') || null;
+  return blob;
 }
 
 /**
