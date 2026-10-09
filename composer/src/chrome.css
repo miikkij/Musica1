@@ -538,3 +538,84 @@
   background: transparent;
   color: #a5d8ff;
 }
+
+/* ── Accessibility pass (non-sidebar areas) ───────────────────────────────── */
+/* Text is at least 11 px in the toolbar, transport, menus and dialogs. */
+.toolbar-label,
+.toolbar-btn,
+.toolbar-toggle,
+.toolbar-toggle select,
+.ctx-header,
+.minimap-label {
+  font-size: 11px;
+}
+
+/* Muted text meets 4.5:1 against its background. */
+.toolbar-label,
+.toolbar-toggle,
+.minimap-label,
+.opt-desc,
+.opt-label-sm,
+.dialog-body p {
+  color: var(--text-muted, #a3a8b8);
+}
+
+/* A visible keyboard focus ring on every interactive element. */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus, #4dabf7);
+  outline-offset: 2px;
+}
+
+#context-menu:focus-visible,
+.palette .palette-input:focus-visible {
+  outline: none; /* the active item / the list shows focus instead */
+}
+
+/* dialogSelect options are buttons now: look like the old list rows. */
+button.dialog-list-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  font-size: 13px;
+  white-space: normal;
+}
+
+button.dialog-list-item:focus-visible {
+  outline-offset: -2px;
+  border-color: var(--focus, #4dabf7);
+}
+
+.toast-close {
+  background: transparent;
+  border: none;
+  color: #fff;
+  padding: 0 4px;
+  line-height: 1;
+}
+
+.toast-close:hover {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .export-progress-bar {
+    width: 100%;
+    opacity: 0.6;
+  }
+}

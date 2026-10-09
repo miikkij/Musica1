@@ -8,6 +8,15 @@ let container = null;
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), '
   + 'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+let dialogSeq = 0;
+
+/** role="dialog", aria-modal and an id for the title that labels it. */
+function labelDialog(dialog) {
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-labelledby', `dialog-title-${++dialogSeq}`);
+}
+
 /**
  * Keep Tab / Shift+Tab inside `container` (a dialog) and give focus back to whatever had
  * it before when the returned release function runs. The listener is on the container,
@@ -59,11 +68,14 @@ export function toast(message, type = 'info', durationMs = 4000) {
   const c = ensureContainer();
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
+  el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.textContent = message;
 
   // Close button
-  const close = document.createElement('span');
+  const close = document.createElement('button');
+  close.type = 'button';
   close.className = 'toast-close';
+  close.setAttribute('aria-label', 'Dismiss notification');
   close.textContent = '\u00d7';
   close.addEventListener('click', () => el.remove());
   el.appendChild(close);
@@ -91,9 +103,11 @@ export function dialogPrompt(title, defaultValue = '', { suggestions = [] } = {}
 
     const dialog = document.createElement('div');
     dialog.className = 'dialog-box';
+    labelDialog(dialog);
 
     const label = document.createElement('div');
     label.className = 'dialog-title';
+    label.id = dialog.getAttribute('aria-labelledby');
     label.textContent = title;
 
     const input = document.createElement('input');
@@ -137,11 +151,14 @@ export function dialogPrompt(title, defaultValue = '', { suggestions = [] } = {}
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
 
+    const releaseFocus = trapFocus(dialog);
+    input.setAttribute('aria-labelledby', label.id);
     input.focus();
     input.select();
 
     function close(val) {
       overlay.remove();
+      releaseFocus();
       resolve(val);
     }
 
@@ -149,8 +166,17 @@ export function dialogPrompt(title, defaultValue = '', { suggestions = [] } = {}
     okBtn.addEventListener('click', () => close(input.value));
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') close(input.value);
-      if (e.key === 'Escape') close(null);
+      if (e.key === 'Enter') {
+        e.preventDefault(); // focus goes back to the opener: Enter must not activate it
+        close(input.value);
+      }
+    });
+    // Escape from anywhere in the dialog (input, chips or buttons).
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close(null);
+      }
     });
   });
 }
@@ -168,9 +194,11 @@ export function dialogInfo(title, htmlContent) {
 
     const dialog = document.createElement('div');
     dialog.className = 'dialog-box dialog-wide';
+    labelDialog(dialog);
 
     const titleEl = document.createElement('div');
     titleEl.className = 'dialog-title';
+    titleEl.id = dialog.getAttribute('aria-labelledby');
     titleEl.textContent = title;
 
     const body = document.createElement('div');
@@ -190,11 +218,16 @@ export function dialogInfo(title, htmlContent) {
 
     // Every way of closing removes the document listener (not only Escape/Enter).
     function onKey(e) {
-      if (e.key === 'Escape' || e.key === 'Enter') close();
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault(); // focus goes back to the opener: the key must not activate it
+        close();
+      }
     }
+    const releaseFocus = trapFocus(dialog);
     function close() {
       document.removeEventListener('keydown', onKey);
       overlay.remove();
+      releaseFocus();
       resolve();
     }
 
@@ -216,33 +249,51 @@ export function dialogSelect(title, options) {
     const overlay = document.createElement('div');
     overlay.className = 'dialog-overlay';
 
+    let releaseFocus = () => {};
     function onKey(e) {
-      if (e.key === 'Escape') finish(null);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      }
     }
     function finish(value) {
       document.removeEventListener('keydown', onKey);
       overlay.remove();
+      releaseFocus();
       resolve(value);
     }
 
     const dialog = document.createElement('div');
     dialog.className = 'dialog-box';
+    labelDialog(dialog);
 
     const label = document.createElement('div');
     label.className = 'dialog-title';
+    label.id = dialog.getAttribute('aria-labelledby');
     label.textContent = title;
     dialog.appendChild(label);
 
     const list = document.createElement('div');
     list.className = 'dialog-list';
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-labelledby', label.id);
 
     for (const opt of options) {
-      const item = document.createElement('div');
+      const item = document.createElement('button');
+      item.type = 'button';
       item.className = 'dialog-list-item';
       item.textContent = opt;
       item.addEventListener('click', () => finish(opt));
       list.appendChild(item);
     }
+    // Arrow keys move between the options.
+    list.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const items = [...list.children];
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    });
 
     dialog.appendChild(list);
 
@@ -255,6 +306,8 @@ export function dialogSelect(title, options) {
 
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
+    releaseFocus = trapFocus(dialog);
+    (list.firstChild || cancelBtn).focus();
 
     overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
     document.addEventListener('keydown', onKey);
@@ -274,9 +327,11 @@ export function showDialog(title, htmlContent, buttons = [], { onClose = null } 
 
   const dialog = document.createElement('div');
   dialog.className = 'dialog-box dialog-wide';
+  labelDialog(dialog);
 
   const titleEl = document.createElement('div');
   titleEl.className = 'dialog-title';
+  titleEl.id = dialog.getAttribute('aria-labelledby');
   titleEl.textContent = title;
 
   const body = document.createElement('div');
@@ -290,11 +345,16 @@ export function showDialog(title, htmlContent, buttons = [], { onClose = null } 
   dialog.appendChild(body);
 
   function onKey(e) {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
   }
+  let releaseFocus = () => {};
   function close() {
     document.removeEventListener('keydown', onKey);
     overlay.remove();
+    releaseFocus();
     if (onClose) onClose();
   }
 
@@ -312,6 +372,8 @@ export function showDialog(title, htmlContent, buttons = [], { onClose = null } 
   dialog.appendChild(btnRow);
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  releaseFocus = trapFocus(dialog);
+  (btnRow.querySelector('.dialog-ok') || btnRow.firstChild)?.focus();
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   document.addEventListener('keydown', onKey);

@@ -51,6 +51,7 @@ function render() {
     const cancel = document.createElement('button');
     cancel.className = 'job-cancel';
     cancel.title = 'Cancel';
+    cancel.setAttribute('aria-label', `Cancel ${labelFor(job)}`);
     cancel.textContent = '×';
     cancel.addEventListener('click', () => {
       cancel.disabled = true;

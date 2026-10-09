@@ -583,7 +583,7 @@ function draw() {
   ctx.globalAlpha = 0.3;
   ctx.fillRect(TRACK_HEADER_WIDTH, addTrackY, displayW - TRACK_HEADER_WIDTH, TRACK_HEIGHT);
   ctx.globalAlpha = 1;
-  ctx.fillStyle = '#555';
+  ctx.fillStyle = '#8b91a3';
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('Drop clip here to add new track', displayW / 2 + TRACK_HEADER_WIDTH / 2, addTrackY + TRACK_HEIGHT / 2 + 4);
@@ -987,14 +987,16 @@ function drawTrack(track, index, displayW) {
 
     ctx.fillStyle = '#0d1117';
     ctx.fillRect(0, autoY, TRACK_HEADER_WIDTH, AUTOMATION_LANE_HEIGHT);
-    ctx.fillStyle = '#4dabf7';
-    ctx.font = '9px sans-serif';
+    ctx.fillStyle = '#74c0fc';
+    ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('VOL', 10, autoY + 14);
-    ctx.fillStyle = '#555';
-    ctx.font = '8px sans-serif';
-    ctx.fillText('100%', 10, autoY + 26);
-    ctx.fillText('0%', 10, autoY + AUTOMATION_LANE_HEIGHT - 2);
+    ctx.fillText('Volume', 10, autoY + 15);
+    ctx.fillStyle = '#a3a8b8';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('100%', TRACK_HEADER_WIDTH - 8, autoY + 13);
+    ctx.fillText('0%', TRACK_HEADER_WIDTH - 8, autoY + AUTOMATION_LANE_HEIGHT - 4);
+    ctx.textAlign = 'left';
 
     ctx.fillStyle = '#0a0f1a';
     ctx.fillRect(TRACK_HEADER_WIDTH, autoY, displayW - TRACK_HEADER_WIDTH, AUTOMATION_LANE_HEIGHT);
@@ -1072,8 +1074,8 @@ function drawClip(clip, track, trackY) {
   drawFades(clip, x1, x2, clipY, clipH, isSelected); // fade handles sit on top of the edge zones
 
   if (clipW > 40) {
-    ctx.fillStyle = '#ddd';
-    ctx.font = '10px sans-serif';
+    ctx.fillStyle = '#e0e0e0';
+    ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
     const name = (clip.mute ? '[muted] ' : '') + displayName(clip.filename, clip.meta);
     const maxChars = Math.floor((clipW - 10) / 6);
@@ -1141,7 +1143,7 @@ function drawFades(clip, x1, x2, y, h, isSelected) {
   if (dragging) {
     const v = dragState.which === 'in' ? (clip.fadeIn || 0) : (clip.fadeOut || 0);
     ctx.fillStyle = '#ffd27f';
-    ctx.font = '10px sans-serif';
+    ctx.font = '11px sans-serif';
     ctx.textAlign = dragState.which === 'in' ? 'left' : 'right';
     const label = v >= 1 ? `${v.toFixed(2)} s` : `${Math.round(v * 1000)} ms`;
     ctx.fillText(label, dragState.which === 'in' ? hx.in + 6 : hx.out - 6, y + 20);
@@ -1194,10 +1196,10 @@ function drawMissingClip(clip, x1, y, w, h, isSelected) {
   }
   ctx.stroke();
   ctx.fillStyle = '#ffb3c0';
-  ctx.font = 'bold 10px sans-serif';
+  ctx.font = 'bold 11px sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('MISSING', x1 + 4, y + 12);
-  ctx.font = '10px sans-serif';
+  ctx.font = '11px sans-serif';
   ctx.fillText(clip.filename, x1 + 4, y + 26);
   ctx.restore();
   ctx.strokeStyle = isSelected ? '#4dabf7' : '#e94560';
@@ -1218,8 +1220,8 @@ function drawAutomationEnvelope(track, autoY, displayW) {
   const valueToY = (val) => laneBottom - val * laneH;
 
   if (points.length === 0) {
-    ctx.fillStyle = '#444';
-    ctx.font = '9px sans-serif';
+    ctx.fillStyle = '#8b91a3';
+    ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Click to add points (Move mode)', (TRACK_HEADER_WIDTH + displayW) / 2, autoY + AUTOMATION_LANE_HEIGHT / 2 + 3);
     ctx.textAlign = 'left';
@@ -1266,8 +1268,8 @@ function drawAutomationEnvelope(track, autoY, displayW) {
     }
 
     if (isHovered || (dragState?.type === 'automation' && dragState.trackId === track.id && dragState.pointIndex === i)) {
-      ctx.fillStyle = '#ddd';
-      ctx.font = '9px sans-serif';
+      ctx.fillStyle = '#e0e0e0';
+      ctx.font = '11px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`${Math.round(p.value * 100)}%`, px, py - 10);
       ctx.textAlign = 'left';
