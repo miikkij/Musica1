@@ -1,0 +1,450 @@
+/**
+ * Document store: the project document, its undo history, and every mutating action.
+ *
+ * All edits end in commit(label): one committed action = one undo entry. Gestures
+ * (drags) mutate the live objects freely and commit once on pointerup; continuous
+ * controls (sliders, BPM typing) commit with a coalesceKey so a drag is one entry.
+ *
+ * Events (subscribe):
+ *   'change'   the document changed (redraw, update mixer)
+ *   'history'  undo/redo availability or labels changed
+ *   'applied'  the whole document was replaced (load, undo, redo): resync UI and playback
+ */
+
+import { History } from './model/history.js';
+import { serializeProject, deserializeProject, TRACK_COLORS, FALLBACK_CLIP_BARS } from './model/project.js';
+import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
+import { clipEnd, loopCountForLength } from './model/loop.js';
+import { insertPoint, deletePoint } from './model/automation.js';
+import { newId } from './model/ids.js';
+import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
+
+// Document model (project format v2, see model/project.js):
+//   track: { id, name, color, volume, pan, mute, solo, automation: [{time, value}], automationVisible, extra, clips[] }
+//   clip:  { id, filename, startTime, offset, duration, loopCount, meta, extra }
+// Runtime-only clip fields (never saved): trackId, buffer, missing.
+export const doc = {
+  bpm: 120,
+  timeSignature: [...DEFAULT_TIME_SIGNATURE],
+  masterVolume: 1,
+  loopRegion: null,
+  tracks: [],
+};
+
+const history = new History();
+const missingFiles = new Set();
+let restoring = false;
+
+const subs = { change: new Set(), history: new Set(), applied: new Set() };
+
+export function subscribe(event, fn) {
+  subs[event].add(fn);
+  return () => subs[event].delete(fn);
+}
+
+function emit(event, arg) {
+  for (const fn of subs[event]) {
+    try { fn(arg); } catch (e) { console.error(`store ${event} listener failed:`, e); }
+  }
+}
+
+// ── Queries ──────────────────────────────────────────────────────────────────
+export function isRestoring() { return restoring; }
+export function findTrack(id) { return doc.tracks.find(t => t.id === id) || null; }
+export function findClip(id) {
+  for (const t of doc.tracks) {
+    const c = t.clips.find(x => x.id === id);
+    if (c) return c;
+  }
+  return null;
+}
+export function trackOfClip(id) {
+  return doc.tracks.find(t => t.clips.some(c => c.id === id)) || null;
+}
+
+/** Engine-owned part of the document; serializeProject() strips runtime fields. */
+export function getState() {
+  return {
+    bpm: doc.bpm,
+    timeSignature: [...doc.timeSignature],
+    masterVolume: doc.masterVolume,
+    loopRegion: doc.loopRegion ? { ...doc.loopRegion } : null,
+    tracks: doc.tracks,
+  };
+}
+
+// ── History ──────────────────────────────────────────────────────────────────
+function snapshot() {
+  return serializeProject(getState(), { history: true });
+}
+
+/** Record the current document as action `label`. Safe to call when nothing changed. */
+export function commit(label, opts = {}) {
+  if (restoring) return false;
+  const changed = history.commit(label, snapshot(), opts);
+  emit('change', { label });
+  if (changed) emit('history', history.info());
+  return changed;
+}
+
+/** Notify a live (uncommitted) change, e.g. during a drag. */
+export function touch() {
+  emit('change', { live: true });
+}
+
+export function resetHistory(label = 'Open') {
+  history.reset(snapshot(), label);
+  emit('history', history.info());
+}
+
+export function historyInfo() {
+  return history.info();
+}
+
+export function undo() {
+  if (restoring) return null;
+  const label = history.undoLabel();
+  const snap = history.undo();
+  if (!snap) return null;
+  applySnapshot(snap);
+  emit('history', history.info());
+  return label;
+}
+
+export function redo() {
+  if (restoring) return null;
+  const label = history.redoLabel();
+  const snap = history.redo();
+  if (!snap) return null;
+  applySnapshot(snap);
+  emit('history', history.info());
+  return label;
+}
+
+function fallbackDuration() {
+  return FALLBACK_CLIP_BARS * barDuration(doc.bpm, doc.timeSignature);
+}
+
+/** Give a clip its decoded buffer if cached; otherwise load it in the background. */
+function attachAudio(clip) {
+  if (missingFiles.has(clip.filename)) {
+    clip.buffer = null;
+    clip.missing = true;
+    if (!(clip.duration > 0)) clip.duration = fallbackDuration();
+    return;
+  }
+  const buf = getCachedBuffer(clip.filename);
+  if (buf) {
+    clip.buffer = buf;
+    clip.missing = false;
+    return;
+  }
+  clip.buffer = null;
+  clip.missing = false;
+  loadAudioBuffer(clip.filename).then(
+    (b) => { clip.buffer = b; emit('change', { live: true }); },
+    () => { missingFiles.add(clip.filename); clip.missing = true; emit('change', { live: true }); },
+  );
+}
+
+/** Replace the document from a history snapshot, keeping view-only fields. */
+function applySnapshot(snap) {
+  const model = deserializeProject(snap);
+  const prevVisible = new Map(doc.tracks.map(t => [t.id, t.automationVisible]));
+  doc.bpm = model.bpm;
+  doc.timeSignature = model.timeSignature;
+  doc.masterVolume = model.masterVolume;
+  doc.loopRegion = model.loopRegion;
+  doc.tracks = model.tracks.map(t => {
+    t.automationVisible = prevVisible.get(t.id) ?? false;
+    for (const c of t.clips) {
+      c.trackId = t.id;
+      attachAudio(c);
+    }
+    return t;
+  });
+  emit('applied', { reason: 'history' });
+  emit('change', {});
+}
+
+// ── Load / reset ─────────────────────────────────────────────────────────────
+/**
+ * Replace the document with `model` (output of deserializeProject), loading audio.
+ * Clips whose audio cannot be loaded are kept, flagged `missing`, drawn as placeholders,
+ * skipped by playback and saved unchanged.
+ * @returns {Promise<{missing: string[]}>}
+ */
+export async function loadDocument(model) {
+  restoring = true;
+  try {
+    const tracks = (model.tracks || []).map(t => ({
+      ...t,
+      automation: (t.automation || []).map(p => ({ ...p })),
+      extra: { ...(t.extra || {}) },
+      clips: (t.clips || []).map(c => ({
+        ...c, meta: { ...(c.meta || {}) }, extra: { ...(c.extra || {}) }, trackId: t.id,
+      })),
+    }));
+    const files = [...new Set(tracks.flatMap(t => t.clips.map(c => c.filename)))];
+    const results = await Promise.allSettled(files.map(f => loadAudioBuffer(f)));
+    const buffers = new Map();
+    const missing = [];
+    missingFiles.clear();
+    files.forEach((f, i) => {
+      if (results[i].status === 'fulfilled') buffers.set(f, results[i].value);
+      else { missing.push(f); missingFiles.add(f); }
+    });
+
+    doc.bpm = model.bpm ?? doc.bpm;
+    doc.timeSignature = [...(model.timeSignature || DEFAULT_TIME_SIGNATURE)];
+    doc.masterVolume = model.masterVolume ?? 1;
+    doc.loopRegion = model.loopRegion ? { ...model.loopRegion } : null;
+
+    for (const t of tracks) {
+      for (const c of t.clips) {
+        const buffer = buffers.get(c.filename);
+        if (buffer) {
+          const available = Math.max(0, buffer.duration - (c.offset || 0));
+          if (!(c.duration > 0) || c.duration > available + 1e-3) c.duration = available;
+          c.buffer = buffer;
+          c.missing = false;
+        } else {
+          if (!(c.duration > 0)) c.duration = fallbackDuration();
+          c.buffer = null;
+          c.missing = true;
+        }
+      }
+    }
+    doc.tracks = tracks;
+  } finally {
+    restoring = false;
+  }
+  resetHistory('Open project');
+  emit('applied', { reason: 'load' });
+  emit('change', {});
+  return { missing: [...missingFiles] };
+}
+
+/** Empty document, cold buffer cache, fresh history. */
+export function clearDocument() {
+  doc.bpm = 120;
+  doc.timeSignature = [...DEFAULT_TIME_SIGNATURE];
+  doc.masterVolume = 1;
+  doc.loopRegion = null;
+  doc.tracks = [];
+  missingFiles.clear();
+  clearBufferCache();
+  resetHistory('New project');
+  emit('applied', { reason: 'new' });
+  emit('change', {});
+}
+
+// ── Actions ──────────────────────────────────────────────────────────────────
+function makeTrack(name) {
+  return {
+    id: newId(),
+    name: name || `Track ${doc.tracks.length + 1}`,
+    color: TRACK_COLORS[doc.tracks.length % TRACK_COLORS.length],
+    volume: 1,
+    pan: 0,
+    mute: false,
+    solo: false,
+    automation: [],
+    automationVisible: false,
+    extra: {},
+    clips: [],
+  };
+}
+
+/** Add an empty track (not committed: callers usually add a clip in the same action). */
+export function createTrack(name) {
+  const track = makeTrack(name);
+  doc.tracks.push(track);
+  return track;
+}
+
+export function addTrack(name) {
+  const track = createTrack(name);
+  commit('Add track');
+  return track;
+}
+
+/**
+ * Load `filename` and place it on a track. With `newTrackName`, a new track is created
+ * for it (only once the audio has loaded, so a failed load leaves no empty track).
+ * One undo entry. Throws when the audio can't be loaded.
+ */
+export async function addClipFromLibrary({ trackId = null, newTrackName = null, filename, startTime, meta = {} }) {
+  const buffer = await loadAudioBuffer(filename);
+  missingFiles.delete(filename);
+  const track = trackId ? findTrack(trackId) : createTrack(newTrackName);
+  if (!track) throw new Error('Track no longer exists');
+  const clip = {
+    id: newId(),
+    trackId: track.id,
+    filename,
+    startTime: Math.max(0, startTime),
+    offset: 0,
+    duration: buffer.duration,
+    loopCount: 1,
+    meta: { ...meta },
+    extra: {},
+    buffer,
+    missing: false,
+  };
+  track.clips.push(clip);
+  commit('Add clip');
+  return { track, clip };
+}
+
+export function removeClip(clipId) {
+  for (const track of doc.tracks) {
+    const idx = track.clips.findIndex(c => c.id === clipId);
+    if (idx !== -1) {
+      track.clips.splice(idx, 1);
+      commit('Delete clip');
+      return true;
+    }
+  }
+  return false;
+}
+
+export function duplicateClip(clipId, startTime = null) {
+  const track = trackOfClip(clipId);
+  if (!track) return null;
+  const clip = track.clips.find(c => c.id === clipId);
+  const copy = {
+    ...clip,
+    meta: structuredClone(clip.meta || {}),
+    extra: structuredClone(clip.extra || {}),
+    id: newId(),
+    startTime: startTime ?? clipEnd(clip),
+  };
+  track.clips.push(copy);
+  commit('Duplicate clip');
+  return copy;
+}
+
+/** Move a clip (live, uncommitted) to another track, keeping its object identity. */
+export function moveClipToTrack(clipId, newTrackId) {
+  const from = trackOfClip(clipId);
+  const to = findTrack(newTrackId);
+  if (!from || !to || from === to) return;
+  const idx = from.clips.findIndex(c => c.id === clipId);
+  const [clip] = from.clips.splice(idx, 1);
+  clip.trackId = to.id;
+  to.clips.push(clip);
+}
+
+export function setClipLoopCount(clipId, loopCount, label = 'Loop clip') {
+  const clip = findClip(clipId);
+  if (!clip) return;
+  clip.loopCount = loopCount;
+  commit(label);
+}
+
+/** Loop a clip so it ends at timeline time `end`. */
+export function loopClipUntil(clipId, end) {
+  const clip = findClip(clipId);
+  if (!clip) return;
+  setClipLoopCount(clipId, loopCountForLength(end - clip.startTime, clip.duration), 'Loop to fill');
+}
+
+export function removeTrack(trackId) {
+  const idx = doc.tracks.findIndex(t => t.id === trackId);
+  if (idx === -1) return false;
+  doc.tracks.splice(idx, 1);
+  commit('Delete track');
+  return true;
+}
+
+export function renameTrack(trackId, name) {
+  const t = findTrack(trackId);
+  if (!t || !name) return;
+  t.name = name;
+  commit('Rename track');
+}
+
+export function moveTrack(trackId, delta) {
+  const i = doc.tracks.findIndex(t => t.id === trackId);
+  const j = i + delta;
+  if (i === -1 || j < 0 || j >= doc.tracks.length) return false;
+  const [t] = doc.tracks.splice(i, 1);
+  doc.tracks.splice(j, 0, t);
+  commit(delta < 0 ? 'Move track up' : 'Move track down');
+  return true;
+}
+
+export function setTrackMute(trackId, mute) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  t.mute = mute;
+  commit(mute ? 'Mute track' : 'Unmute track');
+}
+
+export function setTrackSolo(trackId, solo) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  t.solo = solo;
+  commit(solo ? 'Solo track' : 'Unsolo track');
+}
+
+/** Continuous control: consecutive calls coalesce into one undo entry. */
+export function setTrackVolume(trackId, volume) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  t.volume = Math.max(0, Math.min(1, volume));
+  commit('Track volume', { coalesceKey: `vol:${trackId}` });
+}
+
+export function setTrackPan(trackId, pan) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  t.pan = Math.max(-1, Math.min(1, pan));
+  commit('Track pan', { coalesceKey: `pan:${trackId}` });
+}
+
+export function setMasterVolume(v) {
+  doc.masterVolume = Math.max(0, Math.min(1, v));
+  commit('Master volume', { coalesceKey: 'master' });
+}
+
+export function setBpm(bpm) {
+  doc.bpm = bpm;
+  commit('Change BPM', { coalesceKey: 'bpm' });
+}
+
+export function setTimeSignature(ts) {
+  doc.timeSignature = [ts[0], ts[1]];
+  commit('Time signature');
+}
+
+export function setLoopRegion(region) {
+  doc.loopRegion = region && region.end > region.start
+    ? { start: Math.max(0, region.start), end: region.end }
+    : null;
+  commit(doc.loopRegion ? 'Set loop region' : 'Clear loop region');
+}
+
+export function addAutomationPoint(trackId, time, value) {
+  const t = findTrack(trackId);
+  if (!t) return -1;
+  const idx = insertPoint(t.automation, time, value);
+  commit('Add automation point');
+  return idx;
+}
+
+export function deleteAutomationPoint(trackId, index) {
+  const t = findTrack(trackId);
+  if (!t || !deletePoint(t.automation, index)) return false;
+  commit('Delete automation point');
+  return true;
+}
+
+/** View-only toggle: not an undoable edit. */
+export function toggleAutomationLane(trackId) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  t.automationVisible = !t.automationVisible;
+  emit('change', { view: true });
+}

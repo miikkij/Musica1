@@ -2,7 +2,9 @@ import { saveProject, loadProject, listProjects, exportMix } from './api.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
 import { getGenOpts, setGenOpts } from './sidebar.js';
 import { serializeProject, deserializeProject } from './model/project.js';
-import { getState, restoreState, clearProject } from './engine.js';
+import { getState, loadDocument, clearDocument } from './store.js';
+import { resetView } from './engine.js';
+import * as player from './audio/player.js';
 
 /** Project-level keys the engine doesn't own (kept from the loaded file). */
 let docExtras = {};
@@ -66,7 +68,9 @@ export async function applyProject(json, projectState, { label = 'Project' } = {
     projectState.targetLength = doc.extras.targetLength ?? null;
     if (doc.generationOpts && Object.keys(doc.generationOpts).length) setGenOpts(doc.generationOpts);
 
-    const { missing } = await restoreState(doc);
+    player.stop();
+    const { missing } = await loadDocument(doc);
+    resetView();
     syncTransportInputs(projectState);
     if (missing.length) {
       const list = missing.slice(0, 5).join(', ') + (missing.length > 5 ? `, +${missing.length - 5} more` : '');
@@ -83,7 +87,10 @@ export function resetProject(projectState) {
   projectName = '';
   docExtras = {};
   Object.assign(projectState, { bpm: 120, keyNote: 'C', keyScale: 'minor', masterVolume: 1, targetLength: null });
-  clearProject();
+  player.stop();
+  player.seek(0);
+  clearDocument();
+  resetView();
   setGenOpts({});
   syncTransportInputs(projectState);
 }

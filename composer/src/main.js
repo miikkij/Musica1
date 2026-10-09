@@ -1,6 +1,6 @@
 import './style.css';
 import { refreshClipLibrary, initGeneratePanel, cycleClipSort } from './sidebar.js';
-import { initToolbar, setMode as setToolbarMode } from './toolbar.js';
+import { initToolbar, setMode as setToolbarMode, setHistoryState } from './toolbar.js';
 import {
   saveProjectUI, loadProjectUI, exportMixUI, buildProject, applyProject, resetProject,
   syncTransportInputs, isApplyingProject,
@@ -11,34 +11,26 @@ import { initMinimap } from './minimap.js';
 import { toast, dialogInfo, dialogSelect } from './toast.js';
 import {
   initEngine,
-  addTrack,
-  addClipToTrack,
-  removeClip,
-  removeTrack,
-  duplicateClip,
-  getTracks,
   getSelectedClip,
-  getSelectedTrack,
   getIsPlaying,
   setMode,
   setSnapBpm,
-  setProjectBpm,
-  setMasterVolume,
   setOnSelect,
-  setOnChange,
   zoomIn,
   zoomOut,
   play,
   stopPlayback,
   seek,
-  isRestoring,
   getPixelsPerSecond,
   setPixelsPerSecond,
   deleteSelectedAutomationPoint,
   clearAutomationSelection,
 } from './engine.js';
-
-console.log('Composer app loaded');
+import {
+  doc, subscribe, isRestoring, getState, undo, redo, historyInfo, resetHistory,
+  removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume,
+} from './store.js';
+import * as player from './audio/player.js';
 
 const STORAGE_KEY = 'composer_autosave';   // project v2 JSON (older autosaves are migrated on load)
 const VIEW_KEY = 'composer_view';          // zoom; view state is not part of the project
@@ -56,6 +48,7 @@ function readJson(key) {
 const saved = readJson(STORAGE_KEY);
 const savedView = { ...legacyView(saved), ...(readJson(VIEW_KEY) || {}) };
 
+// Project-level values read by the sidebar (bpm, key) and saved as top-level extras.
 const projectState = {
   bpm: 120,
   keyNote: 'C',
@@ -83,14 +76,22 @@ window.addEventListener('beforeunload', autoSave);
 
 syncTransportInputs(projectState);
 
+// Undo/redo or a load replaced the document: mirror engine-owned values back into the UI.
+subscribe('applied', () => {
+  projectState.bpm = doc.bpm;
+  projectState.masterVolume = doc.masterVolume;
+  syncTransportInputs(projectState);
+  player.resync();
+});
+subscribe('history', (info) => setHistoryState(info));
+
 // ── BPM sync ──────────────────────────────────────────────────────────────────
 const bpmInput = document.getElementById('input-bpm');
 bpmInput.addEventListener('input', () => {
   const val = parseInt(bpmInput.value, 10);
   if (!isNaN(val) && val >= 40 && val <= 300) {
     projectState.bpm = val;
-    setProjectBpm(val);
-    autoSave();
+    setBpm(val);
   }
 });
 
@@ -108,7 +109,7 @@ document.getElementById('select-key-scale').addEventListener('change', (e) => {
 document.getElementById('input-master-vol').addEventListener('input', (e) => {
   projectState.masterVolume = parseFloat(e.target.value);
   setMasterVolume(projectState.masterVolume);
-  autoSave();
+  player.setMasterGain(projectState.masterVolume);
 });
 
 // ── Song length sync ─────────────────────────────────────────────────────────
@@ -141,7 +142,7 @@ document.getElementById('chk-snap').addEventListener('change', (e) => {
 document.getElementById('btn-play').addEventListener('click', () => play());
 document.getElementById('btn-stop').addEventListener('click', () => stopPlayback());
 
-document.getElementById('chk-loop').addEventListener('change', (e) => {
+document.getElementById('chk-loop').addEventListener('change', () => {
   // Loop region handling via engine's select callback
 });
 
@@ -158,10 +159,7 @@ document.getElementById('btn-new').addEventListener('click', async () => {
   if (!confirm || confirm === 'Cancel') return;
 
   resetProject(projectState);
-  setProjectBpm(projectState.bpm);
-  setMasterVolume(projectState.masterVolume);
   localStorage.removeItem(STORAGE_KEY);
-
   toast('New project started', 'success');
 });
 
@@ -172,15 +170,9 @@ document.getElementById('btn-export').addEventListener('click', () => exportMixU
 // ── Init Engine ──────────────────────────────────────────────────────────────
 const playlistContainer = document.getElementById('playlist-container');
 initEngine(playlistContainer);
-setProjectBpm(projectState.bpm);
-setMasterVolume(projectState.masterVolume);
+resetHistory('Open');
 
-// Notify on change for autosave
-setOnChange(() => {
-  // minimap self-updates via requestAnimationFrame
-});
-
-setOnSelect((start, end) => {
+setOnSelect(() => {
   // Could wire to loop region here
 });
 
@@ -189,9 +181,7 @@ if (savedView.pixelsPerSecond) setPixelsPerSecond(savedView.pixelsPerSecond);
 if (saved) {
   applyProject(saved, projectState, { label: 'Autosave' })
     .then(() => {
-      setProjectBpm(projectState.bpm);
-      setMasterVolume(projectState.masterVolume);
-      const n = getTracks().length;
+      const n = doc.tracks.length;
       if (n) toast(`Restored ${n} track(s)`, 'info', 3000);
       autosaveReady = true;
     })
@@ -211,7 +201,20 @@ initToolbar({
   onModeChange: (mode) => setMode(mode),
   onZoomIn: () => zoomIn(),
   onZoomOut: () => zoomOut(),
+  onUndo: () => doUndo(),
+  onRedo: () => doRedo(),
 });
+setHistoryState(historyInfo());
+
+function doUndo() {
+  const label = undo();
+  if (label) toast(`Undo: ${label}`, 'info', 1500);
+}
+
+function doRedo() {
+  const label = redo();
+  if (label) toast(`Redo: ${label}`, 'info', 1500);
+}
 
 // ── Context menu ──────────────────────────────────────────────────────────────
 playlistContainer.addEventListener('contextmenu', (e) => {
@@ -227,17 +230,11 @@ initContextMenu(async (action) => {
 
   switch (action) {
     case 'delete':
-      if (clip) {
-        removeClip(clip.id);
-        autoSave();
-      }
+      if (clip) removeClip(clip.id);
       break;
 
     case 'duplicate':
-      if (clip) {
-        duplicateClip(clip.id);
-        autoSave();
-      }
+      if (clip) duplicateClip(clip.id);
       break;
 
     case 'loop2':
@@ -248,8 +245,7 @@ initContextMenu(async (action) => {
         break;
       }
       const count = action === 'loop2' ? 2 : action === 'loop4' ? 4 : 8;
-      clip.loopCount = count;
-      autoSave();
+      setClipLoopCount(clip.id, count, `Loop x${count}`);
       toast(`Loop set to x${count}`, 'success', 2000);
       break;
     }
@@ -260,6 +256,22 @@ initContextMenu(async (action) => {
 document.addEventListener('keydown', (e) => {
   // Skip when typing in inputs
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  if (document.querySelector('.dialog-overlay')) return;
+
+  const mod = e.ctrlKey || e.metaKey;
+
+  // Undo / redo: Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y
+  if (mod && (e.key === 'z' || e.key === 'Z')) {
+    e.preventDefault();
+    if (e.shiftKey) doRedo();
+    else doUndo();
+    return;
+  }
+  if (mod && (e.key === 'y' || e.key === 'Y')) {
+    e.preventDefault();
+    doRedo();
+    return;
+  }
 
   switch (e.key) {
     // Space = play/stop toggle
@@ -273,11 +285,9 @@ document.addEventListener('keydown', (e) => {
     case 'Delete':
     case 'Backspace':
       e.preventDefault();
-      if (deleteSelectedAutomationPoint()) {
-        autoSave();
-      } else {
+      if (!deleteSelectedAutomationPoint()) {
         const clip = getSelectedClip();
-        if (clip) { removeClip(clip.id); autoSave(); }
+        if (clip) removeClip(clip.id);
       }
       break;
 
@@ -296,9 +306,9 @@ document.addEventListener('keydown', (e) => {
     // D = duplicate selected clip
     case 'd':
     case 'D':
-      if (!e.ctrlKey) {
+      if (!mod) {
         const sel = getSelectedClip();
-        if (sel) { duplicateClip(sel.id); autoSave(); }
+        if (sel) duplicateClip(sel.id);
       }
       break;
 
@@ -314,7 +324,7 @@ document.addEventListener('keydown', (e) => {
     // Ctrl+S = save project
     case 's':
     case 'S':
-      if (e.ctrlKey || e.metaKey) {
+      if (mod) {
         e.preventDefault();
         document.getElementById('btn-save').click();
       }
@@ -323,7 +333,7 @@ document.addEventListener('keydown', (e) => {
     // H = help
     case 'h':
     case 'H':
-      showHelp();
+      if (!mod) showHelp();
       break;
   }
 });
@@ -346,6 +356,8 @@ function showHelp() {
 
     <h4>Editing</h4>
     <table>
+      <tr><td><kbd>Ctrl+Z</kbd></td><td>Undo</td></tr>
+      <tr><td><kbd>Ctrl+Shift+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>Redo</td></tr>
       <tr><td><kbd>D</kbd></td><td>Duplicate selected clip</td></tr>
       <tr><td><kbd>Del</kbd></td><td>Delete selected clip</td></tr>
       <tr><td>Right-click clip</td><td>Context menu (loop, duplicate, delete)</td></tr>
@@ -363,7 +375,7 @@ function showHelp() {
     <table>
       <tr><td><kbd>M</kbd> on header</td><td>Mute/unmute track</td></tr>
       <tr><td><kbd>S</kbd> on header</td><td>Solo/unsolo track</td></tr>
-      <tr><td>Volume bar</td><td>Click to set track volume</td></tr>
+      <tr><td>Volume bar</td><td>Click or drag to set track volume</td></tr>
     </table>
 
     <h4>Project</h4>
@@ -376,7 +388,7 @@ function showHelp() {
     <p>Drag clips from the Clip Library onto existing tracks or below all tracks to create a new one.</p>
     <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill.</p>
     <p>Snap BPM aligns clips to bar boundaries. Toggle it in the toolbar.</p>
-    <p>State auto-saves every 3 seconds and restores on page reload.</p>
+    <p>Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
   `);
 }
 
@@ -388,3 +400,12 @@ playlistContainer.addEventListener('wheel', (e) => {
     else zoomOut();
   }
 }, { passive: false });
+
+// Read-only debug hook for e2e tests and the console (dev builds only).
+if (import.meta.env.DEV) {
+  window.__musica = {
+    getState: () => JSON.parse(JSON.stringify(buildProject(projectState))),
+    getHistory: () => historyInfo(),
+    getEngineState: () => getState(),
+  };
+}

@@ -1,48 +1,28 @@
 /**
- * Custom Canvas-based DAW timeline engine.
- * Supports multiple clips per track, drag/move, loop-extend, and Web Audio playback.
+ * Canvas-based DAW timeline: drawing and pointer interaction.
+ * The document lives in store.js (every edit commits there); playback in audio/player.js.
  */
 
 import { toast, dialogPrompt } from './toast.js';
 import { snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration } from './model/timebase.js';
-import { clipLength, clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
-import { valueAt, insertPoint, deletePoint } from './model/automation.js';
+import { clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
 import { computePeaks as computeChannelPeaks } from './model/peaks.js';
-import { newId } from './model/ids.js';
-import { TRACK_COLORS, FALLBACK_CLIP_BARS } from './model/project.js';
-import { DEFAULT_TIME_SIGNATURE } from './model/timebase.js';
-import { audioCtx } from './audio/context.js';
-import { loadAudioBuffer, clearBufferCache } from './audio/buffers.js';
+import {
+  doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
+  setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
+} from './store.js';
+import * as player from './audio/player.js';
 
-// ── State ────────────────────────────────────────────────────────────────────
-// Document model (project format v2, see model/project.js):
-//   track: { id, name, color, volume, pan, mute, solo, automation: [{time, value}], automationVisible, extra, clips[] }
-//   clip:  { id, filename, startTime, offset, duration, loopCount, meta, extra }
-// Runtime-only clip fields: trackId, buffer, peaks, missing.
-let tracks = [];
-let timeSignature = [...DEFAULT_TIME_SIGNATURE];
-let loopRegion = null; // { start, end } | null
-let restoring = false;
-
+// ── View state ───────────────────────────────────────────────────────────────
 let pixelsPerSecond = 80;
 let scrollX = 0;
-let playheadTime = 0;
-let isPlaying = false;
-let playStartWallTime = 0;
-let playStartOffset = 0;
-let scheduledSources = [];
-let animFrameId = null;
-
 let snapToBpm = true;
-let projectBpm = 120;
-let masterVolume = 1;
-let masterGain = null;
 
 // Interaction state
 let mode = 'cursor';  // 'cursor' | 'move' | 'select'
 let selectedClip = null;
 let selectedTrack = null;
-let dragState = null;  // { type: 'move'|'resize'|'loop', clip, track, offsetX, originalStart, originalDuration }
+let dragState = null;
 let selectRegion = null; // { start, end }
 let selectedAutomationPoint = null; // { trackId, pointIndex } or null
 let hoveredAutomationPoint = null;  // { trackId, pointIndex } or null
@@ -58,6 +38,14 @@ const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
 const AUTOMATION_LANE_HEIGHT = 40;
 
+// DOM elements
+let container = null;
+let canvas = null;
+let ctx = null;
+let drawQueued = false;
+
+const tracks = () => doc.tracks;
+
 function getTrackHeight(track) {
   return TRACK_HEIGHT + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0);
 }
@@ -65,399 +53,106 @@ function getTrackHeight(track) {
 function trackYOffset(index) {
   let y = 0;
   for (let i = 0; i < index; i++) {
-    y += getTrackHeight(tracks[i]) + TRACK_GAP;
+    y += getTrackHeight(tracks()[i]) + TRACK_GAP;
   }
   return y;
 }
 
+// ── Peaks (per decoded buffer) ───────────────────────────────────────────────
+const peaksCache = new WeakMap(); // AudioBuffer -> Float32Array
 
-// DOM elements
-let container = null;
-let canvas = null;
-let ctx = null;
-let headerCanvas = null;
-let headerCtx = null;
-
-// ── Audio Buffer Loading ─────────────────────────────────────────────────────
-function computePeaks(buffer, samplesPerPixel = 512) {
-  return computeChannelPeaks(buffer.getChannelData(0), samplesPerPixel);
+function peaksFor(buffer) {
+  if (!buffer) return null;
+  let p = peaksCache.get(buffer);
+  if (!p) {
+    p = computeChannelPeaks(buffer.getChannelData(0), 512);
+    peaksCache.set(buffer, p);
+  }
+  return p;
 }
 
-// ── Snap ─────────────────────────────────────────────────────────────────────
 function snap(time) {
-  return snapTime(time, { enabled: snapToBpm, bpm: projectBpm });
-}
-
-// ── Track/Clip Management ────────────────────────────────────────────────────
-export function addTrack(name) {
-  const track = {
-    id: newId(),
-    name: name || `Track ${tracks.length + 1}`,
-    color: TRACK_COLORS[(tracks.length) % TRACK_COLORS.length],
-    volume: 1,
-    pan: 0,
-    mute: false,
-    solo: false,
-    automation: [],
-    automationVisible: false,
-    extra: {},
-    clips: [],
-  };
-  tracks.push(track);
-  notifyChange();
-  draw();
-  return track;
-}
-
-export async function addClipToTrack(trackId, filename, startTime = 0, meta = {}) {
-  const track = tracks.find(t => t.id === trackId);
-  if (!track) return null;
-
-  try {
-    const buffer = await loadAudioBuffer(filename);
-    const peaks = computePeaks(buffer);
-    const clip = {
-      id: newId(),
-      trackId,
-      filename,
-      startTime: snap(startTime),
-      offset: 0,
-      duration: buffer.duration,
-      loopCount: 1,
-      meta: { ...meta },
-      extra: {},
-      buffer,
-      peaks,
-    };
-    track.clips.push(clip);
-    notifyChange();
-    draw();
-    return clip;
-  } catch (err) {
-    toast(`Failed to load ${filename}: ${err.message}`, 'error');
-    return null;
-  }
-}
-
-export function removeClip(clipId) {
-  for (const track of tracks) {
-    const idx = track.clips.findIndex(c => c.id === clipId);
-    if (idx !== -1) {
-      track.clips.splice(idx, 1);
-      if (selectedClip?.id === clipId) selectedClip = null;
-      notifyChange();
-      draw();
-      return;
-    }
-  }
-}
-
-export function removeTrack(trackId) {
-  const idx = tracks.findIndex(t => t.id === trackId);
-  if (idx !== -1) {
-    tracks.splice(idx, 1);
-    if (selectedTrack?.id === trackId) selectedTrack = null;
-    notifyChange();
-    draw();
-  }
-}
-
-export function duplicateClip(clipId) {
-  for (const track of tracks) {
-    const clip = track.clips.find(c => c.id === clipId);
-    if (clip) {
-      const newClip = {
-        ...clip,
-        meta: structuredClone(clip.meta || {}),
-        extra: structuredClone(clip.extra || {}),
-        id: newId(),
-        startTime: snap(clipEnd(clip)),
-      };
-      track.clips.push(newClip);
-      selectedClip = newClip;
-      notifyChange();
-      draw();
-      return newClip;
-    }
-  }
-  return null;
-}
-
-export function moveClipToTrack(clipId, newTrackId) {
-  let clip = null;
-  for (const track of tracks) {
-    const idx = track.clips.findIndex(c => c.id === clipId);
-    if (idx !== -1) {
-      clip = track.clips.splice(idx, 1)[0];
-      break;
-    }
-  }
-  if (clip) {
-    const newTrack = tracks.find(t => t.id === newTrackId);
-    if (newTrack) {
-      clip.trackId = newTrackId;
-      newTrack.clips.push(clip);
-      notifyChange();
-      draw();
-    }
-  }
+  return snapTime(time, { enabled: snapToBpm, bpm: doc.bpm, timeSignature: doc.timeSignature });
 }
 
 // ── Getters / Setters ────────────────────────────────────────────────────────
-export function getTracks() { return tracks; }
+export function getTracks() { return doc.tracks; }
 export function getSelectedClip() { return selectedClip; }
 export function getSelectedTrack() { return selectedTrack; }
 
-export function setMode(m) { mode = m; selectedAutomationPoint = null; hoveredAutomationPoint = null; draw(); }
+export function setMode(m) { mode = m; selectedAutomationPoint = null; hoveredAutomationPoint = null; requestDraw(); }
 export function setSnapBpm(enabled) { snapToBpm = enabled; }
-export function setProjectBpm(bpm) { projectBpm = bpm; draw(); }
-export function getProjectBpm() { return projectBpm; }
-export function setTimeSignature(ts) { timeSignature = [...ts]; draw(); }
-export function getTimeSignature() { return [...timeSignature]; }
-export function getMasterVolume() { return masterVolume; }
-export function getLoopRegion() { return loopRegion; }
-export function isRestoring() { return restoring; }
-export function setMasterVolume(v) { masterVolume = v; if (masterGain) masterGain.gain.value = v; }
-export function getIsPlaying() { return isPlaying; }
+export function getSnap() { return snap; }
+export function getIsPlaying() { return player.isPlaying(); }
 export function setOnSelect(cb) { onSelectCallback = cb; }
 export function setOnChange(cb) { onChangeCallback = cb; }
 
+export function play(fromTime) { player.play(fromTime); }
+export function stopPlayback() { player.stop(); }
+export function seek(time) { player.seek(time); }
+
 export function deleteSelectedAutomationPoint() {
   if (!selectedAutomationPoint) return false;
-  const track = tracks.find(t => t.id === selectedAutomationPoint.trackId);
-  if (track) {
-    deletePoint(track.automation, selectedAutomationPoint.pointIndex);
-    selectedAutomationPoint = null;
-    notifyChange();
-    draw();
-    return true;
-  }
-  return false;
+  const { trackId, pointIndex } = selectedAutomationPoint;
+  selectedAutomationPoint = null;
+  return deleteAutomationPoint(trackId, pointIndex);
 }
 
 export function clearAutomationSelection() {
   selectedAutomationPoint = null;
   hoveredAutomationPoint = null;
-  draw();
+  requestDraw();
 }
 
 export function zoomIn() {
   pixelsPerSecond = Math.min(400, pixelsPerSecond * 1.3);
-  draw();
+  requestDraw();
 }
 export function zoomOut() {
   pixelsPerSecond = Math.max(10, pixelsPerSecond / 1.3);
-  draw();
+  requestDraw();
 }
 
-// ── Serialization (for autosave/restore) ─────────────────────────────────────
 export function getPixelsPerSecond() { return pixelsPerSecond; }
-export function setPixelsPerSecond(pps) { pixelsPerSecond = pps; draw(); }
+export function setPixelsPerSecond(pps) { pixelsPerSecond = pps; requestDraw(); }
 export function getScrollX() { return scrollX; }
-export function setScrollX(x) { scrollX = Math.max(0, x); draw(); }
+export function setScrollX(x) { scrollX = Math.max(0, x); requestDraw(); }
 export function getCanvasWidth() { return canvas ? canvas.clientWidth : 800; }
 export function getTrackHeaderWidth() { return TRACK_HEADER_WIDTH; }
 
 export function getTotalDuration() {
-  return Math.max(10, contentEnd(tracks)); // minimum 10s
+  return Math.max(10, contentEnd(doc.tracks)); // minimum 10s
 }
 
-/**
- * Engine-owned part of the document (project v2 minus name/generationOpts/extras).
- * Tracks and clips are the live objects; serializeProject() strips runtime fields.
- */
-export function getState() {
-  return {
-    bpm: projectBpm,
-    timeSignature: [...timeSignature],
-    masterVolume,
-    loopRegion: loopRegion ? { ...loopRegion } : null,
-    tracks,
-  };
-}
-
-function fallbackDuration() {
-  return FALLBACK_CLIP_BARS * barDuration(projectBpm, timeSignature);
-}
-
-/**
- * Replace the document with `doc` (output of deserializeProject).
- * Clips whose audio cannot be loaded are kept, flagged `missing`, drawn as placeholders
- * and skipped by playback; they are saved unchanged.
- * @returns {Promise<{missing: string[]}>}
- */
-export async function restoreState(doc) {
-  restoring = true;
-  try {
-    if (isPlaying) stopPlayback();
-    projectBpm = doc.bpm ?? projectBpm;
-    timeSignature = [...(doc.timeSignature || DEFAULT_TIME_SIGNATURE)];
-    masterVolume = doc.masterVolume ?? 1;
-    loopRegion = doc.loopRegion ? { ...doc.loopRegion } : null;
-    selectedClip = null;
-    selectedTrack = null;
-    selectedAutomationPoint = null;
-    hoveredAutomationPoint = null;
-    selectRegion = null;
-    dragState = null;
-
-    const next = (doc.tracks || []).map(t => ({
-      ...t,
-      automation: (t.automation || []).map(p => ({ ...p })),
-      extra: { ...(t.extra || {}) },
-      clips: (t.clips || []).map(c => ({
-        ...c, meta: { ...(c.meta || {}) }, extra: { ...(c.extra || {}) }, trackId: t.id,
-      })),
-    }));
-
-    const files = [...new Set(next.flatMap(t => t.clips.map(c => c.filename)))];
-    const results = await Promise.allSettled(files.map(f => loadAudioBuffer(f)));
-    const buffers = new Map();
-    const missing = [];
-    files.forEach((f, i) => {
-      if (results[i].status === 'fulfilled') buffers.set(f, results[i].value);
-      else missing.push(f);
-    });
-
-    for (const t of next) {
-      for (const c of t.clips) {
-        const buffer = buffers.get(c.filename);
-        if (buffer) {
-          const available = Math.max(0, buffer.duration - (c.offset || 0));
-          if (!(c.duration > 0) || c.duration > available + 1e-3) c.duration = available;
-          c.buffer = buffer;
-          c.peaks = computePeaks(buffer);
-          c.missing = false;
-        } else {
-          if (!(c.duration > 0)) c.duration = fallbackDuration();
-          c.buffer = null;
-          c.peaks = null;
-          c.missing = true;
-        }
-      }
-    }
-    tracks = next;
-    draw();
-    return { missing };
-  } finally {
-    restoring = false;
-  }
-}
-
-/** New project: empty document and a cold buffer cache. */
-export function clearProject() {
-  if (isPlaying) stopPlayback();
-  tracks = [];
-  loopRegion = null;
-  timeSignature = [...DEFAULT_TIME_SIGNATURE];
+/** Reset view state for a new/loaded project. */
+export function resetView() {
   selectedClip = null;
   selectedTrack = null;
   selectedAutomationPoint = null;
+  hoveredAutomationPoint = null;
   selectRegion = null;
-  playheadTime = 0;
-  scrollX = 0;
-  clearBufferCache();
-  notifyChange();
-  draw();
+  dragState = null;
+  requestDraw();
 }
 
-function notifyChange() {
+// Store events: redraw on change; re-resolve selection when the document is replaced.
+subscribe('change', () => {
+  requestDraw();
   if (onChangeCallback) onChangeCallback();
-}
-
-// ── Playback (Web Audio API) ─────────────────────────────────────────────────
-export function play(fromTime) {
-  if (isPlaying) stopPlayback();
-  audioCtx.resume();
-
-  masterGain = audioCtx.createGain();
-  masterGain.gain.value = masterVolume;
-  masterGain.connect(audioCtx.destination);
-
-  const anySolo = tracks.some(t => t.solo);
-  const startFrom = fromTime ?? playheadTime;
-
-  for (const track of tracks) {
-    if (track.mute) continue;
-    if (anySolo && !track.solo) continue;
-
-    const trackGain = audioCtx.createGain();
-    const autoPoints = track.automation;
-    if (autoPoints.length > 0) {
-      const startValue = valueAt(autoPoints, startFrom);
-      trackGain.gain.setValueAtTime(startValue, audioCtx.currentTime);
-      for (const point of autoPoints) {
-        if (point.time > startFrom) {
-          const when = audioCtx.currentTime + (point.time - startFrom);
-          trackGain.gain.linearRampToValueAtTime(point.value, when);
-        }
-      }
-    } else {
-      trackGain.gain.setValueAtTime(track.volume, audioCtx.currentTime);
-    }
-    trackGain.connect(masterGain);
-
-    for (const clip of track.clips) {
-      if (clip.missing || !clip.buffer) continue;
-      const end = clipEnd(clip);
-      if (end <= startFrom) continue;
-
-      // Schedule enough full/partial loops to fill totalDuration
-      const fullLoops = Math.ceil(clip.loopCount);
-      for (let loop = 0; loop < fullLoops; loop++) {
-        const loopStart = clip.startTime + loop * clip.duration;
-        // Don't play past the total clip end
-        const loopEnd = Math.min(loopStart + clip.duration, end);
-        const loopDur = loopEnd - loopStart;
-
-        if (loopEnd <= startFrom || loopDur <= 0) continue;
-
-        const source = audioCtx.createBufferSource();
-        source.buffer = clip.buffer;
-        source.connect(trackGain);
-
-        const offset = Math.max(0, startFrom - loopStart);
-        const when = Math.max(0, loopStart - startFrom);
-
-        source.start(audioCtx.currentTime + when, offset, loopDur - offset);
-        scheduledSources.push(source);
-      }
-    }
-  }
-
-  isPlaying = true;
-  playStartWallTime = audioCtx.currentTime;
-  playStartOffset = startFrom;
-  animFrameId = requestAnimationFrame(updatePlayhead);
-}
-
-function updatePlayhead() {
-  if (!isPlaying) return;
-  playheadTime = playStartOffset + (audioCtx.currentTime - playStartWallTime);
-  draw();
-  animFrameId = requestAnimationFrame(updatePlayhead);
-}
-
-export function stopPlayback() {
-  isPlaying = false;
-  if (animFrameId) cancelAnimationFrame(animFrameId);
-  for (const src of scheduledSources) {
-    try { src.stop(); } catch {}
-  }
-  scheduledSources = [];
-  if (masterGain) { masterGain.disconnect(); masterGain = null; }
-  draw();
-}
-
-export function seek(time) {
-  playheadTime = Math.max(0, time);
-  if (isPlaying) {
-    stopPlayback();
-    play(playheadTime);
+});
+subscribe('applied', ({ reason }) => {
+  dragState = null;
+  selectedAutomationPoint = null;
+  hoveredAutomationPoint = null;
+  if (reason === 'history') {
+    selectedClip = selectedClip ? findClip(selectedClip.id) : null;
+    selectedTrack = selectedTrack ? findTrack(selectedTrack.id) : null;
   } else {
-    draw();
+    selectedClip = null;
+    selectedTrack = null;
+    selectRegion = null;
   }
-}
+});
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
 function viewport() {
@@ -473,19 +168,20 @@ function xToTime(x) {
 }
 
 function trackAtY(y) {
+  const list = tracks();
   const ty = y - RULER_HEIGHT;
   if (ty < 0) return { track: null, index: -1, relY: 0, inAutomationLane: false };
   let cumY = 0;
-  for (let i = 0; i < tracks.length; i++) {
-    const h = getTrackHeight(tracks[i]);
+  for (let i = 0; i < list.length; i++) {
+    const h = getTrackHeight(list[i]);
     if (ty < cumY + h) {
       const relY = ty - cumY;
-      const inAutomationLane = relY >= TRACK_HEIGHT && tracks[i].automationVisible;
-      return { track: tracks[i], index: i, relY, inAutomationLane };
+      const inAutomationLane = relY >= TRACK_HEIGHT && list[i].automationVisible;
+      return { track: list[i], index: i, relY, inAutomationLane };
     }
     cumY += h + TRACK_GAP;
   }
-  return { track: null, index: tracks.length, relY: 0, inAutomationLane: false };
+  return { track: null, index: list.length, relY: 0, inAutomationLane: false };
 }
 
 function clipAtPos(x, y) {
@@ -498,26 +194,33 @@ function clipAtPos(x, y) {
   return null;
 }
 
+/** Schedule one redraw on the next animation frame (coalesces bursts of changes). */
+export function requestDraw() {
+  if (drawQueued || !canvas) return;
+  drawQueued = true;
+  requestAnimationFrame(() => {
+    drawQueued = false;
+    draw();
+  });
+}
+
 function draw() {
   if (!canvas || !ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
   const dpr = window.devicePixelRatio || 1;
-  const displayW = w / dpr;
-  const displayH = h / dpr;
+  const displayW = canvas.width / dpr;
+  const displayH = canvas.height / dpr;
+  const list = tracks();
 
   ctx.clearRect(0, 0, displayW, displayH);
 
-  // Ruler
   drawRuler(displayW);
 
-  // Tracks
-  for (let i = 0; i < tracks.length; i++) {
-    drawTrack(tracks[i], i, displayW);
+  for (let i = 0; i < list.length; i++) {
+    drawTrack(list[i], i, displayW);
   }
 
   // "Add Track" drop zone
-  const addTrackY = RULER_HEIGHT + trackYOffset(tracks.length);
+  const addTrackY = RULER_HEIGHT + trackYOffset(list.length);
   ctx.fillStyle = '#111';
   ctx.globalAlpha = 0.3;
   ctx.fillRect(TRACK_HEADER_WIDTH, addTrackY, displayW - TRACK_HEADER_WIDTH, TRACK_HEIGHT);
@@ -539,7 +242,7 @@ function draw() {
   }
 
   // Playhead
-  const phX = timeToX(playheadTime);
+  const phX = timeToX(player.getPlayhead());
   if (phX >= TRACK_HEADER_WIDTH && phX <= displayW) {
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 1;
@@ -547,7 +250,6 @@ function draw() {
     ctx.moveTo(phX, 0);
     ctx.lineTo(phX, displayH);
     ctx.stroke();
-    // Triangle
     ctx.fillStyle = '#fff';
     ctx.beginPath();
     ctx.moveTo(phX - 5, 0);
@@ -572,7 +274,6 @@ function drawRuler(displayW) {
   ctx.font = '10px sans-serif';
   ctx.textAlign = 'center';
 
-  // Draw time markers
   const secPerTick = rulerTickSeconds(pixelsPerSecond);
   const startTime = Math.floor(xToTime(TRACK_HEADER_WIDTH) / secPerTick) * secPerTick;
   const endTime = xToTime(displayW);
@@ -584,13 +285,12 @@ function drawRuler(displayW) {
     ctx.moveTo(x, RULER_HEIGHT - 8);
     ctx.lineTo(x, RULER_HEIGHT);
     ctx.stroke();
-
     ctx.fillText(formatTime(t), x, RULER_HEIGHT - 12);
   }
 
-  // BPM bar markers
-  if (projectBpm) {
-    const barDur = barDuration(projectBpm);
+  // Bar lines
+  if (doc.bpm) {
+    const barDur = barDuration(doc.bpm, doc.timeSignature);
     const startBar = Math.floor(xToTime(TRACK_HEADER_WIDTH) / barDur);
     const endBar = Math.ceil(endTime / barDur);
     ctx.strokeStyle = '#444';
@@ -599,7 +299,7 @@ function drawRuler(displayW) {
       if (x < TRACK_HEADER_WIDTH) continue;
       ctx.beginPath();
       ctx.moveTo(x, RULER_HEIGHT);
-      ctx.lineTo(x, RULER_HEIGHT + trackYOffset(tracks.length));
+      ctx.lineTo(x, RULER_HEIGHT + trackYOffset(tracks().length));
       ctx.stroke();
     }
   }
@@ -637,7 +337,7 @@ function drawTrack(track, index, displayW) {
   ctx.fillRect(10, y + 38, (TRACK_HEADER_WIDTH - 20) * track.volume, 4);
 
   // Automation toggle
-  const autoToggle = track.automationVisible ? '\u25BC' : '\u25B8';
+  const autoToggle = track.automationVisible ? '▼' : '▸';
   ctx.fillStyle = '#666';
   ctx.font = '10px sans-serif';
   ctx.fillText(autoToggle, 10, y + 58);
@@ -655,12 +355,10 @@ function drawTrack(track, index, displayW) {
   ctx.fillStyle = '#0d0d1a';
   ctx.fillRect(TRACK_HEADER_WIDTH, y, displayW - TRACK_HEADER_WIDTH, TRACK_HEIGHT);
 
-  // Draw clips
   for (const clip of track.clips) {
     drawClip(clip, track, y);
   }
 
-  // Automation lane (when expanded)
   if (track.automationVisible) {
     const autoY = y + TRACK_HEIGHT;
     ctx.strokeStyle = '#333';
@@ -689,13 +387,16 @@ function drawTrack(track, index, displayW) {
     drawAutomationEnvelope(track, autoY, displayW);
   }
 
-  // Track bottom border (dynamic height)
   ctx.strokeStyle = '#222';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, y + getTrackHeight(track));
   ctx.lineTo(displayW, y + getTrackHeight(track));
   ctx.stroke();
+}
+
+function clipLabel(filename) {
+  return filename.split('/').pop().replace(/\.wav$/i, '');
 }
 
 function drawClip(clip, track, trackY) {
@@ -713,18 +414,19 @@ function drawClip(clip, track, trackY) {
     return;
   }
 
-  // Clip background
   ctx.fillStyle = isSelected ? '#1e3a5f' : '#141e30';
   ctx.fillRect(x1, clipY, clipW, clipH);
 
-  // Clip border
   ctx.strokeStyle = isSelected ? '#4dabf7' : track.color;
   ctx.lineWidth = isSelected ? 2 : 1;
   ctx.strokeRect(x1, clipY, clipW, clipH);
 
-  // Draw waveform for each loop iteration
-  if (clip.peaks) {
+  const peaks = peaksFor(clip.buffer);
+  if (peaks) {
     const oneDurPx = clip.duration * pixelsPerSecond;
+    const sr = clip.buffer.sampleRate;
+    const offsetPeaks = Math.floor(((clip.offset || 0) * sr) / 512);
+    const peaksInPass = (clip.duration * sr) / 512;
     ctx.save();
     ctx.beginPath();
     ctx.rect(x1, clipY, clipW, clipH);
@@ -734,7 +436,6 @@ function drawClip(clip, track, trackY) {
     for (let loop = 0; loop < loopIterations; loop++) {
       const loopX = x1 + loop * oneDurPx;
 
-      // Loop divider line (after first)
       if (loop > 0) {
         ctx.strokeStyle = 'rgba(255,255,255,0.2)';
         ctx.lineWidth = 1;
@@ -746,20 +447,18 @@ function drawClip(clip, track, trackY) {
         ctx.setLineDash([]);
       }
 
-      // Draw waveform
-      const peaksPerPixel = clip.peaks.length / 2 / oneDurPx;
+      const peaksPerPixel = peaksInPass / oneDurPx;
       ctx.fillStyle = track.color;
       ctx.globalAlpha = loop === 0 ? 0.8 : 0.5;
       const mid = clipY + clipH / 2;
       const halfH = clipH / 2 - 4;
 
       for (let px = 0; px < oneDurPx && (loopX + px) < x2; px++) {
-        const peakIdx = Math.floor(px * peaksPerPixel);
-        if (peakIdx * 2 + 1 >= clip.peaks.length) break;
-        const min = clip.peaks[peakIdx * 2];
-        const max = clip.peaks[peakIdx * 2 + 1];
-        const drawX = loopX + px;
-        ctx.fillRect(drawX, mid + min * halfH, 1, (max - min) * halfH);
+        const peakIdx = offsetPeaks + Math.floor(px * peaksPerPixel);
+        if (peakIdx * 2 + 1 >= peaks.length) break;
+        const min = peaks[peakIdx * 2];
+        const max = peaks[peakIdx * 2 + 1];
+        ctx.fillRect(loopX + px, mid + min * halfH, 1, (max - min) * halfH);
       }
     }
     ctx.globalAlpha = 1;
@@ -770,12 +469,11 @@ function drawClip(clip, track, trackY) {
   ctx.fillStyle = isSelected ? '#4dabf7' : 'rgba(255,255,255,0.3)';
   ctx.fillRect(x2 - RESIZE_HANDLE_WIDTH, clipY, RESIZE_HANDLE_WIDTH, clipH);
 
-  // Clip name
   if (clipW > 40) {
     ctx.fillStyle = '#ddd';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
-    const name = clip.filename.replace('.wav', '');
+    const name = clipLabel(clip.filename);
     const maxChars = Math.floor((clipW - 10) / 6);
     const displayName = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
     ctx.fillText(displayName, x1 + 4, clipY + 12);
@@ -810,15 +508,17 @@ function drawMissingClip(clip, x1, y, w, h, isSelected) {
   ctx.strokeRect(x1, y, w, h);
 }
 
+function automationLaneBounds(trackIndex) {
+  const autoY = RULER_HEIGHT + trackYOffset(trackIndex) + TRACK_HEIGHT;
+  return { autoY, laneTop: autoY + 2, laneBottom: autoY + AUTOMATION_LANE_HEIGHT - 2 };
+}
+
 function drawAutomationEnvelope(track, autoY, displayW) {
   const points = track.automation;
   const laneTop = autoY + 2;
   const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
   const laneH = laneBottom - laneTop;
-
-  function valueToY(val) {
-    return laneBottom - val * laneH;
-  }
+  const valueToY = (val) => laneBottom - val * laneH;
 
   if (points.length === 0) {
     ctx.fillStyle = '#444';
@@ -832,12 +532,8 @@ function drawAutomationEnvelope(track, autoY, displayW) {
   ctx.beginPath();
   const startX = Math.max(TRACK_HEADER_WIDTH, timeToX(0));
   ctx.moveTo(startX, laneBottom);
-  if (points[0].time > 0) {
-    ctx.lineTo(startX, valueToY(points[0].value));
-  }
-  for (const p of points) {
-    ctx.lineTo(timeToX(p.time), valueToY(p.value));
-  }
+  if (points[0].time > 0) ctx.lineTo(startX, valueToY(points[0].value));
+  for (const p of points) ctx.lineTo(timeToX(p.time), valueToY(p.value));
   ctx.lineTo(displayW, valueToY(points[points.length - 1].value));
   ctx.lineTo(displayW, laneBottom);
   ctx.closePath();
@@ -845,14 +541,9 @@ function drawAutomationEnvelope(track, autoY, displayW) {
   ctx.fill();
 
   ctx.beginPath();
-  if (points[0].time > 0) {
-    ctx.moveTo(startX, valueToY(points[0].value));
-  } else {
-    ctx.moveTo(timeToX(points[0].time), valueToY(points[0].value));
-  }
-  for (const p of points) {
-    ctx.lineTo(timeToX(p.time), valueToY(p.value));
-  }
+  if (points[0].time > 0) ctx.moveTo(startX, valueToY(points[0].value));
+  else ctx.moveTo(timeToX(points[0].time), valueToY(points[0].value));
+  for (const p of points) ctx.lineTo(timeToX(p.time), valueToY(p.value));
   ctx.lineTo(displayW, valueToY(points[points.length - 1].value));
   ctx.strokeStyle = '#4caf82';
   ctx.lineWidth = 1.5;
@@ -888,21 +579,17 @@ function drawAutomationEnvelope(track, autoY, displayW) {
 }
 
 function automationPointAtPos(x, y) {
-  for (let i = 0; i < tracks.length; i++) {
-    const track = tracks[i];
+  const list = tracks();
+  for (let i = 0; i < list.length; i++) {
+    const track = list[i];
     if (!track.automationVisible || track.automation.length === 0) continue;
-    const trackY = RULER_HEIGHT + trackYOffset(i);
-    const autoY = trackY + TRACK_HEIGHT;
-    const laneTop = autoY + 2;
-    const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
+    const { laneTop, laneBottom } = automationLaneBounds(i);
     const laneH = laneBottom - laneTop;
-
     for (let j = 0; j < track.automation.length; j++) {
       const p = track.automation[j];
       const px = timeToX(p.time);
       const py = laneBottom - p.value * laneH;
-      const dist = Math.sqrt((x - px) ** 2 + (y - py) ** 2);
-      if (dist <= 8) {
+      if (Math.hypot(x - px, y - py) <= 8) {
         return { track, trackIndex: i, pointIndex: j, point: p };
       }
     }
@@ -910,16 +597,21 @@ function automationPointAtPos(x, y) {
   return null;
 }
 
-// ── Mouse Interaction ────────────────────────────────────────────────────────
+function automationValueAtY(trackIndex, y) {
+  const { laneTop, laneBottom } = automationLaneBounds(trackIndex);
+  return Math.max(0, Math.min(1, (laneBottom - y) / (laneBottom - laneTop)));
+}
+
+// ── Pointer interaction ──────────────────────────────────────────────────────
 function setupInteraction() {
   canvas.addEventListener('mousedown', onMouseDown);
-  canvas.addEventListener('mousemove', onMouseMove);
-  canvas.addEventListener('mouseup', onMouseUp);
+  canvas.addEventListener('mousemove', onHover);
+  window.addEventListener('mousemove', onDragMove);
+  window.addEventListener('mouseup', onMouseUp);
   canvas.addEventListener('dblclick', onDblClick);
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', onWheel, { passive: false });
 
-  // Drag & drop from sidebar
   canvas.addEventListener('dragover', (e) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
@@ -929,41 +621,33 @@ function setupInteraction() {
 
 function getCanvasPos(e) {
   const rect = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  return {
-    x: (e.clientX - rect.left),
-    y: (e.clientY - rect.top),
-  };
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+function headerVolumeAt(x) {
+  return Math.max(0, Math.min(1, (x - 10) / (TRACK_HEADER_WIDTH - 20)));
 }
 
 function onMouseDown(e) {
   const pos = getCanvasPos(e);
 
-  // Track header clicks (mute/solo/volume)
+  // Track header clicks (mute/solo/volume/automation lane)
   if (pos.x < TRACK_HEADER_WIDTH) {
     const { track, relY } = trackAtY(pos.y);
     if (track) {
-      if (relY >= 24 && relY <= 36 && pos.x >= 10 && pos.x < 20) {
-        track.mute = !track.mute;
-        notifyChange();
-        draw();
-      } else if (relY >= 24 && relY <= 36 && pos.x >= 24 && pos.x < 40) {
-        track.solo = !track.solo;
-        notifyChange();
-        draw();
-      } else if (relY >= 36 && relY <= 44) {
-        // Volume
-        track.volume = Math.max(0, Math.min(1, (pos.x - 10) / (TRACK_HEADER_WIDTH - 20)));
-        notifyChange();
-        draw();
-      }
-      if (relY >= 48 && relY <= 65 && pos.x < 60) {
-        track.automationVisible = !track.automationVisible;
-        notifyChange();
-        draw();
-        return;
-      }
       selectedTrack = track;
+      if (relY >= 24 && relY <= 36 && pos.x >= 10 && pos.x < 20) {
+        setTrackMute(track.id, !track.mute);
+      } else if (relY >= 24 && relY <= 36 && pos.x >= 24 && pos.x < 40) {
+        setTrackSolo(track.id, !track.solo);
+      } else if (relY >= 36 && relY <= 44) {
+        track.volume = headerVolumeAt(pos.x);
+        dragState = { type: 'volume', track };
+        touch();
+      } else if (relY >= 48 && relY <= 65 && pos.x < 60) {
+        toggleAutomationLane(track.id);
+      }
+      requestDraw();
     }
     return;
   }
@@ -983,39 +667,26 @@ function onMouseDown(e) {
     const autoHit = automationPointAtPos(pos.x, pos.y);
     if (autoHit) {
       if (e.button === 2) {
-        deletePoint(autoHit.track.automation, autoHit.pointIndex);
         if (selectedAutomationPoint?.trackId === autoHit.track.id && selectedAutomationPoint?.pointIndex === autoHit.pointIndex) {
           selectedAutomationPoint = null;
         }
-        notifyChange();
-        draw();
+        deleteAutomationPoint(autoHit.track.id, autoHit.pointIndex);
         return;
       }
       selectedAutomationPoint = { trackId: autoHit.track.id, pointIndex: autoHit.pointIndex };
       selectedClip = null;
-      dragState = {
-        type: 'automation',
-        trackId: autoHit.track.id,
-        pointIndex: autoHit.pointIndex,
-      };
-      draw();
+      dragState = { type: 'automation', trackId: autoHit.track.id, pointIndex: autoHit.pointIndex, moved: false };
+      requestDraw();
       return;
     }
 
-    const { track: clickTrack, inAutomationLane } = trackAtY(pos.y);
+    const { track: clickTrack, index: clickIndex, inAutomationLane } = trackAtY(pos.y);
     if (clickTrack && inAutomationLane) {
       const time = snap(xToTime(pos.x));
-      const trackY = RULER_HEIGHT + trackYOffset(tracks.indexOf(clickTrack));
-      const autoY = trackY + TRACK_HEIGHT;
-      const laneTop = autoY + 2;
-      const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
-      const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
-
-      const newIdx = insertPoint(clickTrack.automation, time, value);
+      const newIdx = addAutomationPoint(clickTrack.id, time, automationValueAtY(clickIndex, pos.y));
       selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
       selectedClip = null;
-      notifyChange();
-      draw();
+      requestDraw();
       return;
     }
   }
@@ -1023,150 +694,121 @@ function onMouseDown(e) {
   // Clear automation selection when clicking elsewhere
   if (selectedAutomationPoint) {
     const { inAutomationLane } = trackAtY(pos.y);
-    if (!inAutomationLane) {
-      selectedAutomationPoint = null;
-    }
+    if (!inAutomationLane) selectedAutomationPoint = null;
   }
 
   const clip = clipAtPos(pos.x, pos.y);
   const { track } = trackAtY(pos.y);
 
   if (mode === 'cursor') {
-    const time = xToTime(pos.x);
-    seek(time);
+    seek(xToTime(pos.x));
     selectedClip = clip;
     selectedTrack = track;
-    draw();
   } else if (mode === 'move') {
+    selectedTrack = track;
+    selectedClip = clip;
     if (clip) {
-      selectedClip = clip;
-      selectedTrack = track;
-
-      // Check if clicking on resize handle (right edge)
       const clipEndX = timeToX(clipEnd(clip));
       if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
-        dragState = {
-          type: 'loop',
-          clip,
-          track,
-          originalLoopCount: clip.loopCount,
-          startX: pos.x,
-        };
+        dragState = { type: 'loop', clip, originalLoopCount: clip.loopCount, startX: pos.x };
       } else {
-        dragState = {
-          type: 'move',
-          clip,
-          track,
-          offsetX: pos.x - timeToX(clip.startTime),
-          originalStart: clip.startTime,
-          originalTrack: track,
-        };
+        dragState = { type: 'move', clip, offsetX: pos.x - timeToX(clip.startTime) };
       }
-      draw();
-    } else {
-      selectedClip = null;
-      selectedTrack = track;
-      draw();
     }
   } else if (mode === 'select') {
-    const time = xToTime(pos.x);
-    selectRegion = { start: time, end: time };
+    selectRegion = { start: xToTime(pos.x), end: xToTime(pos.x) };
     selectedClip = clip;
     selectedTrack = track;
-    draw();
   }
+  requestDraw();
 }
 
-function onMouseMove(e) {
+function onDragMove(e) {
+  if (!canvas) return;
   const pos = getCanvasPos(e);
 
   if (dragState) {
     if (dragState.type === 'move') {
-      const newTime = xToTime(pos.x - dragState.offsetX);
-      dragState.clip.startTime = snap(newTime);
-
-      // Check if dragged to different track
+      dragState.clip.startTime = snap(xToTime(pos.x - dragState.offsetX));
       const { track: hoverTrack } = trackAtY(pos.y);
       if (hoverTrack && hoverTrack.id !== dragState.clip.trackId) {
         moveClipToTrack(dragState.clip.id, hoverTrack.id);
-        dragState.track = hoverTrack;
+        selectedTrack = hoverTrack;
       }
-
-      draw();
+      touch();
     } else if (dragState.type === 'loop') {
-      const deltaX = pos.x - dragState.startX;
-      // Minimum 0.5s, no maximum — audio loops to fill
-      dragState.clip.loopCount = resizeLoopCount(dragState.clip, dragState.originalLoopCount, deltaX / pixelsPerSecond);
-      draw();
+      // Minimum 0.5s, no maximum: audio loops to fill
+      dragState.clip.loopCount = resizeLoopCount(dragState.clip, dragState.originalLoopCount, (pos.x - dragState.startX) / pixelsPerSecond);
+      touch();
     } else if (dragState.type === 'automation') {
-      const track = tracks.find(t => t.id === dragState.trackId);
-      if (track) {
-        const time = snap(xToTime(pos.x));
-        const trackIdx = tracks.indexOf(track);
-        const trackY = RULER_HEIGHT + trackYOffset(trackIdx);
-        const autoY = trackY + TRACK_HEIGHT;
-        const laneTop = autoY + 2;
-        const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
-        const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
-
-        const pt = track.automation[dragState.pointIndex];
-        pt.time = Math.max(0, time);
-        pt.value = value;
-        draw();
+      const track = findTrack(dragState.trackId);
+      const pt = track?.automation[dragState.pointIndex];
+      if (pt) {
+        pt.time = Math.max(0, snap(xToTime(pos.x)));
+        pt.value = automationValueAtY(tracks().indexOf(track), pos.y);
+        dragState.moved = true;
+        touch();
       }
+    } else if (dragState.type === 'volume') {
+      dragState.track.volume = headerVolumeAt(pos.x);
+      touch();
     }
-  } else if (selectRegion && mode === 'select') {
+  } else if (selectRegion && mode === 'select' && e.buttons & 1) {
     selectRegion.end = xToTime(pos.x);
-    draw();
-  }
-
-  // Cursor style and automation hover
-  if (!dragState) {
-    const autoHit = (mode === 'move') ? automationPointAtPos(pos.x, pos.y) : null;
-    if (autoHit) {
-      hoveredAutomationPoint = { trackId: autoHit.track.id, pointIndex: autoHit.pointIndex };
-      canvas.style.cursor = 'pointer';
-    } else {
-      if (hoveredAutomationPoint) {
-        hoveredAutomationPoint = null;
-      }
-      if (mode === 'move') {
-        const clip = clipAtPos(pos.x, pos.y);
-        if (clip) {
-          const clipEndX = timeToX(clipEnd(clip));
-          if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
-            canvas.style.cursor = 'ew-resize';
-          } else {
-            canvas.style.cursor = 'grab';
-          }
-        } else {
-          const { inAutomationLane } = trackAtY(pos.y);
-          canvas.style.cursor = inAutomationLane ? 'crosshair' : 'default';
-        }
-      } else {
-        canvas.style.cursor = mode === 'cursor' ? 'default' : 'crosshair';
-      }
-    }
-    draw();
+    requestDraw();
   }
 }
 
-function onMouseUp(e) {
+function onHover(e) {
+  if (dragState) return;
+  const pos = getCanvasPos(e);
+  const autoHit = (mode === 'move') ? automationPointAtPos(pos.x, pos.y) : null;
+  const prevHover = hoveredAutomationPoint;
+  if (autoHit) {
+    hoveredAutomationPoint = { trackId: autoHit.track.id, pointIndex: autoHit.pointIndex };
+    canvas.style.cursor = 'pointer';
+  } else {
+    hoveredAutomationPoint = null;
+    if (mode === 'move') {
+      const clip = clipAtPos(pos.x, pos.y);
+      if (clip) {
+        const clipEndX = timeToX(clipEnd(clip));
+        canvas.style.cursor = (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) ? 'ew-resize' : 'grab';
+      } else {
+        const { inAutomationLane } = trackAtY(pos.y);
+        canvas.style.cursor = inAutomationLane ? 'crosshair' : 'default';
+      }
+    } else {
+      canvas.style.cursor = mode === 'cursor' ? 'default' : 'crosshair';
+    }
+  }
+  if (prevHover?.trackId !== hoveredAutomationPoint?.trackId || prevHover?.pointIndex !== hoveredAutomationPoint?.pointIndex) {
+    requestDraw();
+  }
+}
+
+function onMouseUp() {
   if (dragState) {
-    if (dragState.type === 'automation') {
-      const track = tracks.find(t => t.id === dragState.trackId);
+    const d = dragState;
+    dragState = null;
+    if (d.type === 'automation') {
+      const track = findTrack(d.trackId);
       if (track) {
-        const point = track.automation[dragState.pointIndex];
+        const point = track.automation[d.pointIndex];
         track.automation.sort((a, b) => a.time - b.time);
-        const newIdx = track.automation.indexOf(point);
         if (selectedAutomationPoint?.trackId === track.id) {
-          selectedAutomationPoint.pointIndex = newIdx;
+          selectedAutomationPoint.pointIndex = track.automation.indexOf(point);
         }
       }
+      if (d.moved) commit('Move automation point');
+    } else if (d.type === 'move') {
+      commit('Move clip');
+    } else if (d.type === 'loop') {
+      commit('Resize clip');
+    } else if (d.type === 'volume') {
+      commit('Track volume');
     }
-    notifyChange();
-    dragState = null;
-    draw();
+    requestDraw();
   }
   if (selectRegion && mode === 'select') {
     if (selectRegion.end < selectRegion.start) {
@@ -1180,12 +822,11 @@ function onMouseUp(e) {
 
 function onDblClick(e) {
   const pos = getCanvasPos(e);
-  // Double-click track header to rename
   if (pos.x < TRACK_HEADER_WIDTH) {
     const { track } = trackAtY(pos.y);
     if (track) {
       dialogPrompt('Track name:', track.name).then(name => {
-        if (name) { track.name = name; notifyChange(); draw(); }
+        if (name) renameTrack(track.id, name);
       });
     }
   }
@@ -1198,7 +839,7 @@ function onWheel(e) {
     else zoomOut();
   } else {
     scrollX = Math.max(0, scrollX + e.deltaX + e.deltaY);
-    draw();
+    requestDraw();
   }
 }
 
@@ -1211,18 +852,22 @@ async function onDrop(e) {
   if (!clipData?.filename) return;
 
   const pos = getCanvasPos(e);
-  const dropTime = Math.max(0, xToTime(pos.x));
+  const startTime = snap(Math.max(0, xToTime(pos.x)));
   const { track, index } = trackAtY(pos.y);
+  const meta = {};
+  if (clipData.bpm != null) meta.bpm = clipData.bpm;
 
-  if (track) {
-    // Drop on existing track
-    await addClipToTrack(track.id, clipData.filename, dropTime);
-    toast(`Added to ${track.name}`, 'success', 2000);
-  } else if (index >= tracks.length) {
-    // Drop below all tracks = new track
-    const newTrack = addTrack(clipData.filename.replace('.wav', '').slice(0, 20));
-    await addClipToTrack(newTrack.id, clipData.filename, dropTime);
-    toast(`New track: ${newTrack.name}`, 'success', 2000);
+  try {
+    if (track) {
+      await addClipFromLibrary({ trackId: track.id, filename: clipData.filename, startTime, meta });
+      toast(`Added to ${track.name}`, 'success', 2000);
+    } else if (index >= tracks().length) {
+      const name = clipLabel(clipData.filename).slice(0, 20);
+      const { track: newTrack } = await addClipFromLibrary({ newTrackName: name, filename: clipData.filename, startTime, meta });
+      toast(`New track: ${newTrack.name}`, 'success', 2000);
+    }
+  } catch (err) {
+    toast(`Failed to load ${clipData.filename}: ${err.message}`, 'error');
   }
 }
 
@@ -1230,12 +875,10 @@ async function onDrop(e) {
 export function initEngine(containerEl) {
   container = containerEl;
 
-  // Create canvas
   canvas = document.createElement('canvas');
   canvas.id = 'timeline-canvas';
   container.innerHTML = '';
   container.appendChild(canvas);
-
   ctx = canvas.getContext('2d');
 
   function resize() {
@@ -1245,12 +888,13 @@ export function initEngine(containerEl) {
     canvas.height = Math.max(400, rect.height) * dpr;
     canvas.style.width = rect.width + 'px';
     canvas.style.height = Math.max(400, rect.height) + 'px';
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw();
   }
 
   new ResizeObserver(resize).observe(container);
   resize();
 
+  player.setOnTick(requestDraw);
   setupInteraction();
 }

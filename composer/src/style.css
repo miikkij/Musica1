@@ -517,6 +517,23 @@ select:focus {
   border-color: var(--accent);
 }
 
+.toolbar-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.toolbar-btn:disabled:hover {
+  background: var(--accent3);
+  border-color: var(--border);
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 6px;
+}
+
 .toolbar-btn.active {
   background: var(--accent);
   border-color: var(--accent);
