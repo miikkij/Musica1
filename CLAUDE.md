@@ -62,6 +62,11 @@ Musica1/
 │   │   │   ├── history.js           # Snapshot undo/redo (cap 200, coalescing)
 │   │   │   ├── timebase.js          # time<->px, bars<->seconds (time signature), snap
 │   │   │   ├── loop.js              # Clip loop math, passes to schedule in a window
+│   │   │   ├── clipedit.js          # Left trim, split, loop phase, sourcePositionAt (sample mapping)
+│   │   │   ├── fades.js             # Equal-power clip fades + 5 ms de-click, scheduled envelope events
+│   │   │   ├── selection.js         # Group move planning, rubber-band hits, group span
+│   │   │   ├── clipboard.js         # Clip copy/paste as data (relative tracks/times)
+│   │   │   ├── clipname.js          # Short clip display names (displayName / fullName)
 │   │   │   ├── automation.js        # Automation value at t, point edits, per-window events
 │   │   │   ├── mix.js               # Contract 2 gain law, mute/solo, equal-power pan
 │   │   │   ├── transport.js         # PlaybackClock (loop wraps), metronome, structureSignature
@@ -93,7 +98,7 @@ Musica1/
 │   │   │   └── peaks.js             # Plugs GET .../peaks into peaks-source
 │   │   ├── sidebar.js               # Prompt tools (autocomplete, guide, Options) + clip library
 │   │   ├── minimap.js               # Overview strip with draggable viewport
-│   │   ├── toolbar.js               # Mode buttons, zoom, undo/redo buttons
+│   │   ├── toolbar.js               # Mode buttons, snap grid select, zoom, undo/redo buttons
 │   │   ├── context-menu.js          # Right-click menu (clip / track-header / timeline items)
 │   │   ├── project.js               # Save/load/new/export UI around model/project.js
 │   │   ├── toast.js                 # Toast notifications + dialog system
@@ -130,6 +135,8 @@ Musica1/
 - **Canvas-based timeline** — waveform-playlist was used initially but replaced with a custom Canvas engine (`engine.js`) because waveform-playlist doesn't support multiple clips per track or drag-between-tracks
 - **Composer architecture (frontend):** `store.js` owns the document (`doc`: bpm, timeSignature, masterVolume, loopRegion, tracks). Every edit goes through a store action or ends with `commit(label)`. Never mutate `doc` from UI code without committing. Gestures (drags) mutate live, call `touch()` for redraws, and commit **once on pointerup**. Continuous controls (sliders, BPM typing) commit with a `coalesceKey`. Subscribers: `change` (redraw, mixer sync, reschedule), `history` (toolbar), `applied` (document replaced by load/undo: resync UI and playback). `engine.js` holds only view state (zoom, scroll, selection, drag).
 - **Project format v2 (contract 3)** is implemented in `src/model/project.js`. Clips may carry `mute: true` (per-clip mute; omitted when off), `phase` (seconds into the loop segment where the first pass starts, 0 ≤ phase < duration; set by left-trimming or splitting a looped clip), and `fadeIn` / `fadeOut` (seconds, equal-power). All three are optional, serialized only when > 0, and migrate absent → 0. The sample heard at clip time t is `offset + ((phase + t) mod duration)` (`model/clipedit.js` `sourcePositionAt`); `passesInWindow`, the waveform view and export's `_clip_samples` all follow it. Save, load and autosave all go through `serializeProject` / `deserializeProject`, which migrate v1 files (`{bpm,keyNote,...}`), v1 autosaves (`{engine:{tracks}}`) and the oldest `file`/`startBar` clips. Unknown keys are preserved at project, track and clip level (in memory as `extras` / `extra`). `keyNote`, `keyScale`, `targetLength` are top-level extras. `automationVisible` is saved as an extra track key (view state). Runtime-only clip fields: `trackId`, `buffer`, `missing`.
+- **Selection model:** clip selection is view state in `engine.js` (a set of clip ids plus the last-clicked "primary" clip that single-clip features get from `getSelectedClip()`; `getSelectedClips()` returns all). It is never in the document or undo history; undo prunes ids that no longer exist, load/New clears it. Click selects one clip, Shift/Ctrl-click toggles, Ctrl+A selects all, Esc clears, and in Move mode a drag on empty timeline draws a rubber band. Dragging a selected clip moves the group (`model/selection.js` `planGroupMove`: the leftmost clip snaps, a track change applies only if every target track exists). Delete, D, S, Ctrl+C/X/V and the clip menu act on the whole selection (the menu only when the right-clicked clip is part of it). The clipboard is in memory (`model/clipboard.js`): paste goes to the snapped playhead, onto the source tracks or onto the track whose header was clicked last, creating tracks as needed. Every one of these is a single store action = one undo step.
+- **Snap grid** (toolbar select, view pref `snap` in `localStorage.composer_view`): Bar, 1/2, 1/4, 1/8, 1/16 (note values at the quarter-note tempo, grid restarting at every bar line) or Off; `model/timebase.js` `snapTime`. It applies to move, left trim, loop-extend, loop region, Split Here, paste and library drops; Alt while dragging bypasses it. Fade lengths are never snapped.
 - **Missing audio** never drops clips. They stay in the model flagged `missing`, are drawn as red hatched placeholders, are skipped by playback, are saved unchanged and are listed once in a toast. Autosave (`localStorage.composer_autosave`, v2 JSON) is paused until the startup restore finishes and while any restore runs. View prefs (zoom, loop, metronome, count-in) live in `localStorage.composer_view`.
 - **Undo/redo:** snapshot history (`model/history.js`) of the document only (tracks, clips, automation, bpm, time signature, master, loop region), not zoom, scroll, selection, playhead, key/scale or generation options. Capped at 200 entries. Load/New reset it. Snapshots were chosen over Immer patches because the document is small and restoring a snapshot can't drift.
 - **Playback** (`audio/player.js`) is a lookahead scheduler (25 ms timer, 100 ms window) driven by `PlaybackClock`. Loop wraps are window boundaries, so looping is seamless. Mixer edits apply live via `setTargetAtTime`. Structural edits while playing (clips, fades, loop region, tempo) reschedule from the heard position. Graph: source → clip gain (fade envelope) → automation gain → track gain (volume × mute/solo) → StereoPanner → master, i.e. contract 2, the same law as export.
@@ -300,8 +307,8 @@ git push origin main     # push to our repo
 
 ### Completed
 - **Backend:** clips (recursive library, Send to Composer), SSE events, jobs, generators (RC Gradio, ACE-Step), analysis, stretch/transpose, stems, peaks, project save/load, export with loudness target; path safety and Host checks
-- **Timeline:** canvas engine with multi-clip tracks, drag from the library (new track below), move between tracks, loop-extend by the right edge, BPM snap, minimap, vertical/horizontal scroll and zoom, waveform bitmaps, missing-clip placeholders, BPM/key badges
-- **Editing:** undo/redo for every document edit, duplicate/delete, Loop x2/x4/Loop to Fill, per-clip mute, track rename/reorder/delete, volume automation lanes
+- **Timeline:** canvas engine with multi-clip tracks, drag from the library (new track below), move between tracks, loop-extend by the right edge, snap grid, short clip labels (full name in the tooltip), minimap, vertical/horizontal scroll and zoom, waveform bitmaps, missing-clip placeholders, BPM/key badges
+- **Editing:** undo/redo for every document edit, left-edge trim (also on loops), split (S / Split Here), clip fades with handles, multi-clip selection (click, Shift/Ctrl-click, rubber band, Ctrl+A), group moves, copy/cut/paste, duplicate/delete, Loop x2/x4/Loop to Fill, per-clip mute, track rename/reorder/delete, volume automation lanes, snap grid (bar to 1/16, Alt to bypass)
 - **Mixer and transport:** volume, pan, mute/solo, master (all live), loop region, metronome with count-in, time signature, auto-stop
 - **Generation:** Generate panel (generator/mode selectors, schema form, jobs with progress/cancel, history, variations with Audition, match tempo for unsupported BPMs, sampler Options dialog, prompt guide, random prompt, autocomplete), timeline AI actions (Regenerate Region, Extend Clip, Add Part, Extract Instrument, Full Song Draft)
 - **Audio tools:** Analyze, Match Project Tempo, Transpose, Split to Stems
@@ -316,20 +323,29 @@ git push origin main     # push to our repo
 | `Home` | Seek to the start |
 | `1` / `2` / `3` | Cursor / Move / Select mode |
 | `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y` | Undo, redo |
-| `Delete` / `Backspace` | Delete the selected automation point, else the selected clip |
-| `D` | Duplicate the selected clip |
+| Click, `Shift`/`Ctrl`+click | Select a clip, add/remove it from the selection |
+| Drag on empty timeline (Move mode) | Rubber-band select |
+| `Ctrl+A` | Select all clips |
+| `Delete` / `Backspace` | Delete the selected automation point, else the selected clips |
+| `D` | Duplicate the selected clips (right after the group) |
+| `S` | Split the selected clips at the playhead |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste clips at the playhead |
+| `Alt`+drag | No snapping while moving, trimming or looping |
 | `L` | Loop on/off |
 | `M` | Metronome on/off |
 | `+` / `=`, `-` | Zoom in / out |
-| `Escape` | Clear the automation selection, close menus and dialogs |
+| `Escape` | Clear the clip and automation selection, close menus and dialogs |
 | `Ctrl+S` | Save project |
 | `H` | Help |
 | Wheel / `Shift`+wheel / `Ctrl`+wheel | Scroll tracks / scroll the timeline / zoom |
-| Right-click | Clip menu, track-header menu, or timeline menu (AI actions) |
+| Right-click | Clip menu (Split Here, ...; acts on the selection), track-header menu, or timeline menu (AI actions) |
+| Move mode: left edge / right edge / top corners | Trim the start / loop or shorten / fade in or out (double-click a handle removes the fade) |
 
 ### Known Limitations
-- Select mode only sets the loop region. There is no multi-clip selection, and no copy/paste
-- Clip `offset` (trim start) is stored, played and exported, but there's no UI to trim yet
+- Select mode only sets the loop region (multi-clip selection is Move mode's rubber band, or Shift/Ctrl-click)
+- The clip clipboard lives in the page: it doesn't survive a reload and can't paste into another browser tab
+- Splits and trims add the 5 ms de-click ramp at the new edge, so a split clip is sample-identical to the original except for 5 ms on each side of the cut. The loop-region wrap point gets no ramp
+- Fade lengths are free (not snapped). Fades are in timeline seconds: stretching a clip (Match tempo) keeps them as they were
 - Undo doesn't cover key/scale, song length or generation options (deliberately not document edits)
 - Edits to clips while playing reschedule from the current position, which can cause a tiny audible seam at the edit
 - Count-in plays only at play start, not on loop wraps. The metronome isn't rendered into exports

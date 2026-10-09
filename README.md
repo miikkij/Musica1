@@ -12,7 +12,7 @@ Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stab
 
 ## ✨ Highlights
 
-- **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, loop region, metronome and count-in.
+- **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, trim/split/fades, multi-select with copy/paste, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, loop region, metronome and count-in.
 - **Generation hub.** Generate loops, one-shots, variations and full songs from inside the Composer as background jobs with progress and cancel. Generators: [Foundation-1.2](https://huggingface.co/RoyalCities/Foundation-1) via the Gradio app, and optionally [ACE-Step 1.5](https://github.com/ACE-Step/ACE-Step-1.5).
 - **Timeline AI.** Regenerate a region, extend a clip, add a part over a region, extract an instrument, draft a whole song.
 - **Audio tools.** BPM, key and loudness analysis shown as badges, Match Project Tempo and Transpose (Signalsmith Stretch), Split to Stems (Demucs).
@@ -88,7 +88,9 @@ Then open:
 - **Canvas timeline**: multi-clip tracks, waveforms (server-side peaks, cached), bar/beat grid, minimap, vertical and horizontal scrolling, zoom
 - **Three modes**: Cursor (seek), Move (drag clips), Select (draw the loop region), keys `1` / `2` / `3`
 - **Clip looping**: drag the right edge, or Loop x2 / x4 / Loop to Fill from the clip menu
-- **BPM snap**: clips snap to bars while moving (toolbar toggle)
+- **Snap grid**: Bar, 1/2, 1/4, 1/8, 1/16 or Off (toolbar); hold Alt while dragging to place freely
+- **Trim, split, fades**: drag a clip's left edge to trim its start (also on loops), `S` or Split Here to cut it, drag the top corners for equal-power fades. Every clip edge gets a 5 ms de-click ramp; export renders exactly the same fades
+- **Multi-clip editing**: Shift/Ctrl-click or rubber-band (Move mode) to select several clips, then move them as a group, duplicate, delete, or copy/cut/paste them at the playhead
 - **Undo/redo**: every document edit, up to 200 steps
 - **Per-clip mute**: muted clips are dimmed and skipped in playback and export
 - **Volume automation**: per-track lanes with draggable points
@@ -125,12 +127,17 @@ Then open:
 | 1 / 2 / 3 | Cursor / Move / Select mode |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z / Ctrl+Y | Redo |
-| Delete / Backspace | Delete the selected automation point, else the selected clip |
-| D | Duplicate the selected clip |
+| Click / Shift+click / Ctrl+click | Select a clip / add or remove it from the selection |
+| Drag on empty timeline (Move mode) | Rubber-band select clips |
+| Ctrl+A / Escape | Select all clips / clear the selection (Escape also closes menus and dialogs) |
+| Delete / Backspace | Delete the selected automation point, else the selected clips |
+| D | Duplicate the selected clips (placed right after them) |
+| S | Split the selected clips at the playhead |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste clips at the playhead (same tracks, or the track whose header you clicked) |
+| Alt + drag | Move, trim or loop without snapping |
 | L | Loop on/off |
 | M | Metronome on/off |
 | + / = and - | Zoom in / out |
-| Escape | Clear the automation selection, close menus and dialogs |
 | Ctrl+S | Save project |
 | H | Help dialog |
 | Wheel / Shift+wheel / Ctrl+wheel | Scroll tracks / scroll the timeline / zoom |

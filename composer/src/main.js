@@ -574,7 +574,7 @@ function showHelp() {
     <h4>Modes</h4>
     <table>
       <tr><td><kbd>1</kbd></td><td>Cursor mode — click timeline to seek</td></tr>
-      <tr><td><kbd>2</kbd></td><td>Move mode — drag clips, resize edges, move between tracks</td></tr>
+      <tr><td><kbd>2</kbd></td><td>Move mode — drag clips (the whole selection) and between tracks, trim and loop edges, fades; drag on empty timeline to select clips</td></tr>
       <tr><td><kbd>3</kbd></td><td>Select mode — drag to set the loop region</td></tr>
     </table>
 
@@ -593,9 +593,17 @@ function showHelp() {
     <table>
       <tr><td><kbd>Ctrl+Z</kbd></td><td>Undo</td></tr>
       <tr><td><kbd>Ctrl+Shift+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>Redo</td></tr>
-      <tr><td><kbd>D</kbd></td><td>Duplicate selected clip</td></tr>
-      <tr><td><kbd>Del</kbd></td><td>Delete selected clip</td></tr>
-      <tr><td>Right-click clip</td><td>Context menu (loop, duplicate, delete)</td></tr>
+      <tr><td>Click / <kbd>Shift</kbd> or <kbd>Ctrl</kbd>+click</td><td>Select a clip / add or remove it from the selection</td></tr>
+      <tr><td><kbd>Ctrl+A</kbd> / <kbd>Esc</kbd></td><td>Select all clips / clear the selection</td></tr>
+      <tr><td><kbd>S</kbd></td><td>Split the selected clip(s) at the playhead</td></tr>
+      <tr><td><kbd>D</kbd></td><td>Duplicate the selection (placed right after it)</td></tr>
+      <tr><td><kbd>Del</kbd></td><td>Delete the selection</td></tr>
+      <tr><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd></td><td>Copy / cut / paste clips; paste goes to the playhead, on the same tracks or on the track whose header you clicked</td></tr>
+      <tr><td><kbd>Alt</kbd>+drag</td><td>Move, trim or loop without snapping</td></tr>
+      <tr><td>Drag left edge</td><td>Trim the clip start (the audio stays in place)</td></tr>
+      <tr><td>Drag right edge</td><td>Loop / shorten the clip</td></tr>
+      <tr><td>Drag top corners</td><td>Fade in / fade out (double-click a handle to remove the fade)</td></tr>
+      <tr><td>Right-click clip</td><td>Context menu (split here, loop, duplicate, mute, delete); acts on the whole selection</td></tr>
       <tr><td>Double-click header</td><td>Rename track</td></tr>
     </table>
 
@@ -625,7 +633,8 @@ function showHelp() {
 
     <h4>Tips</h4>
     <p>Drag clips from the Clip Library onto existing tracks or below all tracks to create a new one.</p>
-    <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill.</p>
+    <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill. The left edge trims the start, even on looped clips.</p>
+    <p>Every clip gets a tiny automatic fade (5 ms) at its edges so cuts don't click; export renders the same fades.</p>
     <p>Snap (toolbar) aligns moves, trims, splits, loop edges and pastes to bars or note values (1/2 to 1/16), or Off. Hold <kbd>Alt</kbd> while dragging to place freely.</p>
     <p>Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
   `);
