@@ -4,8 +4,23 @@
 
 Changes in this fork, on top of the upstream releases listed further down.
 
-## [Unreleased] — audio intelligence (Session 3)
-### Added
+## [Unreleased]
+
+### Composer core (Session 2)
+#### Added
+- Project format v2: Save/Load and autosave store the whole timeline (tracks, clips, automation, mixer, loop region, time signature); v1 files and autosaves migrate; unknown keys are preserved.
+- Clips whose audio is missing stay as red placeholders, are skipped by playback and saved unchanged (listed once in a toast).
+- Undo/redo for every document edit (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, toolbar buttons with the action name), up to 200 steps.
+- Live mixer: track volume, pan, mute/solo and master apply during playback; track delete, rename and reorder.
+- Transport: loop region (Select mode, ruler edges, `L`), auto-stop at the end, metronome (`M`) with count-in, time signature selector, latency-compensated playhead.
+- Vertical track scrolling, Loop to Fill dialog, LRU audio cache, cached waveform bitmaps, playhead on its own canvas layer.
+- Vitest unit tests for `src/model/*` and a Playwright e2e suite with a mocked API.
+#### Changed
+- Playback and export use the same gain law (master × volume × automation, equal-power pan).
+- Removed dead `timeline.js`/`transport.js` and the `tone`/`waveform-playlist` dependencies; Vite 8.3.
+
+### Audio intelligence (Session 3)
+#### Added
 - Shared background job runner (`/api/jobs`): progress over SSE, cancel, GPU jobs serialised. The composer has a jobs panel.
 - Clip analysis: BPM (beat_this + loop-length prior), beats/downbeats, key, LUFS; cached; new clips are analysed in the background. `POST /api/analyze`; clip lists carry `meta`.
 - BPM and key badges in the library and on the timeline, amber when they clash with the project.
@@ -15,8 +30,46 @@ Changes in this fork, on top of the upstream releases listed further down.
 - Export loudness target (−14 / −16 / −9 LUFS) with a −1 dBTP true-peak limiter; measured LUFS is shown after export.
 - `audio-ml` optional dependency group: beat-this, python-stretch, demucs.
 
-### Changed
+#### Changed
 - `/api/bpm` uses the analysis (cached). `/api/loop` keeps the source sample format.
+
+
+### Generation hub (Session 4)
+#### Added
+- Generator registry (`GET /api/generators`: capabilities, availability with the reason, parameter schema). `POST /api/generate` starts a background job (202 `{job_id}`); progress, ETA/queue position and cancel go through the jobs panel and SSE.
+- RC Gradio generator: Loop, One-shot (note/octave), Variations ×N (consecutive seeds, default 4), MIDI, style transfer from a timeline clip.
+- Generate panel: generator and mode selectors, a form built from the generator's schema, progress bar, Cancel, recent generations (re-attached after a reload); variations as a group in the library with Audition.
+- ACE-Step 1.5 generator (separate service, `start_ace_step.bat`, `ace_step_url` default port 8011): full songs with lyrics, repaint, extend, lego (add part) and extract.
+- Timeline AI actions: Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft; one undo step each, greyed out with the reason when no generator can do them.
+- `POST /api/export` `start`/`end` range.
+- Foundation-1.2 Samples/Keybeds documented (same repo as Foundation-1); Stable Audio 3 feasibility study.
+
+### Review hardening (Session 5)
+#### Security
+- Generation options from projects/autosaves are validated and never reach `innerHTML` (stored XSS via `sampler_type` etc.).
+- `TrustedHostMiddleware`: only `127.0.0.1` / `localhost` (DNS rebinding).
+#### Fixed
+- Stem separation: the audio-separator CLI no longer deadlocks on a full output pipe (log file, tail in errors, 30 min timeout).
+- Stretch cache names include the source tempo and padding mode, so a different source tempo re-renders; tempo ratio limited to 0.25–4.
+- AI results that finish after New/Load (or whose track was deleted) are not placed into the wrong project; a generator that stopped during a dialog gives a message instead of a crash.
+- Export: mixes over 0 dBFS are limited to −1 dBTP instead of hard-clipped; `normalize` is a real bool; an empty range is 422; mono clips keep the mono pan law unless a stereo clip plays at the same time; muted clips are skipped.
+- Jobs: a job lost in a backend restart ends as "Interrupted"; the event stream reconnects after an HTTP error; GPU jobs have their own executor (no more starved CPU jobs); a cancelled generation holds the GPU until the backend finished; RC takes time out after 20 min.
+- Generation: the panel no longer loses focus every 20 s; One-shots ignore the project tempo; unsupported project BPMs offer "generate at the nearest tempo and match tempo"; bad numbers are 422; seed 0 stays 0; ACE 5xx polls are retried.
+- Timeline: only the left button seeks/drags; deleting the last automation point while playing resets the gain; Regenerate Region mutes only the original clip (new per-clip mute with a Mute Clip menu item).
+- Project: autosave resumes after New/Load following a failed restore; New resets generation options; the project key is optional (no key = no clash tints).
+- Smaller: readable 422 messages, dialog keydown listeners removed on every close, help text, Send to Composer with `:` in the name is 404, setup summary key, dead helpers removed.
+
+### Polish (Session 6)
+#### Fixed
+- Toggling clip mute while playing takes effect at once.
+- Match-tempo takes dragged from the library keep `derivedFrom`/`sourceBpm`/`sourceMidi`.
+- A job started while the job list loads is no longer marked interrupted.
+- Cancelling the audio-separator CLI kills its whole process tree and stays "cancelled".
+- ACE-Step poll failures during a cancel end the job as cancelled, not as an error.
+- Loading a project no longer inherits generation options from the previous one.
+- Setup and `start.bat` stop with a clear message on Node.js older than 22.12.
+#### Changed
+- Removed the empty `gen-extra` extra; README, CLAUDE.md and CHANGELOG brought up to date.
 
 ## [0.2.0] - 2026-10-09 — upstream v1.4 sync and backend hardening
 ### Added
