@@ -2,7 +2,9 @@
  * Clip library and sidebar: search + filter chips, previews, resizable/collapsible sidebar.
  * The backend is mocked (fixtures.js); clip meta comes from a /api/clips override.
  */
-import { test, expect, mockApi } from './fixtures.js';
+import {
+  test, expect, mockApi, dragClipToTimeline, getState, getTransport, trackY, timeX,
+} from './fixtures.js';
 
 const META = {
   'Loops/20261009_181953_rhodes_piano_warm_a343ff7d.wav': { bpm: 128, key: 'F minor', keyConfidence: 0.8 },
@@ -89,4 +91,70 @@ test('search and filter chips narrow the library, and persist across reloads', a
   await expect(chip(page, 'Loops')).toHaveAttribute('aria-pressed', 'true');
   await expect(rows(page)).toHaveCount(1);
   await expect(page.locator('#clip-count')).toHaveText('1 / 5');
+});
+
+test('preview: one clip at a time, progress, loop toggle, stops on drag and on timeline Play', async ({ page, pageErrors }) => {
+  const files = ['Loops/20261009_181953_rhodes_piano_warm_a343ff7d.wav', 'Loops/pluck_bright_C_major_8_bars_120BPM_-1.wav', 'Loops/missing.wav'];
+  await mockLibrary(page, files);
+  await page.route('**/api/clips/Loops/missing.wav', (route) => route.fulfill({ status: 404, json: { detail: 'Clip not found' } }));
+  await page.goto('/');
+  const rhodes = page.locator(`#clip-list li[data-filename="${files[0]}"]`);
+  const pluck = page.locator(`#clip-list li[data-filename="${files[1]}"]`);
+  await expect(rhodes).toBeVisible();
+
+  // The button appears on hover and toggles the preview.
+  await rhodes.hover();
+  await expect(rhodes.locator('.clip-play')).toHaveAttribute('aria-label', 'Preview Rhodes Piano Warm');
+  await rhodes.locator('.clip-play').click();
+  await expect(rhodes).toHaveClass(/previewing/);
+  await expect(rhodes.locator('.clip-play')).toHaveText('■');
+  await expect(rhodes.locator('.clip-play')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => parseFloat(await rhodes.locator('.clip-progress-fill').evaluate((e) => e.style.width) || '0'))
+    .toBeGreaterThan(0);
+
+  // Starting another stops the first.
+  await pluck.hover();
+  await pluck.locator('.clip-play').click();
+  await expect(pluck).toHaveClass(/previewing/);
+  await expect(rhodes).not.toHaveClass(/previewing/);
+  await pluck.locator('.clip-play').click();
+  await expect(pluck).not.toHaveClass(/previewing/);
+  await expect(page.locator('#clip-list li.previewing')).toHaveCount(0);
+
+  // Keyboard: Enter on the focused row toggles.
+  await rhodes.focus();
+  await page.keyboard.press('Enter');
+  await expect(rhodes).toHaveClass(/previewing/);
+  await page.keyboard.press('Enter');
+  await expect(rhodes).not.toHaveClass(/previewing/);
+
+  // With Loop on, a 2 s clip keeps playing past its end.
+  await page.check('#chk-preview-loop');
+  expect(await page.evaluate(() => localStorage.getItem('composer_preview_loop'))).toBe('1');
+  await rhodes.focus();
+  await page.keyboard.press('Enter');
+  await expect(rhodes).toHaveClass(/previewing/);
+  await page.waitForTimeout(2600);
+  await expect(rhodes).toHaveClass(/previewing/);
+
+  // Dragging a clip to the timeline stops the preview.
+  await dragClipToTimeline(page, files[1], timeX(0.1), trackY(0));
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  await expect(rhodes).not.toHaveClass(/previewing/);
+
+  // Timeline Play (Space) stops a preview.
+  await rhodes.focus();
+  await page.keyboard.press('Enter');
+  await expect(rhodes).toHaveClass(/previewing/);
+  await page.keyboard.press(' ');
+  await expect(rhodes).not.toHaveClass(/previewing/);
+  await expect.poll(async () => (await getTransport(page)).playing).toBe(true);
+  await page.click('#btn-stop');
+
+  // A missing file: toast, nothing left playing.
+  const missing = page.locator('#clip-list li[data-filename="Loops/missing.wav"]');
+  await missing.hover();
+  await missing.locator('.clip-play').click();
+  await expect(page.locator('.toast-error')).toContainText(/Can't preview "Missing": the file is missing/);
+  await expect(missing).not.toHaveClass(/previewing/);
 });

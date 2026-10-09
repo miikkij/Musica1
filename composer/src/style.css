@@ -444,28 +444,46 @@ select:focus {
 }
 
 #clip-list li {
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  cursor: grab;
   margin-bottom: 3px;
-  background: var(--bg-track);
-  transition: border-color 0.12s, background 0.12s;
   user-select: none;
 }
 
-#clip-list li:hover {
+/* A draggable clip row (library and Generate results) */
+.clip-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px 6px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: grab;
+  background: var(--bg-track);
+  transition: border-color 0.12s, background 0.12s;
+  overflow: hidden;
+}
+
+.clip-row:hover {
   border-color: var(--accent2);
   background: var(--accent3);
 }
 
-#clip-list li:active {
+.clip-row:active {
   cursor: grabbing;
 }
 
-#clip-list li .clip-name {
+.clip-row.previewing {
+  border-color: var(--accent);
+}
+
+.clip-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.clip-row .clip-name {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -473,11 +491,64 @@ select:focus {
   white-space: nowrap;
 }
 
-#clip-list li .clip-meta {
+.clip-row .clip-meta {
   display: block;
-  font-size: 10px;
-  color: #888;
+  font-size: 11px;
+  color: var(--text-muted);
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Preview button: shown on hover, on the focused row and while playing */
+.clip-play {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent3);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 22px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.clip-row:hover .clip-play,
+.clip-row:focus-within .clip-play,
+.clip-row.previewing .clip-play {
+  opacity: 1;
+}
+
+.clip-play:hover,
+.clip-row.previewing .clip-play {
+  background: var(--accent);
+}
+
+.clip-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+}
+
+.clip-progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
+.lib-loop {
+  font-size: 11px;
+  color: var(--text-muted);
+  gap: 3px;
+  cursor: pointer;
 }
 
 #clip-list li.clip-list-msg {

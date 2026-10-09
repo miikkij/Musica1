@@ -17,6 +17,7 @@ import {
 } from '../../model/libraryfilter.js';
 import { doc } from '../../store.js';
 import { clipPayload, attachClipDrag } from './drag.js';
+import { addPreviewControls, initPreviewUi } from './preview-ui.js';
 
 const SORT_KEY = 'composer_clip_sort';
 const FILTER_KEY = 'composer_library_filter';
@@ -221,6 +222,7 @@ function clipRow(clip, prefix = '') {
 
   body.append(name, meta);
   li.append(body);
+  addPreviewControls(li, clip.filename, short);
 
   li.dataset.clip = JSON.stringify(clipPayload(clip));
   attachClipDrag(li, () => clipPayload(clip));
@@ -371,6 +373,14 @@ export function initLibrary(opts = {}) {
     });
   }
   el('clip-chips')?.addEventListener('click', onChipClick);
+  // Arrow keys move between rows (Enter previews the focused one).
+  el('clip-list')?.addEventListener('keydown', (e) => {
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !e.target.matches?.('li.clip-row')) return;
+    e.preventDefault();
+    const all = [...el('clip-list').querySelectorAll('li.clip-row')];
+    all[all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  });
   renderChips();
+  initPreviewUi();
   onHistoryChange(() => renderClipList());
 }
