@@ -322,6 +322,7 @@ git push origin main     # push to our repo
 | `+` / `=`, `-` | Zoom in / out |
 | `Escape` | Clear the automation selection, close menus and dialogs |
 | `Ctrl+S` | Save project |
+| `Ctrl+B` | Show / hide the sidebar |
 | `H` | Help |
 | Wheel / `Shift`+wheel / `Ctrl`+wheel | Scroll tracks / scroll the timeline / zoom |
 | Right-click | Clip menu, track-header menu, or timeline menu (AI actions) |

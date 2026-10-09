@@ -11,7 +11,7 @@
   --border: #333;
   --input-bg: #0d0d1a;
   --btn-hover: #c73652;
-  --sidebar-width: 220px;
+  --sidebar-width: 280px;    /* features/library/sidebar-layout.js sets the user's width (220-440) */
   --transport-height: 56px;
 }
 
@@ -215,6 +215,62 @@ select:focus {
   overflow-y: auto;
   overflow-x: hidden;
   flex-shrink: 0;
+}
+
+#sidebar[hidden] {
+  display: none;
+}
+
+/* Drag handle on the sidebar's right edge (also keyboard-resizable when focused) */
+#sidebar-resizer {
+  flex: 0 0 5px;
+  margin-left: -3px;
+  margin-right: -2px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+  background: transparent;
+  touch-action: none;
+  transition: background 0.12s;
+}
+
+#sidebar-resizer:hover,
+#sidebar-resizer:focus-visible,
+body.sidebar-resizing #sidebar-resizer {
+  background: var(--accent2);
+  outline: none;
+}
+
+#sidebar-resizer[hidden] {
+  display: none;
+}
+
+body.sidebar-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Slim tab that re-opens a collapsed sidebar */
+.sidebar-reopen {
+  flex: 0 0 16px;
+  width: 16px;
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-mid);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.sidebar-reopen:hover {
+  background: var(--accent3);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.sidebar-reopen[hidden] {
+  display: none;
 }
 
 #sidebar::-webkit-scrollbar {
@@ -1261,8 +1317,9 @@ select:focus {
 
 /* ── Generate panel: generators, schema form, progress, history (Session 4) ── */
 #generate-panel [hidden] { display: none !important; } /* beats inline display:flex rows */
-.gen-selectors { display: flex; gap: 4px; margin-bottom: 6px; }
-.gen-selectors select { flex: 1; min-width: 0; font-size: 11px; }
+/* Stacked full-width, so generator and mode names aren't truncated */
+.gen-selectors { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.gen-selectors select { width: 100%; min-width: 0; font-size: 12px; }
 #gen-fields:empty { display: none; }
 #gen-fields .gen-field-block { flex-direction: column; align-items: stretch; gap: 3px; }
 #gen-fields textarea { width: 100%; resize: vertical; font-size: 11px; }

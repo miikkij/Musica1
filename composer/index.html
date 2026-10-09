@@ -54,6 +54,7 @@
             <div style="display:flex;gap:4px;">
               <button id="btn-gen-help" class="btn-sm" title="Prompt guide">?</button>
               <button id="btn-random-prompt" class="btn-sm" title="Random prompt">&#127922;</button>
+              <button id="btn-sidebar-collapse" class="btn-sm" title="Hide the sidebar (Ctrl+B)" aria-label="Hide the sidebar" aria-controls="sidebar">&laquo;</button>
             </div>
           </div>
           <div class="gen-selectors">
@@ -95,6 +96,8 @@
           <ul id="clip-list" aria-label="Clips"></ul>
         </div>
       </aside>
+      <div id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-controls="sidebar" tabindex="0" title="Drag to resize, double-click to reset (Ctrl+B hides the sidebar)"></div>
+      <button id="btn-sidebar-open" class="sidebar-reopen" hidden title="Show the sidebar (Ctrl+B)" aria-label="Show the sidebar" aria-controls="sidebar">&raquo;</button>
       <section id="timeline-container">
         <div id="toolbar">
           <div class="toolbar-modes">

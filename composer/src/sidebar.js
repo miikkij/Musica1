@@ -2,6 +2,7 @@ import { DEFAULT_GEN_OPTS, SAMPLERS, sanitizeGenOpts } from './model/genopts.js'
 import { showDialog } from './toast.js';
 import { initGeneratePanelForm } from './features/generate/panel.js';
 import { initLibrary } from './features/library/library.js';
+import { initSidebarLayout } from './features/library/sidebar-layout.js';
 
 /** Tag dictionary for autocomplete and random prompt generation */
 const TAG_DICTIONARY = {
@@ -438,6 +439,9 @@ export function resetGenOpts() {
  * Wire up the generate panel UI to the generateClip API.
  */
 export function initGeneratePanel(projectState) {
+  // Width / collapsed state first, so the timeline lays out once at the right size.
+  initSidebarLayout();
+
   // Options button
   const optsBtn = document.getElementById('btn-gen-options');
   if (optsBtn) optsBtn.addEventListener('click', showOptionsModal);

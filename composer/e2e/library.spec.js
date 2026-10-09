@@ -158,3 +158,68 @@ test('preview: one clip at a time, progress, loop toggle, stops on drag and on t
   await expect(page.locator('.toast-error')).toContainText(/Can't preview "Missing": the file is missing/);
   await expect(missing).not.toHaveClass(/previewing/);
 });
+
+test('sidebar: drag to resize, double-click resets, Ctrl+B collapses; persisted; timeline re-lays out', async ({ page, pageErrors }) => {
+  await mockLibrary(page);
+  await page.goto('/');
+  const sidebar = page.locator('#sidebar');
+  const handle = page.locator('#sidebar-resizer');
+  const width = async (loc) => (await loc.boundingBox())?.width ?? 0;
+  const canvasWidth = () => page.evaluate(() => document.getElementById('timeline-canvas').clientWidth);
+  await expect(rows(page)).toHaveCount(5);
+  expect(await width(sidebar)).toBe(280);
+  const canvas0 = await canvasWidth();
+
+  // Drag the handle 100 px right.
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 50, box.y + 200);
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + 200);
+  await page.mouse.up();
+  expect(await width(sidebar)).toBe(380);
+  await expect.poll(canvasWidth).toBe(canvas0 - 100);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('composer_sidebar')))).toEqual({ width: 380, collapsed: false });
+
+  // Clamped to 440; keyboard resizing on the focused handle.
+  const box2 = await handle.boundingBox();
+  await page.mouse.move(box2.x + 2, box2.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box2.x + 400, box2.y + 200);
+  await page.mouse.up();
+  expect(await width(sidebar)).toBe(440);
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  expect(await width(sidebar)).toBe(430);
+  await expect(handle).toHaveAttribute('aria-valuenow', '430');
+
+  // Width survives a reload; double-click resets to 280.
+  await page.reload();
+  await expect(rows(page)).toHaveCount(5);
+  expect(await width(sidebar)).toBe(430);
+  await handle.dblclick();
+  expect(await width(sidebar)).toBe(280);
+  await expect.poll(canvasWidth).toBe(canvas0);
+
+  // Ctrl+B collapses (the timeline takes the space), the slim tab re-opens.
+  await page.locator('body').click({ position: { x: 700, y: 10 } });
+  await page.keyboard.press('Control+b');
+  await expect(sidebar).toBeHidden();
+  await expect(page.locator('#btn-sidebar-open')).toBeVisible();
+  await expect.poll(canvasWidth).toBeGreaterThan(canvas0 + 250);
+  await page.reload();
+  await expect(sidebar).toBeHidden();
+  await page.click('#btn-sidebar-open');
+  await expect(sidebar).toBeVisible();
+  expect(await width(sidebar)).toBe(280);
+  await expect.poll(canvasWidth).toBe(canvas0);
+  // The « button collapses too; Ctrl+B also works while typing in the prompt.
+  await page.click('#btn-sidebar-collapse');
+  await expect(sidebar).toBeHidden();
+  await page.keyboard.press('Control+b');
+  await expect(sidebar).toBeVisible();
+  await page.focus('#gen-prompt');
+  await page.keyboard.press('Control+b');
+  await expect(sidebar).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('composer_sidebar')))).toEqual({ width: 280, collapsed: true });
+});
