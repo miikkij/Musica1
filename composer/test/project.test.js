@@ -200,3 +200,23 @@ describe('clip phase (loop start inside the segment)', () => {
     expect(serializeProject(model, { history: true }).tracks[0].clips[0].phase).toBe(1.5);
   });
 });
+
+describe('clip fades', () => {
+  it('round-trips fadeIn/fadeOut, omits zeros and migrates absent or bad values to 0', () => {
+    const json = {
+      version: 2, bpm: 120, tracks: [{ id: 't', clips: [
+        { id: 'a', filename: 'a.wav', startTime: 0, duration: 4, loopCount: 1, fadeIn: 0.25, fadeOut: 1 },
+        { id: 'b', filename: 'b.wav', startTime: 4, duration: 4, loopCount: 1 },
+        { id: 'c', filename: 'c.wav', startTime: 8, duration: 4, loopCount: 1, fadeIn: -1, fadeOut: 'x' },
+      ] }],
+    };
+    const model = deserializeProject(json);
+    expect(model.tracks[0].clips.map((c) => [c.fadeIn, c.fadeOut])).toEqual([[0.25, 1], [0, 0], [0, 0]]);
+    expect(model.tracks[0].clips[0].extra).toEqual({});
+    const out = serializeProject(model);
+    expect(out.tracks[0].clips[0]).toMatchObject({ fadeIn: 0.25, fadeOut: 1 });
+    expect('fadeIn' in out.tracks[0].clips[1] || 'fadeOut' in out.tracks[0].clips[1]).toBe(false);
+    expect('fadeIn' in out.tracks[0].clips[2]).toBe(false);
+    expect(serializeProject(model, { history: true }).tracks[0].clips[0].fadeOut).toBe(1);
+  });
+});
