@@ -143,5 +143,6 @@ def test_watcher_emits_clips_changed(tree):
 
 def test_events_route_is_sse():
     from composer.server.app import app
-    route = next(r for r in app.routes if getattr(r, "path", None) == "/api/events")
-    assert "GET" in route.methods
+    # FastAPI >= 0.14x keeps included routers nested in app.routes, so ask the schema.
+    paths = app.openapi()["paths"]
+    assert "get" in paths["/api/events"]

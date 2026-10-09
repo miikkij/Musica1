@@ -10,7 +10,7 @@ name = "musica1"
 version = "0.2.0"
 description = "AI music composition suite: RC Stable Audio Tools + multi-track Composer"
 readme = "README.md"
-# scipy==1.8.1 and the librosa<=0.10 stack only work on CPython 3.10.
+# The upstream ML stack (torch 2.5.1, numpy<2, librosa<=0.10) targets CPython 3.10.
 requires-python = "==3.10.*"
 dependencies = [
     # ── Upstream stable-audio-tools (mirrors setup.py) ──
@@ -22,7 +22,7 @@ dependencies = [
     "einops-exts<=0.0.4",
     "ema-pytorch<=0.2.3",
     "encodec<=0.1.1",
-    "gradio>=6.5.1,<7",
+    "gradio>=6.16,<7",  # >=6.16: security fixes
     "huggingface_hub",
     "importlib-resources<=5.12.0",
     "k-diffusion<=0.1.1",
@@ -38,10 +38,10 @@ dependencies = [
     "pydub<=0.25.1",
     "PyWavelets<=1.4.1",
     "safetensors",
-    "sentencepiece<=0.1.99",
+    "sentencepiece>=0.2.1,<0.3",
     "s3fs",
     "soxr",
-    "scipy==1.8.1",
+    "scipy>=1.10,<1.12",
     "setuptools<81",
     "torch==2.5.1",
     "torchaudio==2.5.1",
@@ -49,7 +49,7 @@ dependencies = [
     "torchvision==0.20.1",
     "torchmetrics<=0.11.4",
     "tqdm",
-    "transformers>=5.0.0,<6",
+    "transformers>=5.10,<5.19",  # >=5.10: security fixes; 5.19+ needs torch>=2.6 (torch.accelerator), we run 2.5.1
     "v-diffusion-pytorch<=0.0.2",
     "vector-quantize-pytorch<=1.9.14",
     "wandb<=0.15.4",
@@ -73,7 +73,7 @@ dependencies = [
 # audio-ml: in-process analysis/stretch/stems. Extra generators (ACE-Step, Stable Audio 3)
 # run as separate services in their own venvs and need nothing here.
 # audio-separator is NOT here: every release with Roformer models needs scipy>=1.13
-# (upstream pins scipy==1.8.1) and onnx needs protobuf>=3.20 (descript-audiotools pins
+# (we cap scipy<1.12, tested with the upstream stack) and onnx needs protobuf>=3.20 (descript-audiotools pins
 # <3.20). Install it isolated instead: `uv tool install "audio-separator[gpu]"`.
 audio-ml = [
     "beat-this>=1.1",        # MIT: beats, downbeats, tempo

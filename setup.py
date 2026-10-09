@@ -18,7 +18,7 @@ setup(
         'encodec<=0.1.1',
 
         # Upstream v1.4 tests 6.5.1; Musica1 runs 6.9.x. Stay on the 6.x line.
-        'gradio>=6.5.1,<7',
+        'gradio>=6.16,<7',
 
         'huggingface_hub',
         'importlib-resources<=5.12.0',
@@ -35,10 +35,10 @@ setup(
         'pydub<=0.25.1',
         'PyWavelets<=1.4.1',
         'safetensors',
-        'sentencepiece<=0.1.99',
+        'sentencepiece>=0.2.1,<0.3',
         's3fs',
         'soxr',
-        'scipy==1.8.1',
+        'scipy>=1.10,<1.12',
 
         # Required by older librosa/pkg_resources stack
         'setuptools<81',
@@ -52,7 +52,7 @@ setup(
         'tqdm',
 
         # Tested text-conditioning stack
-        'transformers>=5.0.0,<6',
+        'transformers>=5.10,<5.19',
 
         'v-diffusion-pytorch<=0.0.2',
         'vector-quantize-pytorch<=1.9.14',
