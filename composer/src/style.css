@@ -1368,11 +1368,22 @@ body.sidebar-resizing {
 /* ── Clip analysis badges (features/audio-tools.js) ──────────────────────── */
 .clip-badges { margin-left: 6px; display: inline-flex; gap: 3px; vertical-align: middle; }
 .clip-badge {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1.4;
   padding: 0 4px;
   border-radius: 3px;
   background: rgba(255,255,255,0.08);
   color: #cfd8e3;
 }
 .clip-badge.warn { background: rgba(245,158,11,0.18); color: #f59e0b; }
+/* The key badge is a button: click to correct the key (dialog) */
+button.clip-key-badge {
+  border: 1px solid transparent;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button.clip-key-badge:hover { border-color: currentColor; background: rgba(255,255,255,0.16); }
+button.clip-key-badge.warn:hover { background: rgba(245,158,11,0.28); }
+button.clip-key-badge.manual { border-bottom: 1px dotted currentColor; border-radius: 3px 3px 0 0; }

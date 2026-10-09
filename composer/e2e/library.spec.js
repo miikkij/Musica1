@@ -15,12 +15,12 @@ const META = {
 };
 
 /** mockApi with the clips above (+ meta); registered later = matched first. */
-export async function mockLibrary(page, clips = Object.keys(META)) {
+async function mockLibrary(page, clips = Object.keys(META), meta = META) {
   const api = await mockApi(page, { clips });
   await page.route('**/api/clips', (route) => route.fulfill({
     json: api.clips.map((f, i) => ({
       filename: f, name: f.split('/').pop(), folder: f.split('/').slice(0, -1).join('/'),
-      duration: 2, sampleRate: 44100, modified: 1000 + i, meta: META[f] || {},
+      duration: 2, sampleRate: 44100, modified: 1000 + i, meta: meta[f] || {},
     })),
   }));
   return api;
@@ -222,4 +222,56 @@ test('sidebar: drag to resize, double-click resets, Ctrl+B collapses; persisted;
   await page.keyboard.press('Control+b');
   await expect(sidebar).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('composer_sidebar')))).toEqual({ width: 280, collapsed: true });
+});
+
+test('key badges: conventional spelling, tooltip, correction dialog posts the override (library and timeline)', async ({ page, pageErrors }) => {
+  const file = 'Loops/20261009_181953_rhodes_piano_warm_a343ff7d.wav';
+  const meta = { [file]: { bpm: 128, key: 'D# major', keyConfidence: 0.8166, bpmSource: 'beats+loop' } };
+  await mockLibrary(page, [file], meta);
+  const posts = [];
+  await page.route('**/api/analyze/override', (route) => {
+    const body = JSON.parse(route.request().postData());
+    posts.push(body);
+    if (body.key) meta[file] = { ...meta[file], key: `${body.key} ${body.scale}`, keySource: 'manual' };
+    else meta[file] = { bpm: 128, key: 'D# major', keyConfidence: 0.8166, bpmSource: 'beats+loop' };
+    const m = meta[file];
+    return route.fulfill({ json: {
+      status: 'ok', filename: file, key: m.key.split(' ')[0], scale: m.key.split(' ')[1], key_confidence: 0.8166,
+      key_source: body.key ? 'manual' : 'detected', meta: m,
+    } });
+  });
+  await page.goto('/');
+
+  const badge = page.locator('#clip-list .clip-key-badge');
+  await expect(badge).toHaveText('Eb');
+  await expect(badge).toHaveAttribute('title', 'Key: Eb major (detected, confidence 0.82)\nClick to correct the key');
+
+  // Put the clip on the timeline first, so the correction also updates it.
+  await dragClipToTimeline(page, file, timeX(0.5), trackY(0));
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+
+  // Library badge -> dialog (current key marked) -> F minor.
+  await badge.click();
+  await expect(page.locator('.dialog-title')).toHaveText('Key of "Rhodes Piano Warm" (now Eb)');
+  await expect(page.locator('.dialog-list-item')).toHaveCount(25);
+  await expect(page.locator('.dialog-list-item', { hasText: 'Eb major ✓' })).toBeVisible();
+  await page.click('.dialog-list-item:text-is("F minor")');
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ filename: file, key: 'F', scale: 'minor' });
+  await expect(page.locator('#clip-list .clip-key-badge')).toHaveText('Fm');
+  await expect(page.locator('#clip-list .clip-key-badge')).toHaveAttribute('title', /Key: F minor \(set by hand\)/);
+  const clip = (await getState(page)).tracks[0].clips[0];
+  expect(clip.meta).toMatchObject({ key: 'F minor', keySource: 'manual' });
+
+  // Timeline badge (drawn at the clip's right edge) -> Auto clears the override.
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  const right = timeX(clip.startTime + clip.duration);
+  await page.mouse.click(box.x + right - 22, box.y + trackY(0) - 45 + 11);
+  await expect(page.locator('.dialog-title')).toHaveText('Key of "Rhodes Piano Warm" (now Fm, set by hand)');
+  await page.click('.dialog-list-item:has-text("Auto")');
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]).toEqual({ filename: file, key: null, scale: null });
+  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].meta.key).toBe('D# major');
+  expect((await getState(page)).tracks[0].clips[0].meta.keySource).toBeUndefined();
+  await expect(page.locator('#clip-list .clip-key-badge')).toHaveText('Eb');
 });

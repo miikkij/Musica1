@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseKey, shortKey, keysCompatible, transposeKey, bpmMismatch, formatBpm, clipBadge,
+  tonicName, spellKey, keyDescription, keyChoices, parseKeyChoice, AUTO_KEY_CHOICE,
 } from '../src/model/musickey.js';
 
 describe('parseKey / shortKey', () => {
@@ -17,8 +18,67 @@ describe('parseKey / shortKey', () => {
 
   it('formats badges', () => {
     expect(shortKey('A minor')).toBe('Am');
-    expect(shortKey('F# major')).toBe('F#');
+    expect(shortKey('F# minor')).toBe('F#m');
     expect(shortKey('nonsense')).toBe('');
+  });
+});
+
+describe('conventional key spelling', () => {
+  // Flats for F, Bb, Eb, Ab, Db, Gb major and D, G, C, F, Bb, Eb minor; sharps otherwise.
+  const MAJOR = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const MINOR = ['Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Am', 'Bbm', 'Bm'];
+
+  it('spells every major and minor key', () => {
+    for (let t = 0; t < 12; t++) {
+      expect(shortKey({ tonic: t, scale: 'major' })).toBe(MAJOR[t]);
+      expect(shortKey({ tonic: t, scale: 'minor' })).toBe(MINOR[t]);
+      expect(tonicName(t, 'major') + '').toBe(MAJOR[t]);
+    }
+  });
+
+  it('respells the analysis (sharp) names', () => {
+    expect(shortKey('D# major')).toBe('Eb');
+    expect(shortKey('F# major')).toBe('Gb');
+    expect(shortKey('A# minor')).toBe('Bbm');
+    expect(shortKey('G# minor')).toBe('G#m');
+    expect(shortKey('C# major')).toBe('Db');
+    expect(shortKey('Db minor')).toBe('C#m');
+    expect(spellKey('D# minor')).toBe('Eb minor');
+    expect(spellKey('A minor')).toBe('A minor');
+    expect(spellKey('x')).toBe('');
+    expect(tonicName(-2, 'minor')).toBe('Bb');
+  });
+
+  it('describes the key for the badge tooltip', () => {
+    expect(keyDescription({ key: 'D# major', keyConfidence: 0.8166 })).toBe('Key: Eb major (detected, confidence 0.82)');
+    expect(keyDescription({ key: 'A minor' })).toBe('Key: A minor (detected)');
+    expect(keyDescription({ key: 'F minor', keySource: 'manual', keyConfidence: 0.3 })).toBe('Key: F minor (set by hand)');
+    expect(keyDescription({ key: null })).toBe('');
+    expect(keyDescription(null)).toBe('');
+  });
+});
+
+describe('key correction choices', () => {
+  it('lists Auto and the 24 spelled keys, marking the current one', () => {
+    const list = keyChoices('D# major');
+    expect(list).toHaveLength(25);
+    expect(list[0]).toBe(AUTO_KEY_CHOICE);
+    expect(list.slice(1, 7)).toEqual(['C major', 'C minor', 'Db major', 'C# minor', 'D major', 'D minor']);
+    expect(list).toContain('Eb major ✓');
+    expect(list.filter((l) => l.endsWith('✓'))).toHaveLength(1);
+    expect(keyChoices(null).some((l) => l.endsWith('✓'))).toBe(false);
+  });
+
+  it('parses a picked option into the API body', () => {
+    expect(parseKeyChoice(AUTO_KEY_CHOICE)).toEqual({ auto: true });
+    expect(parseKeyChoice('Eb minor')).toEqual({ key: 'D#', scale: 'minor' });
+    expect(parseKeyChoice('Eb major ✓')).toEqual({ key: 'D#', scale: 'major' });
+    expect(parseKeyChoice('F# minor')).toEqual({ key: 'F#', scale: 'minor' });
+    expect(parseKeyChoice('C major')).toEqual({ key: 'C', scale: 'major' });
+    expect(parseKeyChoice('Cm')).toBeNull();
+    expect(parseKeyChoice('H major')).toBeNull();
+    expect(parseKeyChoice(null)).toBeNull();
+    for (const label of keyChoices().slice(1)) expect(parseKeyChoice(label)).not.toBeNull();
   });
 });
 
@@ -59,7 +119,7 @@ describe('clipBadge', () => {
 
   it('builds text and warnings', () => {
     expect(clipBadge({ bpm: 128, key: 'G# major', keyConfidence: 0.8 }, project))
-      .toEqual({ bpmText: '128', keyText: 'G#', bpmWarn: false, keyWarn: false });
+      .toEqual({ bpmText: '128', keyText: 'Ab', bpmWarn: false, keyWarn: false });
     expect(clipBadge({ bpm: 120, key: 'E minor', keyConfidence: 0.8 }, project))
       .toEqual({ bpmText: '120', keyText: 'Em', bpmWarn: true, keyWarn: true });
   });

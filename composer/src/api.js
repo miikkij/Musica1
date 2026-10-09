@@ -173,6 +173,21 @@ export async function analyzeClip(filename, force = false) {
   return handleResponse(res);
 }
 
+/**
+ * POST /api/analyze/override — correct a clip's detected key by hand.
+ * @param {string|null} key  "C".."B" (sharps); null clears the correction (back to the detected key)
+ * @param {'major'|'minor'|null} scale
+ * @returns {Promise<{filename, key, scale, key_confidence, key_source, meta}>}
+ */
+export async function overrideClipKey(filename, key, scale = null) {
+  const res = await fetch(`${BASE}/analyze/override`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, key, scale: key == null ? null : scale }),
+  });
+  return handleResponse(res);
+}
+
 /** GET /api/stems/presets — [{id, label, stems, engine, available}] */
 export async function fetchStemPresets() {
   return handleResponse(await fetch(`${BASE}/stems/presets`));
