@@ -45,3 +45,22 @@ describe('automation', () => {
     expect(clampValue(2)).toBe(1);
   });
 });
+
+describe('automationEvents (per scheduler window)', () => {
+  it('ramps through points and ends at the value at the window end', async () => {
+    const { automationEvents } = await import('../src/model/automation.js');
+    const pts = [{ time: 1, value: 0.5 }, { time: 3, value: 1 }];
+    expect(automationEvents(pts, { t0: 0, t1: 2, fromStart: true })).toEqual([
+      { type: 'set', time: 0, value: 0.5 },
+      { type: 'ramp', time: 1, value: 0.5 },
+      { type: 'ramp', time: 2, value: 0.75 },
+    ]);
+  });
+
+  it('with the last point deleted, the gain returns to 1 instead of sticking', async () => {
+    const { automationEvents } = await import('../src/model/automation.js');
+    expect(automationEvents([], { t0: 4, t1: 4.1, fromStart: false })).toEqual([{ type: 'ramp', time: 4.1, value: 1 }]);
+    expect(automationEvents([], { t0: 0, t1: 0.1, fromStart: true })).toEqual([
+      { type: 'set', time: 0, value: 1 }, { type: 'ramp', time: 0.1, value: 1 }]);
+  });
+});

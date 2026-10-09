@@ -55,3 +55,20 @@ export function pointsInWindow(points, t0, t1) {
   if (!points) return [];
   return points.filter(p => p.time >= t0 && p.time < t1);
 }
+
+/**
+ * Web Audio events for one scheduler window [t0, t1] (timeline seconds): a `set` at
+ * t0 when playback (re)starts there, a `ramp` to each point inside the window, and
+ * always a final `ramp` to the value at t1. With no points that value is 1, so
+ * deleting the last point during playback brings the gain back to unity instead of
+ * leaving it at the last scheduled value.
+ */
+export function automationEvents(points, { t0, t1, fromStart }) {
+  const events = [];
+  if (fromStart) events.push({ type: 'set', time: t0, value: valueAt(points, t0) });
+  for (const p of pointsInWindow(points || [], t0, t1)) {
+    if (p.time > t0) events.push({ type: 'ramp', time: p.time, value: p.value });
+  }
+  events.push({ type: 'ramp', time: t1, value: valueAt(points, t1) });
+  return events;
+}

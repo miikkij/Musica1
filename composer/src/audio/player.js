@@ -11,7 +11,7 @@ import { audioCtx } from './context.js';
 import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
-import { valueAt, pointsInWindow } from '../model/automation.js';
+import { automationEvents } from '../model/automation.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks } from '../model/transport.js';
 import { barDuration } from '../model/timebase.js';
 
@@ -111,12 +111,9 @@ function scheduleWindow(w) {
 
     // Automation: piecewise-linear ramps window by window (edits apply within LOOKAHEAD).
     const param = mixer.automationParam(tr.id);
-    if (w.fromStart) param.setValueAtTime(valueAt(tr.automation, w.t0), ctxOf(w.t0));
-    if (tr.automation.length) {
-      for (const p of pointsInWindow(tr.automation, w.t0, w.t1)) {
-        if (p.time > w.t0) param.linearRampToValueAtTime(p.value, ctxOf(p.time));
-      }
-      param.linearRampToValueAtTime(valueAt(tr.automation, w.t1), ctxOf(w.t1));
+    for (const ev of automationEvents(tr.automation, w)) {
+      if (ev.type === 'set') param.setValueAtTime(ev.value, ctxOf(ev.time));
+      else param.linearRampToValueAtTime(ev.value, ctxOf(ev.time));
     }
 
     for (const clip of tr.clips) {
