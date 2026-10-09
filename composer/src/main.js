@@ -13,12 +13,15 @@ import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
+import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
 import {
   promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
 } from './features/markers.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { projectKey } from './model/musickey.js';
+import { panLabel } from './model/mix.js';
+import { formatDb } from './model/trackheader.js';
 import { clipEnd, contentEnd } from './model/loop.js';
 import {
   initEngine,
@@ -55,6 +58,7 @@ import {
   getRulerMode,
   setOnRulerModeChange,
   setOnMarkerDblClick,
+  setOnTrackColorClick,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
@@ -193,6 +197,7 @@ showRulerMode(getRulerMode());
 rulerBtn.addEventListener('click', toggleRulerMode);
 setOnRulerModeChange((mode) => { showRulerMode(mode); autoSave(); });
 setOnMarkerDblClick((marker) => promptRenameMarker(marker));
+setOnTrackColorClick((track, x, y) => showTrackColorPopover(track, x, y));
 
 // ── Snap grid (view pref, not undoable) ──────────────────────────────────────
 setSnapDivision(savedView.snap);
@@ -502,6 +507,7 @@ document.addEventListener('keydown', (e) => {
   // Skip while typing in text fields (checkboxes, sliders and buttons keep shortcuts working)
   if (isTextEntry(e.target)) return;
   if (document.querySelector('.dialog-overlay')) return;
+  if (isTrackColorPopoverOpen()) return; // the palette handles its own keys
 
   const mod = e.ctrlKey || e.metaKey;
 
@@ -713,6 +719,8 @@ if (import.meta.env.DEV) {
   window.__musica = {
     getState: () => JSON.parse(JSON.stringify(buildProject(projectState))),
     getHistory: () => historyInfo(),
+    // What the track headers show (canvas text): pan and volume readouts.
+    getHeaderReadouts: () => doc.tracks.map(t => ({ pan: panLabel(t.pan), volume: formatDb(t.volume) })),
     getTransport: () => ({
       playing: player.isPlaying(),
       playhead: player.getPlayhead(),

@@ -38,3 +38,38 @@
   border-radius: 12px;
   background: var(--bg-dark);
 }
+
+/* ── Track colour palette (features/track-color.js) ───────────────────────── */
+.color-popover {
+  position: fixed;
+  z-index: 200;
+  background: var(--bg-mid);
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 24px);
+  gap: 4px;
+}
+
+.color-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 4px;
+}
+
+.color-swatch[aria-selected="true"] {
+  border-color: #fff;
+}
+
+.color-swatch:hover,
+.color-swatch:focus-visible {
+  border-color: var(--focus, #4dabf7);
+  outline: none;
+}

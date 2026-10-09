@@ -81,18 +81,18 @@ test('mixer changes during playback apply without errors', async ({ page, pageEr
   await page.click('#btn-play');
   await expect.poll(async () => (await getTransport(page)).playing).toBe(true);
 
-  // Mute (M), pan drag, master slider, unmute, all while playing.
+  // Mute (M), pan knob drag (up = right), master slider, unmute, all while playing.
   const top = box.y + trackY(0) - 45;
-  await page.mouse.click(box.x + 13, top + 30);
-  await page.mouse.move(box.x + 60, top + 54);
+  await page.mouse.click(box.x + 20, top + 37);
+  await page.mouse.move(box.x + 116, top + 37);
   await page.mouse.down();
-  await page.mouse.move(box.x + 120, top + 54);
+  for (let i = 1; i <= 5; i++) await page.mouse.move(box.x + 116, top + 37 - i * 10);
   await page.mouse.up();
   await page.locator('#input-master-vol').evaluate((el) => {
     el.value = '0.5';
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await page.mouse.click(box.x + 13, top + 30);
+  await page.mouse.click(box.x + 20, top + 37);
 
   const state = await getState(page);
   expect(state.tracks[0].mute).toBe(false);

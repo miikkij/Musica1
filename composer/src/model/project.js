@@ -15,6 +15,7 @@
 import { newId } from './ids.js';
 import { barDuration, DEFAULT_TIME_SIGNATURE } from './timebase.js';
 import { cleanMarkers } from './markers.js';
+import { clampTrackHeight } from './trackheader.js';
 
 export const PROJECT_VERSION = 2;
 export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
@@ -22,7 +23,7 @@ export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc0
 export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
-const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'automation', 'clips'];
+const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'height', 'automation', 'clips'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
 const LEGACY_PROJECT_KEYS = ['engine', 'nextTrackId', 'nextClipId', 'pixelsPerSecond'];
@@ -125,6 +126,8 @@ function migrateTrack(t, index, ctx) {
     pan: clamp(num(t.pan, 0), -1, 1),
     mute: !!(t.mute ?? t.muted),
     solo: !!t.solo,
+    // Optional track height in px (header bottom-edge drag); absent = default.
+    ...(typeof t.height === 'number' && Number.isFinite(t.height) ? { height: clampTrackHeight(t.height) } : {}),
     automation,
     automationVisible,
     extra: pickExtra(t, TRACK_KEYS, LEGACY_TRACK_KEYS),
@@ -208,6 +211,7 @@ export function serializeProject(state, { history = false } = {}) {
       pan: t.pan || 0,
       mute: !!t.mute,
       solo: !!t.solo,
+      ...(t.height ? { height: t.height } : {}),
       automation: (t.automation || []).map(p => ({ time: p.time, value: p.value })),
       clips: (t.clips || []).map(serializeClip),
     };

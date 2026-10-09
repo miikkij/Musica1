@@ -19,9 +19,12 @@ import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
 import {
+  headerLayout, headerHitTest, formatDb, panAfterDrag, clampTrackHeight, TRACK_HEIGHT_DEFAULT,
+} from './model/trackheader.js';
+import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
-  removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades,
+  removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades, setTrackColor, setTrackHeight,
   removeClips, duplicateClips, pasteClips, trackOfClip, sortMarkersInPlace,
 } from './store.js';
 import * as player from './audio/player.js';
@@ -50,12 +53,13 @@ let hoveredFade = null;             // { clipId, which: 'in' | 'out' } fade hand
 let rulerMode = 'bars'; // 'bars' | 'time' (view pref)
 let onMarkerDblClick = null;
 let onRulerModeChange = null;
+let onTrackColorClick = null; // fn(track, clientX, clientY): open the colour palette
 let onSelectCallback = null;
 let onChangeCallback = null;
 let clipDecorator = null; // features can draw extras (badges) on top of each clip
 
 // Layout constants
-const TRACK_HEIGHT = 90;
+const TRACK_HEIGHT = TRACK_HEIGHT_DEFAULT; // default; a track may carry its own `height`
 const TRACK_HEADER_WIDTH = 160;
 const TRACK_GAP = 2;
 const RULER_HEIGHT = 40;
@@ -67,17 +71,6 @@ const LOOP_BAND_HEIGHT = 6;
 const VSCROLL_WIDTH = 6;
 const LOOP_EDGE_GRAB = 5;
 const AUTOMATION_LANE_HEIGHT = 40;
-
-// Track header layout (y offsets relative to the track top)
-const HDR_BAR_X = 10;
-const HDR_BAR_W = TRACK_HEADER_WIDTH - 50;
-const HDR = {
-  muteSolo: { top: 24, bottom: 36, baseline: 32 },
-  volume: { top: 36, bottom: 47, y: 40 },
-  pan: { top: 48, bottom: 60, y: 54 },
-  auto: { top: 64, bottom: 84, baseline: 76 },
-  del: { x: TRACK_HEADER_WIDTH - 20, top: 2, bottom: 20 },
-};
 
 // DOM elements
 let container = null;
@@ -91,8 +84,13 @@ let renderVersion = 0; // bumps on every static redraw (minimap polls it)
 
 const tracks = () => doc.tracks;
 
+/** Height of a track's clip row (its header), without the automation lane. */
+function baseHeight(track) {
+  return track.height ? clampTrackHeight(track.height) : TRACK_HEIGHT;
+}
+
 function getTrackHeight(track) {
-  return TRACK_HEIGHT + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0);
+  return baseHeight(track) + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0);
 }
 
 /** Height of everything below the ruler: tracks plus the "add track" drop zone. */
@@ -248,6 +246,8 @@ export function setOnChange(cb) { onChangeCallback = cb; }
 export function setOnMarkerDblClick(cb) { onMarkerDblClick = cb; }
 /** fn(mode) when the ruler corner toggles bars/time. */
 export function setOnRulerModeChange(cb) { onRulerModeChange = cb; }
+/** fn(track, clientX, clientY) when a track's colour strip is clicked. */
+export function setOnTrackColorClick(cb) { onTrackColorClick = cb; }
 export function getRulerMode() { return rulerMode; }
 export function setRulerMode(m) { rulerMode = isRulerMode(m) ? m : 'bars'; requestDraw(); }
 
@@ -361,7 +361,7 @@ function trackAtY(y) {
     const h = getTrackHeight(list[i]);
     if (ty < cumY + h) {
       const relY = ty - cumY;
-      const inAutomationLane = relY >= TRACK_HEIGHT && list[i].automationVisible;
+      const inAutomationLane = relY >= baseHeight(list[i]) && list[i].automationVisible;
       return { track: list[i], index: i, relY, inAutomationLane };
     }
     cumY += h + TRACK_GAP;
@@ -745,87 +745,161 @@ function drawVScrollbar(displayW, displayH) {
   ctx.fillRect(displayW - VSCROLL_WIDTH + 1, thumb.y, VSCROLL_WIDTH - 2, thumb.h);
 }
 
-function drawTrack(track, index, displayW) {
-  const y = RULER_HEIGHT + trackYOffset(index);
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
 
-  // Track header background
-  ctx.fillStyle = track === selectedTrack ? '#1e2a4a' : '#111828';
-  ctx.fillRect(0, y, TRACK_HEADER_WIDTH, TRACK_HEIGHT);
-
-  // Track color bar
-  ctx.fillStyle = track.color;
-  ctx.fillRect(0, y, 4, TRACK_HEIGHT);
-
-  // Track name
-  ctx.fillStyle = track.mute ? '#555' : '#ccc';
+/** A header toggle button: label centred, filled with `on` colour when active. */
+function drawToggle(r, y, label, active, onFill, onText = '#111') {
+  roundRect(r.x + 0.5, y + r.y + 0.5, r.w - 1, r.h - 1, 3);
+  ctx.fillStyle = active ? onFill : '#1d2540';
+  ctx.fill();
+  ctx.strokeStyle = active ? onFill : '#3d4870';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = active ? onText : '#c9cfdc';
   ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, r.x + r.w / 2, y + r.y + r.h / 2 + 4);
+}
+
+/**
+ * Track header: colour strip + swatch (palette), name, delete, M / S / Auto toggles,
+ * pan knob with L/C/R readout, volume bar with dB readout, meter well (levels are drawn
+ * on the overlay), and a grip on the bottom edge for resizing.
+ */
+function drawHeader(track, y) {
+  const h = baseHeight(track);
+  const L = headerLayout(h);
+  ctx.fillStyle = track === selectedTrack ? '#1e2a4a' : '#111828';
+  ctx.fillRect(0, y, TRACK_HEADER_WIDTH, h);
+  ctx.fillStyle = track.color;
+  ctx.fillRect(0, y, L.strip.w - 1, h);
+  roundRect(L.swatch.x + 3, y + L.swatch.y + 3, L.swatch.w - 6, L.swatch.h - 6, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Name (truncated to fit)
+  ctx.fillStyle = track.mute ? '#8b91a3' : '#e0e0e0';
+  ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'left';
-  const displayName = track.name.length > 16 ? track.name.slice(0, 14) + '...' : track.name;
-  ctx.fillText(displayName, 10, y + 16);
+  let name = track.name;
+  if (ctx.measureText(name).width > L.name.w) {
+    while (name.length > 1 && ctx.measureText(`${name}…`).width > L.name.w) name = name.slice(0, -1);
+    name = `${name}…`;
+  }
+  ctx.fillText(name, L.name.x, y + L.name.y + 14);
 
-  // Delete button
-  ctx.fillStyle = '#666';
-  ctx.font = '13px sans-serif';
-  ctx.fillText('\u00d7', HDR.del.x + 4, y + 15);
+  // Delete
+  ctx.fillStyle = '#a3a8b8';
+  ctx.font = '15px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('×', L.del.x + L.del.w / 2, y + L.del.y + 15);
 
-  // Mute/Solo indicators
-  ctx.font = '9px sans-serif';
-  ctx.fillStyle = track.mute ? '#e94560' : '#555';
-  ctx.fillText('M', 10, y + HDR.muteSolo.baseline);
-  ctx.fillStyle = track.solo ? '#4caf82' : '#555';
-  ctx.fillText('S', 24, y + HDR.muteSolo.baseline);
-
-  // Volume bar
-  ctx.fillStyle = '#333';
-  ctx.fillRect(HDR_BAR_X, y + HDR.volume.y, HDR_BAR_W, 4);
-  ctx.fillStyle = track.color;
-  ctx.fillRect(HDR_BAR_X, y + HDR.volume.y, HDR_BAR_W * track.volume, 4);
-  ctx.fillStyle = '#777';
-  ctx.font = '8px sans-serif';
-  ctx.fillText(`${Math.round(track.volume * 100)}%`, HDR_BAR_X + HDR_BAR_W + 6, y + HDR.volume.y + 5);
-
-  // Pan bar: center tick + knob
-  const pan = track.pan || 0;
-  const panY = y + HDR.pan.y;
-  const centerX = HDR_BAR_X + HDR_BAR_W / 2;
-  const knobX = HDR_BAR_X + ((pan + 1) / 2) * HDR_BAR_W;
-  ctx.fillStyle = '#333';
-  ctx.fillRect(HDR_BAR_X, panY, HDR_BAR_W, 4);
-  ctx.fillStyle = track.color;
-  ctx.fillRect(Math.min(centerX, knobX), panY, Math.abs(knobX - centerX), 4);
-  ctx.fillStyle = '#888';
-  ctx.fillRect(centerX - 0.5, panY - 2, 1, 8);
-  ctx.fillStyle = '#ddd';
-  ctx.fillRect(knobX - 2, panY - 2, 4, 8);
-  ctx.fillStyle = '#777';
-  ctx.font = '8px sans-serif';
-  ctx.fillText(panLabel(pan), HDR_BAR_X + HDR_BAR_W + 6, panY + 5);
-
-  // Automation toggle
-  const autoToggle = track.automationVisible ? '\u25BC' : '\u25B8';
-  ctx.fillStyle = '#666';
-  ctx.font = '10px sans-serif';
-  ctx.fillText(autoToggle, 10, y + HDR.auto.baseline);
-  ctx.fillStyle = '#555';
-  ctx.font = '8px sans-serif';
-  ctx.fillText('Auto', 22, y + HDR.auto.baseline);
+  drawToggle(L.mute, y, 'M', track.mute, '#f59f00');
+  drawToggle(L.solo, y, 'S', track.solo, '#40c057');
+  drawToggle(L.auto, y, 'Auto', track.automationVisible, '#339af0');
   if (track.automation.length > 0) {
-    ctx.fillStyle = '#4caf82';
+    ctx.fillStyle = track.automationVisible ? '#fff' : '#5fd39a';
     ctx.beginPath();
-    ctx.arc(55, y + HDR.auto.baseline - 3, 3, 0, Math.PI * 2);
+    ctx.arc(L.auto.x + L.auto.w - 5, y + L.auto.y + 5, 2.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  // Pan knob: arc from the top to the pan position (±135°).
+  const pan = track.pan || 0;
+  const cx = L.pan.x + L.pan.w / 2;
+  const cy = y + L.pan.y + L.pan.h / 2;
+  const top = -Math.PI / 2;
+  const ang = top + pan * (Math.PI * 0.75);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+  ctx.fillStyle = '#1d2540';
+  ctx.fill();
+  ctx.strokeStyle = '#3d4870';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  if (pan !== 0) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 9, Math.min(top, ang), Math.max(top, ang));
+    ctx.strokeStyle = track.color;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(ang) * 8, cy + Math.sin(ang) * 8);
+  ctx.strokeStyle = '#e0e0e0';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#c9cfdc';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(panLabel(pan), L.panLabel.x + 1, y + L.panLabel.y + 14);
+
+  // Volume bar + dB readout
+  const v = L.volume;
+  const barY = y + v.y + v.h / 2 - 3;
+  roundRect(v.x, barY, v.w, 6, 3);
+  ctx.fillStyle = '#2a3150';
+  ctx.fill();
+  const fillW = v.w * Math.max(0, Math.min(1, track.volume));
+  if (fillW > 0) {
+    roundRect(v.x, barY, fillW, 6, 3);
+    ctx.fillStyle = track.color;
+    ctx.fill();
+  }
+  ctx.fillStyle = '#e0e0e0';
+  ctx.fillRect(v.x + fillW - 1, barY - 4, 2, 14);
+  ctx.fillStyle = '#c9cfdc';
+  ctx.font = '11px sans-serif';
+  ctx.fillText(formatDb(track.volume), L.dbLabel.x, y + L.dbLabel.y + 14);
+
+  // Meter well (overlay draws the level)
+  if (L.meter) {
+    ctx.fillStyle = '#0a0e1a';
+    ctx.fillRect(L.meter.x, y + L.meter.y, L.meter.w, L.meter.h);
+  }
+
+  // Resize grip on the bottom edge
+  ctx.fillStyle = dragState?.type === 'height' && dragState.track === track ? '#4dabf7' : '#2c3557';
+  ctx.fillRect(TRACK_HEADER_WIDTH / 2 - 12, y + h - 3, 24, 2);
+}
+
+/** Header control under canvas x and track-relative y. */
+function headerControlAt(track, x, relY) {
+  return headerHitTest(headerLayout(baseHeight(track)), x, relY);
+}
+
+function headerVolumeAt(track, x) {
+  const r = headerLayout(baseHeight(track)).volume;
+  return Math.max(0, Math.min(1, (x - r.x) / r.w));
+}
+
+const HEADER_TITLES = {
+  color: 'Track colour', delete: 'Delete track', mute: 'Mute', solo: 'Solo', auto: 'Show / hide the volume automation lane',
+  pan: 'Pan: drag up/down, double-click to centre', volume: 'Volume: click or drag, double-click for 0 dB',
+  resize: 'Drag to resize the track, double-click to reset', name: 'Double-click to rename, right-click for track actions',
+};
+
+function drawTrack(track, index, displayW) {
+  const y = RULER_HEIGHT + trackYOffset(index);
+
+  drawHeader(track, y);
+
   // Track body background
   ctx.fillStyle = '#0d0d1a';
-  ctx.fillRect(TRACK_HEADER_WIDTH, y, displayW - TRACK_HEADER_WIDTH, TRACK_HEIGHT);
+  ctx.fillRect(TRACK_HEADER_WIDTH, y, displayW - TRACK_HEADER_WIDTH, baseHeight(track));
 
   for (const clip of track.clips) {
     drawClip(clip, track, y);
   }
 
   if (track.automationVisible) {
-    const autoY = y + TRACK_HEIGHT;
+    const autoY = y + baseHeight(track);
     ctx.strokeStyle = '#333';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
@@ -868,7 +942,7 @@ function drawClip(clip, track, trackY) {
 
   const isSelected = selection.has(clip.id);
   const clipY = trackY + CLIP_PADDING;
-  const clipH = TRACK_HEIGHT - CLIP_PADDING * 2;
+  const clipH = baseHeight(track) - CLIP_PADDING * 2;
 
   if (clip.missing) {
     drawMissingClip(clip, x1, clipY, clipW, clipH, isSelected);
@@ -1056,7 +1130,7 @@ function drawMissingClip(clip, x1, y, w, h, isSelected) {
 }
 
 function automationLaneBounds(trackIndex) {
-  const autoY = RULER_HEIGHT + trackYOffset(trackIndex) + TRACK_HEIGHT;
+  const autoY = RULER_HEIGHT + trackYOffset(trackIndex) + baseHeight(tracks()[trackIndex]);
   return { autoY, laneTop: autoY + 2, laneBottom: autoY + AUTOMATION_LANE_HEIGHT - 2 };
 }
 
@@ -1181,28 +1255,6 @@ function getCanvasPos(e) {
   return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 }
 
-function headerVolumeAt(x) {
-  return Math.max(0, Math.min(1, (x - HDR_BAR_X) / HDR_BAR_W));
-}
-
-function headerPanAt(x) {
-  const p = ((x - HDR_BAR_X) / HDR_BAR_W) * 2 - 1;
-  const clamped = Math.max(-1, Math.min(1, p));
-  return Math.abs(clamped) < 0.04 ? 0 : clamped; // detent at center
-}
-
-/** Which header control is at (x, relY)? */
-function headerControlAt(x, relY) {
-  if (relY >= HDR.del.top && relY <= HDR.del.bottom && x >= HDR.del.x) return 'delete';
-  if (relY >= HDR.muteSolo.top && relY <= HDR.muteSolo.bottom && x >= 10 && x < 20) return 'mute';
-  if (relY >= HDR.muteSolo.top && relY <= HDR.muteSolo.bottom && x >= 24 && x < 40) return 'solo';
-  if (relY >= HDR.volume.top && relY < HDR.volume.bottom) return 'volume';
-  if (relY >= HDR.pan.top && relY <= HDR.pan.bottom) return 'pan';
-  if (relY >= HDR.auto.top && relY <= HDR.auto.bottom && x < 60) return 'auto';
-  if (relY < TRACK_HEIGHT) return 'name';
-  return null;
-}
-
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
@@ -1280,21 +1332,24 @@ function onMouseDown(e) {
     headerSelected = !!track;
     if (track && e.button === 0) {
       selectedTrack = track;
-      const control = headerControlAt(pos.x, relY);
-      if (control === 'delete') {
+      const control = headerControlAt(track, pos.x, relY);
+      if (control === 'resize') {
+        dragState = { type: 'height', track, startY: pos.y, startH: baseHeight(track), before: track.height };
+      } else if (control === 'color') {
+        if (onTrackColorClick) onTrackColorClick(track, e.clientX, e.clientY);
+      } else if (control === 'delete') {
         confirmDeleteTrack(track);
       } else if (control === 'mute') {
         setTrackMute(track.id, !track.mute);
       } else if (control === 'solo') {
         setTrackSolo(track.id, !track.solo);
       } else if (control === 'volume') {
-        track.volume = headerVolumeAt(pos.x);
+        track.volume = headerVolumeAt(track, pos.x);
         dragState = { type: 'volume', track };
         touch();
       } else if (control === 'pan') {
-        track.pan = headerPanAt(pos.x);
-        dragState = { type: 'pan', track };
-        touch();
+        // Knob: drag up turns right, down turns left (no jump on click).
+        dragState = { type: 'pan', track, startY: pos.y, startPan: track.pan || 0, moved: false };
       } else if (control === 'auto') {
         toggleAutomationLane(track.id);
       }
@@ -1516,10 +1571,17 @@ function onDragMove(e) {
         touch();
       }
     } else if (dragState.type === 'volume') {
-      dragState.track.volume = headerVolumeAt(pos.x);
+      dragState.track.volume = headerVolumeAt(dragState.track, pos.x);
       touch();
     } else if (dragState.type === 'pan') {
-      dragState.track.pan = headerPanAt(pos.x);
+      const d = dragState;
+      if (!d.moved && Math.abs(pos.y - d.startY) < 2) return;
+      d.moved = true;
+      d.track.pan = panAfterDrag(d.startPan, pos.y - d.startY);
+      touch();
+    } else if (dragState.type === 'height') {
+      const d = dragState;
+      d.track.height = clampTrackHeight(d.startH + (pos.y - d.startY));
       touch();
     } else if (dragState.type === 'vscroll') {
       const track = viewHeight() - dragState.thumbH;
@@ -1572,6 +1634,14 @@ function onHover(e) {
   }
   if (pos.y < RULER_HEIGHT) {
     canvas.style.cursor = 'pointer';
+    return;
+  }
+  if (pos.x < TRACK_HEADER_WIDTH) {
+    const { track, relY } = trackAtY(pos.y);
+    const control = track ? headerControlAt(track, pos.x, relY) : null;
+    canvas.style.cursor = control === 'resize' || control === 'pan' ? 'ns-resize' : control && control !== 'name' ? 'pointer' : 'default';
+    const title = control ? HEADER_TITLES[control] : '';
+    if (canvas.title !== title) canvas.title = title;
     return;
   }
   const autoHit = (mode === 'move') ? automationPointAtPos(pos.x, pos.y) : null;
@@ -1644,7 +1714,10 @@ function onMouseUp(e) {
     } else if (d.type === 'volume') {
       commit('Track volume', { coalesceKey: `vol:${d.track.id}` });
     } else if (d.type === 'pan') {
-      commit('Track pan', { coalesceKey: `pan:${d.track.id}` });
+      if (d.moved) commit('Track pan', { coalesceKey: `pan:${d.track.id}` });
+    } else if (d.type === 'height') {
+      if (d.track.height === TRACK_HEIGHT && d.before === undefined) delete d.track.height;
+      if (d.track.height !== d.before) commit('Track height');
     } else if (d.type === 'loopEdge') {
       commit('Adjust loop region');
     } else if (d.type === 'marker') {
@@ -1700,8 +1773,10 @@ function onDblClick(e) {
   if (pos.x < TRACK_HEADER_WIDTH) {
     const { track, relY } = trackAtY(pos.y);
     if (!track) return;
-    const control = headerControlAt(pos.x, relY);
-    if (control === 'pan') {
+    const control = headerControlAt(track, pos.x, relY);
+    if (control === 'resize') {
+      setTrackHeight(track.id, null);
+    } else if (control === 'pan') {
       setTrackPan(track.id, 0);
     } else if (control === 'volume') {
       setTrackVolume(track.id, 1);

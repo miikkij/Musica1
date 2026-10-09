@@ -21,6 +21,7 @@ import { AI_SEAM_FADE } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
 import { planDuplicateSection, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME } from './model/markers.js';
 import { newId } from './model/ids.js';
+import { clampTrackHeight } from './model/trackheader.js';
 import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
 
 // Document model (project format v2, see model/project.js):
@@ -600,6 +601,26 @@ export function setTrackPan(trackId, pan) {
   if (!t) return;
   t.pan = Math.max(-1, Math.min(1, pan));
   commit('Track pan', { coalesceKey: `pan:${trackId}` });
+}
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+export function setTrackColor(trackId, color) {
+  const t = findTrack(trackId);
+  if (!t || !HEX_COLOR.test(color) || t.color === color) return;
+  t.color = color;
+  commit('Track colour');
+}
+
+/** Set a track's height in px, or `null` for the default. One undo entry. */
+export function setTrackHeight(trackId, height) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  const next = height == null ? undefined : clampTrackHeight(height);
+  if (t.height === next) return;
+  if (next === undefined) delete t.height;
+  else t.height = next;
+  commit(next === undefined ? 'Reset track height' : 'Track height');
 }
 
 export function setMasterVolume(v) {

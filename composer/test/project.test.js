@@ -221,6 +221,20 @@ describe('clip fades', () => {
   });
 });
 
+describe('track height', () => {
+  it('round-trips an optional height, clamps bad values and omits it when unset', () => {
+    const model = deserializeProject({ tracks: [
+      { id: 'a', height: 150 }, { id: 'b' }, { id: 'c', height: 5 }, { id: 'd', height: 'tall' },
+    ] });
+    expect(model.tracks.map((t) => t.height)).toEqual([150, undefined, 72, undefined]);
+    expect(model.tracks[3].extra).toEqual({});
+    const out = serializeProject(model);
+    expect(out.tracks[0].height).toBe(150);
+    expect('height' in out.tracks[1]).toBe(false);
+    expect(serializeProject(model, { history: true }).tracks[0].height).toBe(150);
+  });
+});
+
 describe('section markers', () => {
   it('round-trips markers sorted by time, in saves and history snapshots', () => {
     const json = {
