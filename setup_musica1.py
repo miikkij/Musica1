@@ -140,8 +140,12 @@ def check_node():
     except ValueError:
         parts = [0, 0]
     if tuple(parts) < MIN_NODE:
-        warn(f"Node.js {MIN_NODE[0]}.{MIN_NODE[1]}+ is recommended (frontend tests need it)")
+        fail(f"Node.js {version} is too old: the Composer needs Node.js {MIN_NODE[0]}.{MIN_NODE[1]}+ "
+             "(Vite 8 and Vitest 5 won't run on older versions)")
         tip("Update: https://nodejs.org/ (LTS)")
+        if platform.system() == "Windows":
+            tip("Or:     winget upgrade OpenJS.NodeJS.LTS")
+        return False
 
     found, npm_ver = run(["npm", "--version"])
     if found:

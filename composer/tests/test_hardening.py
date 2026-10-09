@@ -57,3 +57,34 @@ def test_setup_summary_reads_the_node_result(capsys):
     setup.print_summary({"Python": True, "uv": True, "Node.js & npm": True, "Models": False})
     out = capsys.readouterr().out
     assert "Almost there" in out and "prerequisites are missing" not in out
+
+
+# ── Node.js version (Vite 8 / Vitest 5 need 22.12+) ─────────────────────────
+
+@pytest.mark.parametrize("version, ok", [("v20.11.0", False), ("v22.11.0", False), ("v22.12.0", True), ("v24.1.0", True)])
+def test_setup_fails_on_old_node(monkeypatch, capsys, version, ok):
+    setup = _load_setup()
+    monkeypatch.setattr(setup, "run", lambda cmd: (True, version if cmd[0] == "node" else "10.9.0"))
+    assert setup.check_node() is ok
+    out = capsys.readouterr().out
+    if not ok:
+        assert "22.12" in out and "too old" in out.lower()
+
+
+@pytest.mark.parametrize("version, code", [("20.11.0", 1), ("22.11.9", 1), ("22.12.0", 0), ("23.0.0", 0)])
+def test_start_bat_node_check_script(version, code):
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not on PATH")
+    script = ROOT / "composer" / "scripts" / "check-node.mjs"
+    proc = subprocess.run([node, str(script), version], capture_output=True, text=True)
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    if code:
+        assert "22.12" in proc.stdout + proc.stderr
+
+
+def test_start_bat_runs_the_node_check():
+    bat = (ROOT / "start.bat").read_text(encoding="utf-8")
+    assert "check-node.mjs" in bat

@@ -18,6 +18,9 @@ if errorlevel 1 (
     echo   [ERROR] npm not found. Install Node.js 22.12+ from https://nodejs.org/
     goto :fail
 )
+:: Node.js 22.12+ (Vite 8 / Vitest 5); the script prints what to do otherwise.
+node "composer\scripts\check-node.mjs"
+if errorlevel 1 goto :fail
 if not exist ".venv\" (
     echo   [ERROR] Python environment .venv is missing. Run setup.bat first.
     goto :fail
