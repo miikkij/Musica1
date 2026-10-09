@@ -1,30 +1,114 @@
 @echo off
-title RC Stable Audio Tools + Composer
+setlocal EnableExtensions
+title Musica1 - Gradio + Composer
+cd /d "%~dp0"
 
-echo Starting Gradio (port 7860) and Composer (port 8000)...
+echo.
+echo   Musica1: starting Gradio (port 7860) and Composer (port 8000)
 echo.
 
-:: Start Gradio in a new window
-start "Gradio - Audio Generator" cmd /k "cd /d %~dp0 && uv run python run_gradio.py"
-
-:: Wait for Gradio to begin loading
-timeout /t 5 /nobreak >nul
-
-:: Build composer frontend if needed
-if not exist "%~dp0composer\dist" (
-    echo Building composer frontend...
-    cd /d "%~dp0composer"
-    call npm run build
-    cd /d "%~dp0"
+:: --- Prerequisites --------------------------------------------------------
+where uv >nul 2>nul
+if errorlevel 1 (
+    echo   [ERROR] uv not found. Run setup.bat first, or see https://docs.astral.sh/uv/
+    goto :fail
+)
+where npm >nul 2>nul
+if errorlevel 1 (
+    echo   [ERROR] npm not found. Install Node.js 22.12+ from https://nodejs.org/
+    goto :fail
+)
+if not exist ".venv\" (
+    echo   [ERROR] Python environment .venv is missing. Run setup.bat first.
+    goto :fail
 )
 
-:: Start Composer in a new window
-start "Composer - Multi-Track DAW" cmd /k "cd /d %~dp0 && uv run python -m composer.server.app"
+:: --- Frontend packages: npm ci if missing or package-lock.json changed -------
+set "NEED_CI="
+if not exist "composer\node_modules\.package-lock.json" set "NEED_CI=1"
+if not defined NEED_CI (
+    powershell -NoProfile -Command "if ((Get-Item 'composer\package-lock.json').LastWriteTime -gt (Get-Item 'composer\node_modules\.package-lock.json').LastWriteTime) { exit 1 }"
+    if errorlevel 1 set "NEED_CI=1"
+)
+if defined NEED_CI (
+    echo   Installing frontend packages ^(npm ci^)...
+    pushd composer
+    call npm ci
+    if errorlevel 1 (
+        popd
+        echo   [ERROR] npm ci failed - see the output above.
+        goto :fail
+    )
+    popd
+)
 
+:: --- Frontend build: rebuild if any source is newer than dist\index.html ----
+set "NEED_BUILD="
+powershell -NoProfile -Command "$d = 'composer\dist\index.html'; if (-not (Test-Path $d)) { exit 1 }; $t = (Get-Item $d).LastWriteTime; $src = @(Get-ChildItem 'composer\src' -Recurse -File) + @(Get-Item 'composer\index.html', 'composer\vite.config.js', 'composer\package-lock.json' -ErrorAction SilentlyContinue); if ($src | Where-Object { $_.LastWriteTime -gt $t }) { exit 1 }"
+if errorlevel 1 set "NEED_BUILD=1"
+if defined NEED_BUILD (
+    echo   Building Composer frontend...
+    pushd composer
+    call npm run build
+    if errorlevel 1 (
+        popd
+        echo   [ERROR] Frontend build failed - see the output above.
+        goto :fail
+    )
+    popd
+) else (
+    echo   Composer frontend is up to date.
+)
+
+:: --- Launch (skip a service whose port is already taken) -------------------
+call :port_open 7860
+if errorlevel 1 (
+    start "Gradio - Audio Generator" /D "%~dp0" cmd /k uv run python run_gradio.py
+) else (
+    echo   [WARN] Port 7860 is already in use - assuming Gradio is already running.
+)
+call :port_open 8000
+if errorlevel 1 (
+    start "Composer - Multi-Track DAW" /D "%~dp0" cmd /k uv run python -m composer.server.app
+) else (
+    echo   [WARN] Port 8000 is already in use - assuming Composer is already running.
+)
+
+:: --- Wait until both answer ------------------------------------------------
+echo   Waiting for Composer on port 8000...
+call :wait_port 8000 90
+if errorlevel 1 (
+    echo   [ERROR] Composer did not start within 90 s - check the "Composer" window for errors.
+    goto :fail
+)
+echo   Composer ready:  http://127.0.0.1:8000
+echo   Waiting for Gradio on port 7860 ^(loading the model can take a few minutes^)...
+call :wait_port 7860 600
+if errorlevel 1 (
+    echo   [ERROR] Gradio did not start within 10 min - check the "Gradio" window for errors.
+    echo           Composer still works for arranging existing clips.
+    goto :fail
+)
+echo   Gradio ready:    http://127.0.0.1:7860
 echo.
-echo Both services starting:
-echo   Gradio:   http://localhost:7860
-echo   Composer: http://localhost:8000
-echo.
-echo Close this window or press any key to exit.
+echo   Both services are running. Close their windows to stop them.
+echo   Press any key to close this window.
 pause >nul
+exit /b 0
+
+:: --- Helpers ---------------------------------------------------------------
+:: errorlevel 0 if something listens on 127.0.0.1:%1
+:port_open
+powershell -NoProfile -Command "$c = New-Object Net.Sockets.TcpClient; try { if ($c.ConnectAsync('127.0.0.1', %1).Wait(400) -and $c.Connected) { exit 0 } } catch {} finally { $c.Close() }; exit 1"
+exit /b %errorlevel%
+
+:: errorlevel 0 once 127.0.0.1:%1 accepts connections, 1 after %2 seconds
+:wait_port
+powershell -NoProfile -Command "$deadline = (Get-Date).AddSeconds(%2); while ((Get-Date) -lt $deadline) { $c = New-Object Net.Sockets.TcpClient; try { if ($c.ConnectAsync('127.0.0.1', %1).Wait(500) -and $c.Connected) { exit 0 } } catch {} finally { $c.Close() }; Start-Sleep -Milliseconds 500 }; exit 1"
+exit /b %errorlevel%
+
+:fail
+echo.
+echo   Press any key to close.
+pause >nul
+exit /b 1
