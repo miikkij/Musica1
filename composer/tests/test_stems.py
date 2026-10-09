@@ -137,6 +137,56 @@ def test_audio_separator_failure_is_a_job_error(client, tmp_path, song, monkeypa
     assert job.state == "error" and "CUDA out of memory" in job.error
 
 
+def _wait_or_cancel(job_id, timeout):
+    """Wait for a job; if it hangs (the bug), cancel it so the fake child is killed."""
+    job = jobs.wait(job_id, timeout)
+    if job.state not in ("done", "error", "cancelled"):
+        jobs.cancel(job_id)
+        jobs.wait(job_id, 15)
+    return job
+
+
+def test_audio_separator_chatty_cli_does_not_deadlock(client, tmp_generations, tmp_path, song, monkeypatch):
+    fake = tmp_path / "chatty.py"
+    fake.write_text(textwrap.dedent("""
+        import sys, soundfile as sf
+        from pathlib import Path
+        args = sys.argv[1:]
+        src, out = Path(args[0]), Path(args[args.index("--output_dir") + 1])
+        for i in range(3000):                      # ~300 KB: far more than a pipe buffer
+            print(f"progress line {i:05d} " + "x" * 80, flush=True)
+        data, sr = sf.read(str(src), dtype="float32", always_2d=True)
+        sf.write(str(out / f"{src.stem}_(Vocals)_m.wav"), data * 0.5, sr)
+        sf.write(str(out / f"{src.stem}_(Instrumental)_m.wav"), data * 0.5, sr)
+    """))
+    monkeypatch.setattr(stems, "audio_separator_cmd", lambda: [sys.executable, str(fake)])
+    job_id = client.post("/api/stems", json={"filename": song, "preset": "vocals-roformer"}).json()["job"]["id"]
+    job = _wait_or_cancel(job_id, 30)
+    assert job.state == "done", f"{job.state}: {job.error}"
+
+
+def test_audio_separator_failure_keeps_only_the_log_tail(client, tmp_path, song, monkeypatch):
+    fake = tmp_path / "loud_failure.py"
+    fake.write_text("import sys\nfor i in range(5000): print('noise ' * 20)\nprint('FINAL: CUDA out of memory')\nsys.exit(2)")
+    monkeypatch.setattr(stems, "audio_separator_cmd", lambda: [sys.executable, str(fake)])
+    job_id = client.post("/api/stems", json={"filename": song, "preset": "vocals-roformer"}).json()["job"]["id"]
+    job = _wait_or_cancel(job_id, 30)
+    assert job.state == "error", job.state
+    assert "FINAL: CUDA out of memory" in job.error and len(job.error) < 1000
+
+
+def test_audio_separator_overall_timeout(client, tmp_path, song, monkeypatch):
+    fake = tmp_path / "stuck.py"
+    fake.write_text("import time\nprint('loading', flush=True)\ntime.sleep(60)")
+    monkeypatch.setattr(stems, "audio_separator_cmd", lambda: [sys.executable, str(fake)])
+    monkeypatch.setattr(stems, "CLI_TIMEOUT", 1.5)
+    t0 = time.monotonic()
+    job_id = client.post("/api/stems", json={"filename": song, "preset": "vocals-roformer"}).json()["job"]["id"]
+    job = _wait_or_cancel(job_id, 20)
+    assert job.state == "error" and "timed out" in job.error, (job.state, job.error)
+    assert time.monotonic() - t0 < 15
+
+
 @pytest.mark.slow
 def test_real_demucs_4stem(tmp_generations, song, monkeypatch, tmp_path):
     import composer.server.config as config_module

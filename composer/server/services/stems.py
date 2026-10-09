@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 
 OUTPUT_DIR = "Stems"
 ROFORMER_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+CLI_TIMEOUT = 30 * 60.0   # seconds; the CLI downloads its model on first use
+LOG_TAIL_CHARS = 800
 
 
 @dataclass(frozen=True)
@@ -187,6 +189,27 @@ def _separate_demucs(src: Path, preset: Preset, device: str, ctx) -> tuple[dict[
 
 # ── audio-separator CLI ─────────────────────────────────────────────────────
 
+def _tail(path: Path, chars: int = LOG_TAIL_CHARS) -> str:
+    """Last ``chars`` characters of a log file (reads only the end of it)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - chars * 4))
+            return f.read().decode("utf-8", errors="replace")[-chars:].strip()
+    except OSError:
+        return ""
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(10)
+
+
 def _separate_cli(src: Path, preset: Preset, ctx) -> tuple[dict[str, np.ndarray], int]:
     cmd = audio_separator_cmd()
     if not cmd:
@@ -196,15 +219,21 @@ def _separate_cli(src: Path, preset: Preset, ctx) -> tuple[dict[str, np.ndarray]
         args = [*cmd, str(src), "--model_filename", preset.model, "--output_dir", tmp,
                 "--output_format", "WAV", "--model_file_dir", str(_config.SEPARATOR_MODELS_DIR)]
         report(0.05, "Separating (audio-separator)")
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="replace")
-        while proc.poll() is None:
-            if ctx and ctx.cancelled():
-                proc.terminate()
-                proc.wait(10)
-                raise JobCancelled()
-            time.sleep(0.25)
-        log_tail = (proc.stdout.read() if proc.stdout else "")[-800:]
+        # Output goes to a file, never a pipe: a chatty CLI would fill an undrained pipe,
+        # block forever and keep the GPU lock.
+        log_path = Path(tmp) / "audio-separator.log"
+        with open(log_path, "wb") as log:
+            proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            deadline = time.monotonic() + CLI_TIMEOUT
+            while proc.poll() is None:
+                if ctx and ctx.cancelled():
+                    _stop(proc)
+                    raise JobCancelled()
+                if time.monotonic() > deadline:
+                    _stop(proc)
+                    raise RuntimeError(f"audio-separator timed out after {CLI_TIMEOUT:.0f} s: {_tail(log_path)}")
+                time.sleep(0.25)
+        log_tail = _tail(log_path)
         if proc.returncode != 0:
             raise RuntimeError(f"audio-separator failed ({proc.returncode}): {log_tail}")
         found = {}
