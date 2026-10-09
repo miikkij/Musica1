@@ -38,6 +38,8 @@ let metronomeOn = false;
 let countInOn = false;
 
 export function isPlaying() { return playing; }
+/** The live mixer while playing (meters read its taps), else null. */
+export function getMixer() { return mixer; }
 export function getPlayhead() { return playheadTime; }
 export function setOnTick(fn) { onTick = fn; }
 export function isLoopEnabled() { return loopEnabled; }

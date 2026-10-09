@@ -37,6 +37,12 @@
           </select>
         </label>
         <label>Master: <input type="range" id="input-master-vol" min="0" max="1" step="0.01" value="1"></label>
+        <!-- UI chrome: master meter -->
+        <span class="master-meter-wrap" title="Master peak per channel (the light on the right latches on clipping; click to reset) and approximate short-term loudness (K-weighted, 3 s)">
+          <canvas id="master-meter" role="img" aria-label="Master level meter"></canvas>
+          <span id="master-lufs" class="lufs-readout">— LUFS</span>
+        </span>
+        <!-- /UI chrome -->
         <label>Length: <input type="text" id="input-length" value="auto" placeholder="m:ss" style="width:50px;"></label>
       </div>
       <div class="transport-right">

@@ -453,12 +453,63 @@ function requestOverlay() {
 
 export function getRenderVersion() { return renderVersion; }
 
-function drawOverlay() {
+const overlayListeners = [];
+let trackMeterPainter = null;
+const layoutCache = new Map(); // header height -> headerLayout (no allocation per frame)
+
+function layoutFor(h) {
+  let L = layoutCache.get(h);
+  if (!L) {
+    L = headerLayout(h);
+    layoutCache.set(h, L);
+  }
+  return L;
+}
+
+/**
+ * fn(now) runs at the start of every overlay frame (≈ every animation frame while
+ * playing, once on stop/seek). Returning true asks for a meter repaint this frame.
+ */
+export function addOverlayListener(fn) { overlayListeners.push(fn); }
+/** fn(octx, track, x, y, w, h) paints a track's level meter into its header well. */
+export function setTrackMeterPainter(fn) { trackMeterPainter = fn; }
+
+/** Header column of the overlay: the level meters, repainted at ≤ 30 fps or when forced. */
+function paintMeters(displayH) {
+  octx.clearRect(0, RULER_HEIGHT, TRACK_HEADER_WIDTH, displayH - RULER_HEIGHT);
+  if (!trackMeterPainter) return;
+  octx.save();
+  octx.beginPath();
+  octx.rect(0, RULER_HEIGHT, TRACK_HEADER_WIDTH, displayH - RULER_HEIGHT);
+  octx.clip();
+  const list = tracks();
+  let top = RULER_HEIGHT - scrollY;
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const h = baseHeight(t);
+    const m = layoutFor(h).meter;
+    if (m && top + m.y + m.h > RULER_HEIGHT && top + m.y < displayH) trackMeterPainter(octx, t, m.x, top + m.y, m.w, m.h);
+    top += getTrackHeight(t) + TRACK_GAP;
+    if (top > displayH) break;
+  }
+  octx.restore();
+}
+
+function drawOverlay(force = false) {
   if (!overlay || !octx) return;
   const dpr = window.devicePixelRatio || 1;
   const displayW = overlay.width / dpr;
   const displayH = overlay.height / dpr;
-  octx.clearRect(0, 0, displayW, displayH);
+  const now = performance.now();
+  let meters = force;
+  for (let i = 0; i < overlayListeners.length; i++) {
+    if (overlayListeners[i](now)) meters = true;
+  }
+  // Listeners throttle themselves (≤ 30 fps), so a request is always honoured.
+  if (meters) paintMeters(displayH);
+  // Playhead layer: everything right of the headers.
+  octx.clearRect(TRACK_HEADER_WIDTH, 0, displayW - TRACK_HEADER_WIDTH, displayH);
+  octx.clearRect(0, 0, TRACK_HEADER_WIDTH, RULER_HEIGHT);
   const phX = timeToX(player.getPlayhead());
   if (phX < TRACK_HEADER_WIDTH || phX > displayW) return;
   octx.strokeStyle = '#fff';
@@ -547,7 +598,7 @@ function draw() {
     ctx.strokeRect(x1, RULER_HEIGHT, x2 - x1, displayH - RULER_HEIGHT);
   }
 
-  drawOverlay(); // playhead follows scroll/zoom changes too
+  drawOverlay(true); // playhead and meters follow scroll/zoom changes too
 }
 
 /** Loop region: band + edge handles on the ruler, tint over the tracks (stronger when looping). */

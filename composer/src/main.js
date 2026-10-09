@@ -14,6 +14,7 @@ import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from
 import { initAudioTools, refreshClipBadges } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
+import { initMeters, meterState } from './features/meters.js';
 import {
   promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
 } from './features/markers.js';
@@ -297,6 +298,7 @@ if (saved) {
 }
 
 initMinimap(playlistContainer);
+initMeters();
 
 // Toolbar
 initToolbar({
@@ -719,6 +721,7 @@ if (import.meta.env.DEV) {
   window.__musica = {
     getState: () => JSON.parse(JSON.stringify(buildProject(projectState))),
     getHistory: () => historyInfo(),
+    getMeters: () => meterState(),
     // What the track headers show (canvas text): pan and volume readouts.
     getHeaderReadouts: () => doc.tracks.map(t => ({ pan: panLabel(t.pan), volume: formatDb(t.volume) })),
     getTransport: () => ({

@@ -92,3 +92,17 @@ test('the colour strip opens a palette that recolours the track', async ({ page,
   await page.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
 });
+
+test('meters run while playing (track and master, loudness readout) and idle when stopped', async ({ page, pageErrors }) => {
+  await setup(page);
+  await page.click('#btn-play');
+  await expect.poll(async () => (await page.evaluate(() => window.__musica.getMeters())).active).toBe(true);
+  await expect.poll(async () => {
+    const m = await page.evaluate(() => window.__musica.getMeters());
+    return Math.max(...m.masterDb) > -40 && Object.values(m.tracks).some((db) => db > -40);
+  }, { timeout: 4000 }).toBe(true);
+  await expect.poll(() => page.locator('#master-lufs').textContent(), { timeout: 4000 }).toMatch(/≈ −\d+ LUFS/);
+  await page.click('#btn-stop');
+  await expect.poll(async () => (await page.evaluate(() => window.__musica.getMeters())).active).toBe(false);
+  await expect(page.locator('#master-lufs')).toHaveText('— LUFS');
+});

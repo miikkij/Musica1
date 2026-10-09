@@ -9,13 +9,50 @@
 import { trackGain } from '../model/mix.js';
 
 const SMOOTHING = 0.015; // seconds (time constant)
+const METER_FFT = 2048;  // ~43 ms at 48 kHz: covers the 33 ms between meter reads
+
+/**
+ * Level-meter tap: a channel splitter feeding one AnalyserNode per channel, with the
+ * time-domain buffers preallocated (meters read them without allocating). Dead end:
+ * nothing is connected to its outputs.
+ */
+function makeTap(ctx, source) {
+  const split = ctx.createChannelSplitter(2);
+  source.connect(split);
+  const analysers = [0, 1].map((ch) => {
+    const an = ctx.createAnalyser();
+    an.fftSize = METER_FFT;
+    split.connect(an, ch);
+    return an;
+  });
+  return { analysers, bufs: analysers.map(() => new Float32Array(METER_FFT)) };
+}
 
 export class Mixer {
   constructor(ctx, destination = ctx.destination) {
     this.ctx = ctx;
     this.master = ctx.createGain();
     this.master.connect(destination);
-    this.strips = new Map(); // trackId -> { automation, gain, pan }
+    this.strips = new Map(); // trackId -> { automation, gain, pan, tap }
+    // Meters: master peak (post-fader) and a K-weighting pair (high shelf + high pass,
+    // BS.1770 stage 1 and 2, approximated with BiquadFilterNodes) for short-term loudness.
+    this.masterTap = makeTap(ctx, this.master);
+    const shelf = ctx.createBiquadFilter();
+    shelf.type = 'highshelf';
+    shelf.frequency.value = 1681.97;
+    shelf.gain.value = 4.0;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 38.13;
+    hp.Q.value = 0.5;
+    this.master.connect(shelf);
+    shelf.connect(hp);
+    this.loudnessTap = makeTap(ctx, hp);
+  }
+
+  /** Post-fader meter tap of a track (null before its strip exists). */
+  meterTap(trackId) {
+    return this.strips.get(trackId)?.tap || null;
   }
 
   /** Input node for a track's sources (its automation gain), creating the strip if needed. */
@@ -30,7 +67,7 @@ export class Mixer {
       pan.connect(this.master);
       gain.gain.value = trackGain(track, tracks);
       pan.pan.value = track.pan || 0;
-      strip = { automation, gain, pan };
+      strip = { automation, gain, pan, tap: makeTap(this.ctx, pan) };
       this.strips.set(track.id, strip);
     }
     return strip.automation;

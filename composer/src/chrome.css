@@ -73,3 +73,25 @@
   border-color: var(--focus, #4dabf7);
   outline: none;
 }
+
+/* ── Master meter (features/meters.js) ────────────────────────────────────── */
+.master-meter-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#master-meter {
+  width: 96px;
+  height: 16px;
+  display: block;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.lufs-readout {
+  min-width: 82px;
+  font-size: 11px;
+  color: var(--text-muted, #a3a8b8);
+  font-variant-numeric: tabular-nums;
+}
