@@ -100,6 +100,13 @@ export async function newProject(page) {
   if (await discard.count()) await discard.click();
 }
 
+/** Open a context-menu submenu ("ai", "tempo", "loop") by hovering its parent item. */
+export async function openSubmenu(page, group, kind = 'clip') {
+  const parent = page.locator(`#context-menu .ctx-parent[data-kind="${kind}"][data-submenu="${group}"]`);
+  await parent.hover();
+  await expect(parent.locator('.ctx-submenu')).toBeVisible();
+}
+
 export const getState = (page) => page.evaluate(() => window.__musica.getState());
 export const getHistory = (page) => page.evaluate(() => window.__musica.getHistory());
 export const getTransport = (page) => page.evaluate(() => window.__musica.getTransport());

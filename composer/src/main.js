@@ -10,7 +10,7 @@ import {
   initProjectStatus, markClean, markExtraDirty, restoreSaveState, confirmDiscard, isDirty,
 } from './features/project-status.js';
 import { legacyView } from './model/project.js';
-import { initContextMenu, showContextMenu, hideContextMenu, setItemText } from './context-menu.js';
+import { initContextMenu, showContextMenu, hideContextMenu, setItemText, isContextMenuOpen } from './context-menu.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
@@ -548,7 +548,7 @@ document.addEventListener('keydown', (e) => {
   // Skip while typing in text fields (checkboxes, sliders and buttons keep shortcuts working)
   if (isTextEntry(e.target)) return;
   if (document.querySelector('.dialog-overlay')) return;
-  if (isTrackColorPopoverOpen()) return; // the palette handles its own keys
+  if (isTrackColorPopoverOpen() || isContextMenuOpen()) return; // they handle their own keys
 
   const mod = e.ctrlKey || e.metaKey;
 

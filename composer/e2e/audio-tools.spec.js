@@ -3,7 +3,7 @@
  * The backend is mocked; these check the composer side of each flow.
  */
 import {
-  test, expect, mockApi, dragClipToTimeline, getState, getHistory, trackY, timeX,
+  test, expect, mockApi, dragClipToTimeline, getState, getHistory, trackY, timeX, openSubmenu,
 } from './fixtures.js';
 
 const META = { 'Loops/beat.wav': { bpm: 120, bpmSource: 'beats+loop', key: 'A minor', keyConfidence: 0.8, lufs: -12 } };
@@ -90,7 +90,8 @@ test('match project tempo swaps in the stretched render as one undo step', async
   await page.fill('#input-bpm', '128');
   await page.locator('#input-bpm').dispatchEvent('input');
   await selectAndOpenMenu(page, 1, 0);
-  await page.click('#context-menu .ctx-item:has-text("Match Project Tempo")');
+  await openSubmenu(page, 'tempo');
+  await page.click('#context-menu .ctx-item:not(.ctx-parent):has-text("Match Project Tempo")');
 
   await expect.poll(async () => (await getState(page)).tracks[0].clips[0].filename).toBe('Stretched/Loops/beat_128bpm.wav');
   expect(api.requests.find((r) => r.path === 'stretch').body).toMatchObject({
@@ -112,7 +113,8 @@ test('split to stems adds aligned stem tracks and mutes the source', async ({ pa
   await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
 
   await selectAndOpenMenu(page, 3, 0);
-  await page.click('#context-menu .ctx-item:has-text("Split to Stems")');
+  await openSubmenu(page, 'ai');
+  await page.click('#context-menu .ctx-item:not(.ctx-parent):has-text("Split to Stems")');
   // Only installed presets are offered.
   await expect(page.locator('.dialog-list-item')).toHaveText(['Vocals + instrumental', '4 stems: drums, bass, other, vocals']);
   await page.click('.dialog-list-item:has-text("4 stems")');

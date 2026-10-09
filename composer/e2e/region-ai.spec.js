@@ -1,4 +1,4 @@
-import { test, expect, mockApi, getState, getHistory, trackY, timeX, newProject } from './fixtures.js';
+import { test, expect, mockApi, getState, getHistory, trackY, timeX, newProject, openSubmenu } from './fixtures.js';
 
 const ACE = {
   id: 'ace_step', name: 'ACE-Step 1.5', capabilities: ['add_part', 'extend', 'extract_stem', 'repaint', 'song'],
@@ -46,6 +46,7 @@ async function setup(page, { available = true } = {}) {
 test('regenerate region: repaint job, result on a new track, only the original clip muted, one undo', async ({ page, pageErrors }) => {
   const gen = await setup(page);
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
   const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
   await expect(item).toBeVisible();
   await expect(item).not.toHaveClass(/disabled/);
@@ -80,14 +81,17 @@ test('regenerate region: repaint job, result on a new track, only the original c
 test('AI actions are greyed out with the reason when no generator is available', async ({ page, pageErrors }) => {
   const gen = await setup(page, { available: false });
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
   const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-extend"]');
   await expect(item).toHaveClass(/disabled/);
   await expect(item).toHaveAttribute('title', /not running/);
-  await item.click();
+  await item.click({ force: true }); // aria-disabled: Playwright would wait for it to be enabled
   expect(gen.posts).toHaveLength(0);
 
   // Empty timeline area: the timeline menu offers Full song draft (also greyed out).
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape'); // closes the AI submenu (focus is inside it)
+  await page.keyboard.press('Escape'); // closes the menu
+  await expect(page.locator('#context-menu')).not.toHaveClass(/visible/);
   await page.mouse.click(...(await canvasPoint(page, 1.0, 3)), { button: 'right' });
   await expect(page.locator('#context-menu .ctx-item[data-kind="timeline"][data-action="ai-song"]')).toBeVisible();
 });
@@ -101,6 +105,7 @@ test('a result that finishes after New Project is not placed into the new projec
   const gen = await setup(page);
   gen.done = false;
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
   await page.click('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
   await page.fill('.dialog-input', 'brighter');
   await page.keyboard.press('Enter');
@@ -118,6 +123,7 @@ test('a result that finishes after New Project is not placed into the new projec
 test('a generator that went away during the dialog is reported, not a crash', async ({ page, pageErrors }) => {
   const gen = await setup(page);
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
   await page.click('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
   gen.available = false;                       // ACE-Step stopped while the prompt dialog is open
   await page.fill('.dialog-input', 'brighter');
