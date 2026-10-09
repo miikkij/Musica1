@@ -13,6 +13,12 @@
         <span class="logo">COMPOSER</span>
         <button id="btn-play">&#9654; Play</button>
         <button id="btn-stop">&#9632; Stop</button>
+        <!-- UI chrome: position readout -->
+        <button type="button" id="position-lcd" class="position-lcd" title="Playhead position: click to swap bars.beats.ticks and minutes:seconds" aria-label="Playhead position">
+          <span id="lcd-primary" class="lcd-primary">1.1.000</span>
+          <span id="lcd-secondary" class="lcd-secondary">00:00.000</span>
+        </button>
+        <!-- /UI chrome -->
         <label title="Loop the region set in Select mode (L)"><input type="checkbox" id="chk-loop"> Loop</label>
         <button id="btn-metronome" class="btn-toggle" title="Metronome (M)">&#9833; Click</button>
         <label title="One bar of clicks before playback starts"><input type="checkbox" id="chk-countin"> Count-in</label>
@@ -132,8 +138,10 @@
                 <option value="off">Off</option>
               </select>
             </label>
-            <!-- UI chrome: ruler mode -->
+            <!-- UI chrome: ruler mode, follow playhead, zoom to fit -->
             <button class="toolbar-btn" id="btn-ruler-mode" title="Ruler: bars and beats, or minutes and seconds (click the ruler corner too)">Ruler: Bars</button>
+            <button class="toolbar-btn" id="btn-follow" aria-pressed="false" title="Follow the playhead: scroll the timeline while playing">Follow</button>
+            <button class="toolbar-btn" id="btn-zoom-fit" title="Zoom to fit the whole arrangement (F)">Fit</button>
             <!-- /UI chrome -->
             <span class="toolbar-label">Zoom:</span>
             <button class="toolbar-btn" id="btn-zoom-out">-</button>

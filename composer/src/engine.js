@@ -15,6 +15,7 @@ import { planGroupMove, clipsInRect } from './model/selection.js';
 import { copyClips, pastePlan } from './model/clipboard.js';
 import { displayName } from './model/clipname.js';
 import { rulerTicks, isRulerMode } from './model/ruler.js';
+import { clampZoom, fitZoom, followScrollX } from './model/view.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
@@ -51,6 +52,7 @@ let hoveredEdge = null;             // { clipId, edge: 'start' | 'end' } under t
 let hoveredClipId = null;           // clip under the pointer in Move mode (shows its fade handles)
 let hoveredFade = null;             // { clipId, which: 'in' | 'out' } fade handle under the pointer
 let rulerMode = 'bars'; // 'bars' | 'time' (view pref)
+let followPlayhead = false; // auto-scroll while playing (view pref)
 let onMarkerDblClick = null;
 let onRulerModeChange = null;
 let onTrackColorClick = null; // fn(track, clientX, clientY): open the colour palette
@@ -279,13 +281,24 @@ export function clearAutomationSelection() {
 }
 
 export function zoomIn() {
-  pixelsPerSecond = Math.min(400, pixelsPerSecond * 1.3);
+  pixelsPerSecond = clampZoom(pixelsPerSecond * 1.3);
   requestDraw();
 }
 export function zoomOut() {
-  pixelsPerSecond = Math.max(10, pixelsPerSecond / 1.3);
+  pixelsPerSecond = clampZoom(pixelsPerSecond / 1.3);
   requestDraw();
 }
+
+/** Zoom so the whole arrangement fits the visible width, scrolled to the start. */
+export function zoomToFit() {
+  const viewW = getCanvasWidth() - TRACK_HEADER_WIDTH - VSCROLL_WIDTH - 16;
+  pixelsPerSecond = fitZoom(contentEnd(doc.tracks), Math.max(50, viewW));
+  scrollX = 0;
+  requestDraw();
+}
+
+export function setFollowPlayhead(on) { followPlayhead = !!on; requestOverlay(); }
+export function getFollowPlayhead() { return followPlayhead; }
 
 export function getPixelsPerSecond() { return pixelsPerSecond; }
 export function setPixelsPerSecond(pps) { pixelsPerSecond = pps; requestDraw(); }
@@ -507,6 +520,18 @@ function drawOverlay(force = false) {
   }
   // Listeners throttle themselves (≤ 30 fps), so a request is always honoured.
   if (meters) paintMeters(displayH);
+  // Follow playhead: page the view when the playhead leaves it.
+  if (followPlayhead && player.isPlaying() && !dragState) {
+    const next = followScrollX({
+      playhead: player.getPlayhead(), pixelsPerSecond, scrollX,
+      viewWidth: displayW - TRACK_HEADER_WIDTH - VSCROLL_WIDTH,
+    });
+    if (next != null && Math.abs(next - scrollX) > 0.5) {
+      scrollX = next;
+      draw(); // repaints the overlay too
+      return;
+    }
+  }
   // Playhead layer: everything right of the headers.
   octx.clearRect(TRACK_HEADER_WIDTH, 0, displayW - TRACK_HEADER_WIDTH, displayH);
   octx.clearRect(0, 0, TRACK_HEADER_WIDTH, RULER_HEIGHT);

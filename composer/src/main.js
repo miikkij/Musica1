@@ -15,6 +15,7 @@ import { initAudioTools, refreshClipBadges } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
 import { initMeters, meterState } from './features/meters.js';
+import { initPositionDisplay, getPositionPrimary } from './features/position.js';
 import {
   promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
 } from './features/markers.js';
@@ -60,6 +61,9 @@ import {
   setOnRulerModeChange,
   setOnMarkerDblClick,
   setOnTrackColorClick,
+  zoomToFit,
+  setFollowPlayhead,
+  getFollowPlayhead,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
@@ -117,6 +121,8 @@ function viewPrefs() {
     countIn: player.isCountInOn(),
     snap: getSnapDivision(),
     rulerMode: getRulerMode(),
+    follow: getFollowPlayhead(),
+    lcd: getPositionPrimary(),
   };
 }
 
@@ -299,6 +305,18 @@ if (saved) {
 
 initMinimap(playlistContainer);
 initMeters();
+initPositionDisplay({ primary: savedView.lcd, onChange: () => autoSave() });
+
+// Follow playhead (view pref) and zoom to fit (F)
+const followBtn = document.getElementById('btn-follow');
+function setFollow(on) {
+  setFollowPlayhead(on);
+  followBtn.classList.toggle('active', on);
+  followBtn.setAttribute('aria-pressed', String(on));
+}
+setFollow(!!savedView.follow);
+followBtn.addEventListener('click', () => { setFollow(!getFollowPlayhead()); autoSave(); });
+document.getElementById('btn-zoom-fit').addEventListener('click', () => zoomToFit());
 
 // Toolbar
 initToolbar({
@@ -579,6 +597,12 @@ document.addEventListener('keydown', (e) => {
       zoomIn(); break;
     case '-':
       zoomOut(); break;
+
+    // F = zoom to fit the arrangement
+    case 'f':
+    case 'F':
+      if (!mod) zoomToFit();
+      break;
 
     // D = duplicate the selected clip(s), placed right after the group
     case 'd':
