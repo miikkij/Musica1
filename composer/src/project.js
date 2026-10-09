@@ -1,4 +1,7 @@
-import { saveProject, loadProject, listProjects, exportMix } from './api.js';
+import { saveProject, loadProject, listProjects } from './api.js';
+import { openExportDialog } from './features/export-dialog.js';
+import { contentEnd } from './model/loop.js';
+import { barDuration } from './model/timebase.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
 import { isValidProjectName } from './model/savestate.js';
 import { getGenOpts, loadGenOpts, resetGenOpts } from './sidebar.js';
@@ -109,7 +112,7 @@ export function resetProject(projectState) {
 export async function saveProjectUI(projectState, { saveAs = false } = {}) {
   let name = projectName;
   if (saveAs || !name) {
-    const answer = await dialogPrompt(saveAs ? 'Save project as:' : 'Save project as:', projectName || 'my-project');
+    const answer = await dialogPrompt('Save project as:', projectName || 'my-project');
     if (!answer || !answer.trim()) return false;
     name = answer.trim();
   }
@@ -169,53 +172,21 @@ export async function loadProjectUI(projectState) {
 }
 
 /**
- * Ask user for format, POST the project to /api/export, trigger download.
+ * The export dialog (format, loudness, range, file name), then POST /api/export.
  */
 export async function exportMixUI(projectState) {
   const project = buildProject(projectState);
   if (project.tracks.length === 0) {
     toast('No tracks to export. Add clips to the timeline first.', 'warning');
-    return;
+    return false;
   }
-
-  const format = await dialogSelect('Export format:', ['MP3 (smaller, shareable)', 'WAV (lossless, larger)']);
-  if (!format) return;
-  const fmt = format.startsWith('MP3') ? 'mp3' : 'wav';
-
-  const LOUDNESS = [
-    { label: 'Off: keep the mix level', target: null },
-    { label: '-14 LUFS: streaming (Spotify, YouTube)', target: -14 },
-    { label: '-16 LUFS: quieter streaming, podcasts', target: -16 },
-    { label: '-9 LUFS: club / loud master', target: -9 },
-  ];
-  const loudChoice = await dialogSelect('Loudness (true peak limited to -1 dBTP):', LOUDNESS.map(l => l.label));
-  if (!loudChoice) return;
-  const targetLufs = LOUDNESS.find(l => l.label === loudChoice)?.target ?? null;
-
-  const btn = document.getElementById('btn-export');
-  const origText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = 'Exporting...';
-
-  try {
-    const blob = await exportMix(project, fmt, { targetLufs });
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mix-${Date.now()}.${fmt}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    const level = [blob.lufs != null ? `${blob.lufs.toFixed(1)} LUFS` : null,
-      blob.truePeak != null ? `${blob.truePeak.toFixed(1)} dBTP` : null].filter(Boolean).join(' · ');
-    toast(`Mix exported as ${fmt.toUpperCase()}${level ? ` (${level})` : ''}`, 'success', 6000);
-    if (blob.warning) toast(blob.warning, 'warning', 10000);
-  } catch (err) {
-    toast(`Export failed: ${err.message}`, 'error');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = origText;
-  }
+  const state = getState();
+  return openExportDialog({
+    project,
+    name: projectName,
+    end: contentEnd(state.tracks),
+    loopRegion: state.loopRegion,
+    markers: state.markers,
+    minLength: barDuration(state.bpm, state.timeSignature),
+  });
 }

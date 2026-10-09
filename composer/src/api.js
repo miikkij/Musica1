@@ -4,6 +4,7 @@
  */
 
 import { formatApiError } from './model/apierror.js';
+import { exportParams } from './model/exportopts.js';
 
 const BASE = '/api';
 
@@ -99,15 +100,12 @@ export async function listProjects() {
  * POST /api/export — mix down all tracks to an audio blob
  * @param {Object} project — full project state
  * @param {string} format — 'wav' or 'mp3'
- * @param {{targetLufs?: number|null, truePeakLimitDb?: number}} [opts] — loudness target (null = off)
+ * @param {{targetLufs?: number|null, start?: number|null, end?: number|null}} [opts] — loudness
+ *   target (null = off, true peak limited to -1 dBTP) and an optional time range in seconds
  * @returns {Promise<Blob>} blob with .warning, .lufs, .truePeak (numbers or null)
  */
-export async function exportMix(project, format = 'wav', { targetLufs = null, truePeakLimitDb = -1 } = {}) {
-  const params = new URLSearchParams({ format });
-  if (targetLufs != null) {
-    params.set('target_lufs', String(targetLufs));
-    params.set('true_peak_limit_db', String(truePeakLimitDb));
-  }
+export async function exportMix(project, format = 'wav', { targetLufs = null, start = null, end = null } = {}) {
+  const params = new URLSearchParams(exportParams({ format, targetLufs, start, end }));
   const res = await fetch(`${BASE}/export?${params}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

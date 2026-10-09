@@ -153,8 +153,9 @@ test('export asks for a loudness target and shows the measured LUFS', async ({ p
   await dragClipToTimeline(page, 'Loops/beat.wav', timeX(0.2), trackY(0));
   await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
   await page.click('#btn-export');
-  await page.click('.dialog-list-item:has-text("WAV")');
-  await page.click('.dialog-list-item:has-text("-14 LUFS")');
+  await page.check('#export-fmt-wav');
+  await page.selectOption('#export-loudness', '1'); // -14 LUFS
+  await page.click('.export-dialog .dialog-ok');
   await expect(page.locator('.toast-success', { hasText: 'Mix exported as WAV (-14.1 LUFS · -1.0 dBTP)' })).toBeVisible();
   expect(exportUrl.searchParams.get('target_lufs')).toBe('-14');
   expect(exportUrl.searchParams.get('true_peak_limit_db')).toBe('-1');

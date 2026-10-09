@@ -1,0 +1,164 @@
+/**
+ * Export dialog: one modal for format, loudness target, range (whole song, loop region or a
+ * marker section) and file name, then a progress state and a result line with the measured
+ * loudness and true peak. Enter exports, Escape / Cancel closes. Options: model/exportopts.js.
+ */
+import { exportMix } from '../api.js';
+import { toast, trapFocus } from '../toast.js';
+import { exportRanges, exportFileName, LOUDNESS_TARGETS } from '../model/exportopts.js';
+
+const PREFS_KEY = 'composer_export';
+
+function readPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
+}
+
+function savePrefs(p) {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* storage blocked */ }
+}
+
+function el(tag, props = {}, children = []) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) e.appendChild(c);
+  return e;
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+let open = false;
+
+/**
+ * @param {{project: object, name: string, end: number, loopRegion: object|null, markers: object[], minLength: number}} opts
+ * @returns {Promise<boolean>} resolves when the dialog closes (true if a file was exported)
+ */
+export function openExportDialog({ project, name, end, loopRegion, markers, minLength }) {
+  if (open) return Promise.resolve(false);
+  open = true;
+  const prefs = readPrefs();
+  const ranges = exportRanges({ end, loopRegion, markers, minLength });
+
+  return new Promise((resolve) => {
+    let exported = false;
+    let busy = false;
+
+    const fmtGroup = el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Format' });
+    for (const [value, label] of [['wav', 'WAV (lossless)'], ['mp3', 'MP3 (smaller)']]) {
+      const input = el('input', { type: 'radio', name: 'export-format', value, id: `export-fmt-${value}` });
+      input.checked = (prefs.format || 'wav') === value;
+      fmtGroup.appendChild(el('label', { class: 'seg-item', for: `export-fmt-${value}` }, [input, el('span', { text: label })]));
+    }
+
+    const loud = el('select', { id: 'export-loudness' });
+    LOUDNESS_TARGETS.forEach((t, i) => loud.appendChild(el('option', { value: String(i), text: t.label })));
+    const loudIndex = LOUDNESS_TARGETS.findIndex(t => t.value === (prefs.targetLufs ?? null));
+    loud.value = String(Math.max(0, loudIndex));
+
+    const range = el('select', { id: 'export-range' });
+    for (const r of ranges) range.appendChild(el('option', { value: r.id, text: r.label }));
+
+    const fileInput = el('input', { type: 'text', id: 'export-name', class: 'dialog-input', spellcheck: false });
+    fileInput.value = name || 'mix';
+    const extLabel = el('span', { class: 'export-ext' });
+    const format = () => fmtGroup.querySelector('input:checked')?.value || 'wav';
+    const syncExt = () => { extLabel.textContent = `.${format()}`; };
+    syncExt();
+    fmtGroup.addEventListener('change', syncExt);
+
+    const row = (label, control, forId) => el('div', { class: 'export-row' }, [
+      el('label', { class: 'export-label', text: label, ...(forId ? { for: forId } : {}) }), control,
+    ]);
+
+    const status = el('div', { class: 'export-status', role: 'status', 'aria-live': 'polite' });
+    const progress = el('div', { class: 'export-progress', hidden: true }, [el('div', { class: 'export-progress-bar' })]);
+    const cancelBtn = el('button', { type: 'button', class: 'dialog-btn dialog-cancel', text: 'Cancel' });
+    const okBtn = el('button', { type: 'submit', class: 'dialog-btn dialog-ok', text: 'Export' });
+
+    const form = el('form', { class: 'export-form', novalidate: true }, [
+      row('Format', fmtGroup),
+      row('Loudness', loud, 'export-loudness'),
+      el('div', { class: 'export-hint', text: 'With a target the mix is gained to it and true-peak limited to -1 dBTP.' }),
+      row('Range', range, 'export-range'),
+      row('File name', el('div', { class: 'export-file' }, [fileInput, extLabel]), 'export-name'),
+      progress,
+      status,
+      el('div', { class: 'dialog-buttons' }, [cancelBtn, okBtn]),
+    ]);
+
+    const dialog = el('div', {
+      class: 'dialog-box export-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'export-title',
+    }, [el('div', { class: 'dialog-title', id: 'export-title', text: 'Export mix' }), form]);
+    const overlay = el('div', { class: 'dialog-overlay' }, [dialog]);
+    document.body.appendChild(overlay);
+    const releaseFocus = trapFocus(dialog);
+    okBtn.focus();
+
+    function close() {
+      if (busy) return;
+      overlay.remove();
+      releaseFocus();
+      open = false;
+      resolve(exported);
+    }
+
+    function setBusy(on) {
+      busy = on;
+      for (const c of form.querySelectorAll('input, select')) c.disabled = on;
+      okBtn.disabled = on;
+      cancelBtn.disabled = on;
+      progress.hidden = !on;
+    }
+
+    async function run() {
+      if (busy) return;
+      const fmt = format();
+      const target = LOUDNESS_TARGETS[Number(loud.value)]?.value ?? null;
+      const r = ranges.find(x => x.id === range.value) || ranges[0];
+      const fileName = exportFileName(fileInput.value, fmt);
+      savePrefs({ format: fmt, targetLufs: target });
+      status.className = 'export-status';
+      status.textContent = `Exporting ${fileName}...`;
+      setBusy(true);
+      try {
+        const blob = await exportMix(project, fmt, { targetLufs: target, start: r.start, end: r.end });
+        download(blob, fileName);
+        exported = true;
+        const level = [blob.lufs != null ? `${blob.lufs.toFixed(1)} LUFS` : null,
+          blob.truePeak != null ? `peak ${blob.truePeak.toFixed(1)} dBTP` : null].filter(Boolean).join(' · ');
+        status.className = 'export-status ok';
+        status.textContent = `Exported ${fileName}${level ? `: ${level}` : ''}`;
+        if (blob.warning) {
+          status.appendChild(el('div', { class: 'export-warning', text: blob.warning }));
+        }
+        toast(`Mix exported as ${fmt.toUpperCase()}${level ? ` (${level.replace('peak ', '')})` : ''}`, 'success', 6000);
+        okBtn.textContent = 'Export again';
+        cancelBtn.textContent = 'Close';
+      } catch (err) {
+        status.className = 'export-status error';
+        status.textContent = `Export failed: ${err.message}`;
+      } finally {
+        setBusy(false);
+        (exported ? cancelBtn : okBtn).focus();
+      }
+    }
+
+    form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+    cancelBtn.addEventListener('click', close);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+  });
+}

@@ -172,3 +172,119 @@
   color: var(--text-muted, #a3a8b8);
   white-space: nowrap;
 }
+
+/* ── Export dialog (features/export-dialog.js) ────────────────────────────── */
+.export-dialog {
+  width: min(520px, 92vw);
+}
+
+.export-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.export-label {
+  color: var(--text-muted, #a3a8b8);
+  font-size: 12px;
+}
+
+.export-row select {
+  width: 100%;
+  padding: 5px 6px;
+}
+
+.export-hint {
+  margin: -4px 0 10px 106px;
+  font-size: 11px;
+  color: var(--text-muted, #a3a8b8);
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  width: max-content;
+}
+
+.seg-item {
+  position: relative;
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.seg-item input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  cursor: pointer;
+}
+
+.seg-item:has(input:checked) {
+  background: var(--accent3);
+  color: #fff;
+}
+
+.seg-item:has(input:focus-visible) {
+  outline: 2px solid var(--focus, #4dabf7);
+  outline-offset: -2px;
+}
+
+.export-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.export-dialog .export-file .dialog-input {
+  margin-bottom: 0;
+  flex: 1;
+}
+
+.export-ext {
+  color: var(--text-muted, #a3a8b8);
+  font-size: 12px;
+}
+
+.export-progress {
+  height: 4px;
+  background: var(--input-bg);
+  border-radius: 2px;
+  overflow: hidden;
+  margin: 4px 0 8px;
+}
+
+.export-progress[hidden] {
+  display: none;
+}
+
+.export-progress-bar {
+  height: 100%;
+  width: 40%;
+  background: var(--accent);
+  animation: export-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes export-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+.export-status {
+  min-height: 18px;
+  font-size: 12px;
+  margin-bottom: 10px;
+  color: var(--text-muted, #a3a8b8);
+}
+
+.export-status.ok { color: var(--text-ok, #5fd39a); }
+.export-status.error { color: var(--text-danger, #ff7a8f); }
+
+.export-warning {
+  margin-top: 4px;
+  color: #fab005;
+}

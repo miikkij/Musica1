@@ -5,6 +5,42 @@
 
 let container = null;
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), '
+  + 'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keep Tab / Shift+Tab inside `container` (a dialog) and give focus back to whatever had
+ * it before when the returned release function runs. The listener is on the container,
+ * so it disappears with it.
+ */
+export function trapFocus(container) {
+  const previous = document.activeElement;
+  function onKey(e) {
+    if (e.key !== 'Tab') return;
+    const items = [...container.querySelectorAll(FOCUSABLE)].filter(el => el.offsetParent !== null || el === document.activeElement);
+    if (!items.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  container.addEventListener('keydown', onKey);
+  return () => {
+    container.removeEventListener('keydown', onKey);
+    if (previous && previous.isConnected && typeof previous.focus === 'function' && previous !== document.body) {
+      previous.focus();
+    }
+  };
+}
+
 function ensureContainer() {
   if (container) return container;
   container = document.createElement('div');
