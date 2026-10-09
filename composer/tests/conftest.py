@@ -41,3 +41,34 @@ def tmp_projects(tmp_path, monkeypatch):
 def client(tmp_generations, tmp_projects):
     from composer.server.app import app
     return TestClient(app)
+
+
+# ── Session 3: audio tools ──────────────────────────────────────────────────
+
+def pytest_addoption(parser):
+    parser.addoption("--run-slow", action="store_true", default=False,
+                     help="run @pytest.mark.slow tests (real ML models, downloads, GPU)")
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--run-slow"):
+        return
+    skip = pytest.mark.skip(reason="slow: needs real models (use --run-slow)")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def isolated_audio_tools(tmp_path, monkeypatch, request):
+    """Keep caches in tmp, no background analysis, and no model downloads unless slow."""
+    import composer.server.config as config_module
+    from composer.server.services import analysis
+
+    monkeypatch.setattr(config_module, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(config_module, "AUTO_ANALYZE", False)
+    if "slow" not in request.keywords:
+        monkeypatch.setattr(analysis, "PREFER_BEAT_THIS", False)
+    analysis._reset_for_tests()
+    yield
+    analysis._reset_for_tests()

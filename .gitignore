@@ -178,3 +178,6 @@ venv_upstream_style/
 
 projects/
 
+
+# Musica1 analysis / peaks caches (Session 3)
+.musica1_cache/

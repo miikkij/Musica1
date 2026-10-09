@@ -15,6 +15,7 @@ from composer.server.routes.generate import router as generate_router  # noqa: E
 from composer.server.routes.loop import router as loop_router  # noqa: E402
 from composer.server.routes.events import router as events_router  # noqa: E402
 from composer.server.routes.jobs import router as jobs_router  # noqa: E402
+from composer.server.routes.analyze import router as analyze_router  # noqa: E402
 app.include_router(clips_router)
 app.include_router(bpm_router)
 app.include_router(project_router)
@@ -24,6 +25,11 @@ app.include_router(generate_router)
 app.include_router(loop_router)
 app.include_router(events_router)
 app.include_router(jobs_router)
+app.include_router(analyze_router)
+
+# Analyse clips announced via events (clip_added / clips_changed) in the background.
+from composer.server.services.analysis import install_listener as _install_analysis_listener  # noqa: E402
+_install_analysis_listener()
 
 # Gradio's "Send to Composer" button posts from port 7860; browsers may open it
 # as either localhost or 127.0.0.1, which are different origins.

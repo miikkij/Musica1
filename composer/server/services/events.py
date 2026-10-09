@@ -17,6 +17,7 @@ QUEUE_SIZE = 100
 
 _lock = threading.Lock()
 _subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
+_listeners: list = []
 
 
 def _put(queue: asyncio.Queue, event: dict) -> None:
@@ -28,12 +29,31 @@ def _put(queue: asyncio.Queue, event: dict) -> None:
     queue.put_nowait(event)
 
 
+def add_listener(fn) -> None:
+    """Call ``fn(event)`` synchronously for every published event (in-process hooks,
+    e.g. background analysis of new clips). ``fn`` must be quick and must not raise."""
+    with _lock:
+        _listeners.append(fn)
+
+
+def remove_listener(fn) -> None:
+    with _lock:
+        if fn in _listeners:
+            _listeners.remove(fn)
+
+
 def publish(event: dict) -> None:
     """Deliver ``event`` to every current subscriber."""
     if "type" not in event:
         raise ValueError("event needs a 'type'")
     with _lock:
         subscribers = list(_subscribers)
+        listeners = list(_listeners)
+    for fn in listeners:
+        try:
+            fn(event)
+        except Exception:  # a broken hook must not break publishers
+            pass
     for loop, queue in subscribers:
         try:
             loop.call_soon_threadsafe(_put, queue, event)

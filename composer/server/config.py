@@ -58,3 +58,15 @@ ACE_STEP_API_KEY = os.environ.get("MUSICA1_ACE_STEP_API_KEY") or config.get("ace
 ACE_STEP_BASE_MODEL = config.get("ace_step_base_model") or "acestep-v15-base"
 
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+
+# ── Audio tools (Session 3) ─────────────────────────────────────────────────
+# Analysis/peaks caches (gitignored). Models for stem separation live under models/.
+CACHE_DIR = _resolve_dir(os.environ.get("MUSICA1_CACHE_DIR") or config.get("cache_directory", ".musica1_cache"))
+SEPARATOR_MODELS_DIR = _resolve_dir(config.get("separator_models_directory", "models/separator"))
+# auto | cuda | cpu: where beat tracking and stem separation run.
+AUDIO_ML_DEVICE = (os.environ.get("MUSICA1_AUDIO_ML_DEVICE") or config.get("audio_ml_device") or "auto").lower()
+# Analyse new and listed clips in the background (BPM/key badges).
+AUTO_ANALYZE = str(os.environ.get("MUSICA1_AUTO_ANALYZE", config.get("auto_analyze", "1"))).lower() not in ("0", "false", "no", "off")
+# Optional external audio-separator CLI (isolated install, e.g. `uv tool install "audio-separator[gpu]"`)
+# used for the BS-RoFormer vocal preset. Empty = look for `audio-separator` on PATH.
+AUDIO_SEPARATOR_CMD = os.environ.get("MUSICA1_AUDIO_SEPARATOR_CMD") or config.get("audio_separator_cmd") or ""

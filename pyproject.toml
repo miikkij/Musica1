@@ -64,13 +64,22 @@ dependencies = [
     "httpx>=0.27",
     "soundfile>=0.10",
     "numpy<2",
+    "pyloudnorm>=0.1.1",  # LUFS on export and in clip analysis (already pulled in by descript-audiotools)
 ]
 
 [project.optional-dependencies]
 # Heavy ML extras (contract 5): imported lazily; endpoints return 501 when missing.
-# Session 3 fills audio-ml (audio-separator, beat-this, python-stretch, ...),
-# Session 4 fills gen-extra (ACE-Step client, Stable Audio 3, ...).
-audio-ml = []
+# Session 3 fills audio-ml, Session 4 fills gen-extra (ACE-Step client, Stable Audio 3, ...).
+# audio-separator is NOT here: every release with Roformer models needs scipy>=1.13
+# (upstream pins scipy==1.8.1) and onnx needs protobuf>=3.20 (descript-audiotools pins
+# <3.20). Install it isolated instead: `uv tool install "audio-separator[gpu]"`.
+audio-ml = [
+    "beat-this>=1.1",        # MIT: beats, downbeats, tempo
+    "python-stretch>=0.3.1", # MIT (Signalsmith Stretch): time-stretch / transpose
+    # MIT: stem separation (htdemucs_ft, htdemucs_6s). 4.1 is the maintained fork release;
+    # >=4.0.1 lets Intel macOS (where 4.1 caps torch<2.3) resolve to the old release.
+    "demucs>=4.0.1",
+]
 gen-extra = []
 
 [dependency-groups]
@@ -103,4 +112,7 @@ torchvision = [{ index = "pytorch-cu121", marker = "sys_platform == 'win32' or s
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["composer/tests"]
-markers = ["perf: timing-sensitive performance checks"]
+markers = [
+    "perf: timing-sensitive performance checks",
+    "slow: real ML models / downloads / GPU; skipped unless --run-slow",
+]

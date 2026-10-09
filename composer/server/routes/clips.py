@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from composer.server.services import events
+from composer.server.services import analysis, events
 from composer.server.services.library import clip_info, find_generated, list_clips
 from composer.server.services.paths import safe_join
 
@@ -15,8 +15,9 @@ router = APIRouter(prefix="/api/clips", tags=["clips"])
 
 @router.get("")
 def get_clips():
-    """All audio clips under the generations root, recursively (contract 1)."""
-    return list_clips(_config.GENERATIONS_DIR)
+    """All audio clips under the generations root, recursively (contract 1).
+    ``meta`` carries cached analysis (bpm, key, keyConfidence, lufs) or ``{}``."""
+    return analysis.with_meta(list_clips(_config.GENERATIONS_DIR), _config.GENERATIONS_DIR)
 
 
 @router.get("/{path:path}")
