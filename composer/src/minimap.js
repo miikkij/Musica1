@@ -132,7 +132,7 @@ export function renderMinimap() {
       const x2 = (clipEnd / totalDur) * displayW;
 
       ctx.fillStyle = color;
-      ctx.globalAlpha = track.muted ? 0.2 : 0.7;
+      ctx.globalAlpha = track.mute ? 0.2 : 0.7;
       ctx.fillRect(x1, y, Math.max(2, x2 - x1), trackH);
     }
   }

@@ -1,17 +1,104 @@
 import { saveProject, loadProject, listProjects, exportMix } from './api.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
 import { getGenOpts, setGenOpts } from './sidebar.js';
+import { serializeProject, deserializeProject } from './model/project.js';
+import { getState, restoreState, clearProject } from './engine.js';
+
+/** Project-level keys the engine doesn't own (kept from the loaded file). */
+let docExtras = {};
+let projectName = '';
+let applying = false;
+
+/** Keys main.js keeps in projectState and stores as top-level extras in the file. */
+const STATE_EXTRAS = ['keyNote', 'keyScale', 'targetLength'];
+
+/** True while a project is being applied; autosave must not run then. */
+export function isApplyingProject() {
+  return applying;
+}
+
+/** Current project as v2 JSON. */
+export function buildProject(projectState) {
+  const extras = { ...docExtras };
+  for (const k of STATE_EXTRAS) extras[k] = projectState[k] ?? null;
+  return serializeProject({
+    ...getState(),
+    name: projectName,
+    generationOpts: getGenOpts(),
+    extras,
+  });
+}
+
+/** Push projectState values into the transport inputs. */
+export function syncTransportInputs(projectState) {
+  const set = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
+  set('input-bpm', projectState.bpm);
+  set('select-key-note', projectState.keyNote);
+  set('select-key-scale', projectState.keyScale);
+  set('input-master-vol', projectState.masterVolume);
+  const len = document.getElementById('input-length');
+  if (len) {
+    len.value = projectState.targetLength
+      ? `${Math.floor(projectState.targetLength / 60)}:${String(projectState.targetLength % 60).padStart(2, '0')}`
+      : 'auto';
+  }
+  const ts = document.getElementById('select-time-sig');
+  if (ts) ts.value = getState().timeSignature.join('/');
+}
 
 /**
- * Prompt user for a project name, then POST to /api/project/{name}.
+ * Load any supported project shape (v2, v1 file, v1 autosave) into the app.
+ * Missing audio files are kept as placeholders and reported once.
+ * @returns {Promise<{missing: string[]}>}
+ */
+export async function applyProject(json, projectState, { label = 'Project' } = {}) {
+  const doc = deserializeProject(json);
+  applying = true;
+  try {
+    projectName = doc.name || '';
+    docExtras = { ...doc.extras };
+    for (const k of STATE_EXTRAS) delete docExtras[k];
+
+    projectState.bpm = doc.bpm;
+    projectState.masterVolume = doc.masterVolume;
+    projectState.keyNote = doc.extras.keyNote ?? projectState.keyNote ?? 'C';
+    projectState.keyScale = doc.extras.keyScale ?? projectState.keyScale ?? 'minor';
+    projectState.targetLength = doc.extras.targetLength ?? null;
+    if (doc.generationOpts && Object.keys(doc.generationOpts).length) setGenOpts(doc.generationOpts);
+
+    const { missing } = await restoreState(doc);
+    syncTransportInputs(projectState);
+    if (missing.length) {
+      const list = missing.slice(0, 5).join(', ') + (missing.length > 5 ? `, +${missing.length - 5} more` : '');
+      toast(`${label}: ${missing.length} missing audio file(s) kept as placeholders: ${list}`, 'warning', 10000);
+    }
+    return { missing };
+  } finally {
+    applying = false;
+  }
+}
+
+/** Reset to an empty project (also clears the decoded audio cache). */
+export function resetProject(projectState) {
+  projectName = '';
+  docExtras = {};
+  Object.assign(projectState, { bpm: 120, keyNote: 'C', keyScale: 'minor', masterVolume: 1, targetLength: null });
+  clearProject();
+  setGenOpts({});
+  syncTransportInputs(projectState);
+}
+
+/**
+ * Prompt user for a project name, then PUT /api/project/{name}.
  */
 export async function saveProjectUI(projectState) {
-  const name = await dialogPrompt('Save project as:', 'my-project');
+  const name = await dialogPrompt('Save project as:', projectName || 'my-project');
   if (!name || !name.trim()) return;
 
   try {
-    await saveProject(name.trim(), { ...projectState, generationOpts: getGenOpts() });
-    toast(`Project "${name.trim()}" saved.`, 'success');
+    projectName = name.trim();
+    await saveProject(projectName, buildProject(projectState));
+    toast(`Project "${projectName}" saved.`, 'success');
   } catch (err) {
     toast(`Failed to save project: ${err.message}`, 'error');
   }
@@ -19,6 +106,7 @@ export async function saveProjectUI(projectState) {
 
 /**
  * List projects, let user choose one, load it.
+ * @returns {Promise<boolean>} true when a project was loaded
  */
 export async function loadProjectUI(projectState) {
   let projects;
@@ -26,58 +114,36 @@ export async function loadProjectUI(projectState) {
     projects = await listProjects();
   } catch (err) {
     toast(`Failed to list projects: ${err.message}`, 'error');
-    return;
+    return false;
   }
 
   if (!projects || projects.length === 0) {
     toast('No saved projects found.', 'warning');
-    return;
+    return false;
   }
 
   const selected = await dialogSelect('Load project:', projects);
-  if (!selected) return;
+  if (!selected) return false;
 
   let loaded;
   try {
     loaded = await loadProject(selected);
   } catch (err) {
     toast(`Failed to load "${selected}": ${err.message}`, 'error');
-    return;
+    return false;
   }
 
-  // Sync project state
-  if (loaded.bpm != null) projectState.bpm = loaded.bpm;
-  if (loaded.keyNote != null) projectState.keyNote = loaded.keyNote;
-  if (loaded.keyScale != null) projectState.keyScale = loaded.keyScale;
-  if (loaded.masterVolume != null) projectState.masterVolume = loaded.masterVolume;
-  if (Array.isArray(loaded.tracks)) projectState.tracks = loaded.tracks;
-
-  // Sync DOM inputs
-  const bpmInput = document.getElementById('input-bpm');
-  if (bpmInput && projectState.bpm) bpmInput.value = projectState.bpm;
-
-  const keyNote = document.getElementById('select-key-note');
-  if (keyNote && projectState.keyNote) keyNote.value = projectState.keyNote;
-
-  const keyScale = document.getElementById('select-key-scale');
-  if (keyScale && projectState.keyScale) keyScale.value = projectState.keyScale;
-
-  const masterVol = document.getElementById('input-master-vol');
-  if (masterVol && projectState.masterVolume != null) masterVol.value = projectState.masterVolume;
-
-  // Restore generation options if present
-  if (loaded.generationOpts) {
-    setGenOpts(loaded.generationOpts);
-  }
-
+  await applyProject({ ...loaded, name: loaded.name || selected }, projectState, { label: `"${selected}"` });
   toast(`Project "${selected}" loaded.`, 'success');
+  return true;
 }
 
 /**
- * Ask user for format, POST engine state to /api/export, trigger download.
+ * Ask user for format, POST the project to /api/export, trigger download.
  */
-export async function exportMixUI(projectState, engineState) {
-  if (!engineState?.tracks || engineState.tracks.length === 0) {
+export async function exportMixUI(projectState) {
+  const project = buildProject(projectState);
+  if (project.tracks.length === 0) {
     toast('No tracks to export. Add clips to the timeline first.', 'warning');
     return;
   }
@@ -92,8 +158,7 @@ export async function exportMixUI(projectState, engineState) {
   btn.textContent = 'Exporting...';
 
   try {
-    const payload = { ...engineState, bpm: projectState.bpm };
-    const blob = await exportMix(payload, fmt);
+    const blob = await exportMix(project, fmt);
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

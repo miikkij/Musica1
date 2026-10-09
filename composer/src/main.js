@@ -1,7 +1,11 @@
 import './style.css';
-import { refreshClipLibrary, initGeneratePanel, getGenOpts, setGenOpts, cycleClipSort } from './sidebar.js';
+import { refreshClipLibrary, initGeneratePanel, cycleClipSort } from './sidebar.js';
 import { initToolbar, setMode as setToolbarMode } from './toolbar.js';
-import { saveProjectUI, loadProjectUI, exportMixUI } from './project.js';
+import {
+  saveProjectUI, loadProjectUI, exportMixUI, buildProject, applyProject, resetProject,
+  syncTransportInputs, isApplyingProject,
+} from './project.js';
+import { legacyView } from './model/project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
 import { initMinimap } from './minimap.js';
 import { toast, dialogInfo, dialogSelect } from './toast.js';
@@ -27,45 +31,48 @@ import {
   play,
   stopPlayback,
   seek,
-  getState,
-  restoreState,
+  isRestoring,
+  getPixelsPerSecond,
+  setPixelsPerSecond,
   deleteSelectedAutomationPoint,
   clearAutomationSelection,
 } from './engine.js';
 
 console.log('Composer app loaded');
 
-const STORAGE_KEY = 'composer_autosave';
+const STORAGE_KEY = 'composer_autosave';   // project v2 JSON (older autosaves are migrated on load)
+const VIEW_KEY = 'composer_view';          // zoom; view state is not part of the project
 
-function loadSavedState() {
+function readJson(key) {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw);
   } catch (e) {
-    console.warn('Failed to load saved state:', e);
+    console.warn(`Failed to read ${key}:`, e);
   }
   return null;
 }
 
-const saved = loadSavedState();
+const saved = readJson(STORAGE_KEY);
+const savedView = { ...legacyView(saved), ...(readJson(VIEW_KEY) || {}) };
 
 const projectState = {
-  bpm: saved?.bpm ?? 120,
-  keyNote: saved?.keyNote ?? 'C',
-  keyScale: saved?.keyScale ?? 'minor',
-  masterVolume: saved?.masterVolume ?? 1,
-  targetLength: saved?.targetLength ?? null,
+  bpm: 120,
+  keyNote: 'C',
+  keyScale: 'minor',
+  masterVolume: 1,
+  targetLength: null,
 };
 
+// Autosave stays off until the startup restore finishes, so a slow or failed
+// restore can never overwrite the stored project with an empty one.
+let autosaveReady = false;
+
 function autoSave() {
+  if (!autosaveReady || isRestoring() || isApplyingProject()) return;
   try {
-    const engineState = getState();
-    const state = {
-      ...projectState,
-      engine: engineState,
-      generationOpts: getGenOpts(),
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(buildProject(projectState)));
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ pixelsPerSecond: getPixelsPerSecond() }));
   } catch (e) {
     console.warn('Autosave failed:', e);
   }
@@ -74,14 +81,7 @@ function autoSave() {
 setInterval(autoSave, 3000);
 window.addEventListener('beforeunload', autoSave);
 
-// ── Restore UI from saved state ───────────────────────────────────────────────
-document.getElementById('input-bpm').value = projectState.bpm;
-document.getElementById('select-key-note').value = projectState.keyNote;
-document.getElementById('select-key-scale').value = projectState.keyScale;
-document.getElementById('input-master-vol').value = projectState.masterVolume;
-document.getElementById('input-length').value = projectState.targetLength
-  ? `${Math.floor(projectState.targetLength / 60)}:${String(projectState.targetLength % 60).padStart(2, '0')}`
-  : 'auto';
+syncTransportInputs(projectState);
 
 // ── BPM sync ──────────────────────────────────────────────────────────────────
 const bpmInput = document.getElementById('input-bpm');
@@ -148,11 +148,6 @@ document.getElementById('chk-loop').addEventListener('change', (e) => {
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 initGeneratePanel(projectState);
 
-// Restore generation opts from autosave
-if (saved?.generationOpts) {
-  setGenOpts(saved.generationOpts);
-}
-
 document.getElementById('btn-refresh-clips').addEventListener('click', () => refreshClipLibrary());
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
@@ -162,29 +157,9 @@ document.getElementById('btn-new').addEventListener('click', async () => {
   const confirm = await dialogSelect('Start a new project?', ['Yes, clear everything', 'Cancel']);
   if (!confirm || confirm === 'Cancel') return;
 
-  // Reset project state
-  projectState.bpm = 120;
-  projectState.keyNote = 'C';
-  projectState.keyScale = 'minor';
-  projectState.masterVolume = 1;
-  projectState.targetLength = null;
-
-  // Reset UI
-  document.getElementById('input-bpm').value = 120;
-  document.getElementById('select-key-note').value = 'C';
-  document.getElementById('select-key-scale').value = 'minor';
-  document.getElementById('input-master-vol').value = 1;
-  document.getElementById('input-length').value = 'auto';
-
-  // Clear engine
-  setProjectBpm(120);
-  setMasterVolume(1);
-  await restoreState({ tracks: [], nextTrackId: 1, nextClipId: 1 });
-
-  // Clear generation opts
-  setGenOpts({});
-
-  // Clear autosave
+  resetProject(projectState);
+  setProjectBpm(projectState.bpm);
+  setMasterVolume(projectState.masterVolume);
   localStorage.removeItem(STORAGE_KEY);
 
   toast('New project started', 'success');
@@ -192,7 +167,7 @@ document.getElementById('btn-new').addEventListener('click', async () => {
 
 document.getElementById('btn-save').addEventListener('click', () => saveProjectUI(projectState));
 document.getElementById('btn-load').addEventListener('click', () => loadProjectUI(projectState));
-document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState, getState()));
+document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState));
 
 // ── Init Engine ──────────────────────────────────────────────────────────────
 const playlistContainer = document.getElementById('playlist-container');
@@ -209,13 +184,24 @@ setOnSelect((start, end) => {
   // Could wire to loop region here
 });
 
-// Restore engine state from autosave
-if (saved?.engine) {
-  restoreState(saved.engine).then(() => {
-    toast(`Restored ${saved.engine.tracks?.length || 0} track(s)`, 'info', 3000);
-  }).catch(err => {
-    console.warn('Restore failed:', err);
-  });
+// Restore the autosaved project (v2, or an older autosave migrated on the fly)
+if (savedView.pixelsPerSecond) setPixelsPerSecond(savedView.pixelsPerSecond);
+if (saved) {
+  applyProject(saved, projectState, { label: 'Autosave' })
+    .then(() => {
+      setProjectBpm(projectState.bpm);
+      setMasterVolume(projectState.masterVolume);
+      const n = getTracks().length;
+      if (n) toast(`Restored ${n} track(s)`, 'info', 3000);
+      autosaveReady = true;
+    })
+    .catch(err => {
+      // Keep autosave off: the stored project is left untouched for the next attempt.
+      console.warn('Restore failed:', err);
+      toast(`Autosave restore failed: ${err.message}. Autosave paused to protect it.`, 'error', 10000);
+    });
+} else {
+  autosaveReady = true;
 }
 
 initMinimap(playlistContainer);

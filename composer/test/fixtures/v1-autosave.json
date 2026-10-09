@@ -1,0 +1,53 @@
+{
+  "bpm": 128,
+  "keyNote": "F",
+  "keyScale": "minor",
+  "masterVolume": 0.8,
+  "targetLength": 180,
+  "engine": {
+    "pixelsPerSecond": 104,
+    "tracks": [
+      {
+        "id": 1,
+        "name": "Bell_Pluck_Bright",
+        "color": "#e94560",
+        "volume": 0.75,
+        "muted": false,
+        "solo": false,
+        "automation": {
+          "visible": true,
+          "parameter": "volume",
+          "points": [{ "time": 0, "value": 0.2 }, { "time": 7.5, "value": 1 }]
+        },
+        "clips": [
+          { "filename": "Bell_Pluck_Bright_simple_dance_chord_progression_with_rising_low-pass_F_minor_8_bars_128BPM_-1.wav", "startTime": 0, "loopCount": 1 },
+          { "filename": "Bell_Pluck_Bright_simple_dance_chord_progression_with_rising_low-pass_F_minor_8_bars_128BPM_-1.wav", "startTime": 15, "loopCount": 2.5 }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Bass",
+        "color": "#533483",
+        "volume": 1,
+        "muted": true,
+        "solo": false,
+        "clips": [
+          { "filename": "Bass_Reese_C_minor_4_bars_120BPM_-1.wav", "startTime": 7.5, "loopCount": 4 }
+        ]
+      }
+    ],
+    "nextTrackId": 3,
+    "nextClipId": 4
+  },
+  "generationOpts": {
+    "seed": -1,
+    "steps": 100,
+    "cfg_scale": 7,
+    "sampler_type": "dpmpp-3m-sde",
+    "sigma_min": 0.03,
+    "sigma_max": 500,
+    "cfg_rescale": 0,
+    "negative_prompt": "",
+    "summaryMode": "simple"
+  }
+}

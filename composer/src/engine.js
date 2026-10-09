@@ -3,22 +3,26 @@
  * Supports multiple clips per track, drag/move, loop-extend, and Web Audio playback.
  */
 
-import { clipUrl } from './api.js';
 import { toast, dialogPrompt } from './toast.js';
 import { snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration } from './model/timebase.js';
 import { clipLength, clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
 import { valueAt, insertPoint, deletePoint } from './model/automation.js';
 import { computePeaks as computeChannelPeaks } from './model/peaks.js';
+import { newId } from './model/ids.js';
+import { TRACK_COLORS, FALLBACK_CLIP_BARS } from './model/project.js';
+import { DEFAULT_TIME_SIGNATURE } from './model/timebase.js';
+import { audioCtx } from './audio/context.js';
+import { loadAudioBuffer, clearBufferCache } from './audio/buffers.js';
 
 // ── State ────────────────────────────────────────────────────────────────────
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-const audioBufferCache = new Map(); // filename -> AudioBuffer
-
-let tracks = [];       // Array of { id, name, color, volume, muted, solo, clips[] }
-let nextTrackId = 1;
-let nextClipId = 1;
-
-// Each clip: { id, trackId, filename, startTime, duration, loopCount, buffer, peaks }
+// Document model (project format v2, see model/project.js):
+//   track: { id, name, color, volume, pan, mute, solo, automation: [{time, value}], automationVisible, extra, clips[] }
+//   clip:  { id, filename, startTime, offset, duration, loopCount, meta, extra }
+// Runtime-only clip fields: trackId, buffer, peaks, missing.
+let tracks = [];
+let timeSignature = [...DEFAULT_TIME_SIGNATURE];
+let loopRegion = null; // { start, end } | null
+let restoring = false;
 
 let pixelsPerSecond = 80;
 let scrollX = 0;
@@ -54,10 +58,8 @@ const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
 const AUTOMATION_LANE_HEIGHT = 40;
 
-const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
-
 function getTrackHeight(track) {
-  return TRACK_HEIGHT + (track.automation.visible ? AUTOMATION_LANE_HEIGHT : 0);
+  return TRACK_HEIGHT + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0);
 }
 
 function trackYOffset(index) {
@@ -77,16 +79,6 @@ let headerCanvas = null;
 let headerCtx = null;
 
 // ── Audio Buffer Loading ─────────────────────────────────────────────────────
-async function loadAudioBuffer(filename) {
-  if (audioBufferCache.has(filename)) return audioBufferCache.get(filename);
-  const url = window.location.origin + clipUrl(filename);
-  const response = await fetch(url);
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = await audioCtx.decodeAudioData(arrayBuffer);
-  audioBufferCache.set(filename, buffer);
-  return buffer;
-}
-
 function computePeaks(buffer, samplesPerPixel = 512) {
   return computeChannelPeaks(buffer.getChannelData(0), samplesPerPixel);
 }
@@ -99,14 +91,17 @@ function snap(time) {
 // ── Track/Clip Management ────────────────────────────────────────────────────
 export function addTrack(name) {
   const track = {
-    id: nextTrackId++,
+    id: newId(),
     name: name || `Track ${tracks.length + 1}`,
     color: TRACK_COLORS[(tracks.length) % TRACK_COLORS.length],
     volume: 1,
-    muted: false,
+    pan: 0,
+    mute: false,
     solo: false,
+    automation: [],
+    automationVisible: false,
+    extra: {},
     clips: [],
-    automation: { visible: false, parameter: 'volume', points: [] },
   };
   tracks.push(track);
   notifyChange();
@@ -114,7 +109,7 @@ export function addTrack(name) {
   return track;
 }
 
-export async function addClipToTrack(trackId, filename, startTime = 0) {
+export async function addClipToTrack(trackId, filename, startTime = 0, meta = {}) {
   const track = tracks.find(t => t.id === trackId);
   if (!track) return null;
 
@@ -122,13 +117,15 @@ export async function addClipToTrack(trackId, filename, startTime = 0) {
     const buffer = await loadAudioBuffer(filename);
     const peaks = computePeaks(buffer);
     const clip = {
-      id: nextClipId++,
+      id: newId(),
       trackId,
       filename,
       startTime: snap(startTime),
+      offset: 0,
       duration: buffer.duration,
-      originalDuration: buffer.duration,
       loopCount: 1,
+      meta: { ...meta },
+      extra: {},
       buffer,
       peaks,
     };
@@ -171,7 +168,9 @@ export function duplicateClip(clipId) {
     if (clip) {
       const newClip = {
         ...clip,
-        id: nextClipId++,
+        meta: structuredClone(clip.meta || {}),
+        extra: structuredClone(clip.extra || {}),
+        id: newId(),
         startTime: snap(clipEnd(clip)),
       };
       track.clips.push(newClip);
@@ -212,6 +211,12 @@ export function getSelectedTrack() { return selectedTrack; }
 export function setMode(m) { mode = m; selectedAutomationPoint = null; hoveredAutomationPoint = null; draw(); }
 export function setSnapBpm(enabled) { snapToBpm = enabled; }
 export function setProjectBpm(bpm) { projectBpm = bpm; draw(); }
+export function getProjectBpm() { return projectBpm; }
+export function setTimeSignature(ts) { timeSignature = [...ts]; draw(); }
+export function getTimeSignature() { return [...timeSignature]; }
+export function getMasterVolume() { return masterVolume; }
+export function getLoopRegion() { return loopRegion; }
+export function isRestoring() { return restoring; }
 export function setMasterVolume(v) { masterVolume = v; if (masterGain) masterGain.gain.value = v; }
 export function getIsPlaying() { return isPlaying; }
 export function setOnSelect(cb) { onSelectCallback = cb; }
@@ -221,7 +226,7 @@ export function deleteSelectedAutomationPoint() {
   if (!selectedAutomationPoint) return false;
   const track = tracks.find(t => t.id === selectedAutomationPoint.trackId);
   if (track) {
-    deletePoint(track.automation.points, selectedAutomationPoint.pointIndex);
+    deletePoint(track.automation, selectedAutomationPoint.pointIndex);
     selectedAutomationPoint = null;
     notifyChange();
     draw();
@@ -257,74 +262,102 @@ export function getTotalDuration() {
   return Math.max(10, contentEnd(tracks)); // minimum 10s
 }
 
+/**
+ * Engine-owned part of the document (project v2 minus name/generationOpts/extras).
+ * Tracks and clips are the live objects; serializeProject() strips runtime fields.
+ */
 export function getState() {
   return {
-    pixelsPerSecond,
-    tracks: tracks.map(t => ({
-      id: t.id,
-      name: t.name,
-      color: t.color,
-      volume: t.volume,
-      muted: t.muted,
-      solo: t.solo,
-      automation: t.automation ? {
-        visible: t.automation.visible,
-        parameter: t.automation.parameter,
-        points: t.automation.points.map(p => ({ time: p.time, value: p.value })),
-      } : undefined,
-      clips: t.clips.map(c => ({
-        filename: c.filename,
-        startTime: c.startTime,
-        loopCount: c.loopCount,
-      })),
-    })),
-    nextTrackId,
-    nextClipId,
+    bpm: projectBpm,
+    timeSignature: [...timeSignature],
+    masterVolume,
+    loopRegion: loopRegion ? { ...loopRegion } : null,
+    tracks,
   };
 }
 
-export async function restoreState(state) {
-  if (!state?.tracks) return;
-  if (state.pixelsPerSecond) pixelsPerSecond = state.pixelsPerSecond;
-  tracks = [];
-  nextTrackId = state.nextTrackId || 1;
-  nextClipId = state.nextClipId || 1;
+function fallbackDuration() {
+  return FALLBACK_CLIP_BARS * barDuration(projectBpm, timeSignature);
+}
 
-  for (const tData of state.tracks) {
-    const track = {
-      id: tData.id || nextTrackId++,
-      name: tData.name,
-      color: tData.color || TRACK_COLORS[tracks.length % TRACK_COLORS.length],
-      volume: tData.volume ?? 1,
-      muted: tData.muted ?? false,
-      solo: tData.solo ?? false,
-      clips: [],
-      automation: tData.automation
-        ? { visible: tData.automation.visible, parameter: tData.automation.parameter || 'volume', points: tData.automation.points || [] }
-        : { visible: false, parameter: 'volume', points: [] },
-    };
-    tracks.push(track);
+/**
+ * Replace the document with `doc` (output of deserializeProject).
+ * Clips whose audio cannot be loaded are kept, flagged `missing`, drawn as placeholders
+ * and skipped by playback; they are saved unchanged.
+ * @returns {Promise<{missing: string[]}>}
+ */
+export async function restoreState(doc) {
+  restoring = true;
+  try {
+    if (isPlaying) stopPlayback();
+    projectBpm = doc.bpm ?? projectBpm;
+    timeSignature = [...(doc.timeSignature || DEFAULT_TIME_SIGNATURE)];
+    masterVolume = doc.masterVolume ?? 1;
+    loopRegion = doc.loopRegion ? { ...doc.loopRegion } : null;
+    selectedClip = null;
+    selectedTrack = null;
+    selectedAutomationPoint = null;
+    hoveredAutomationPoint = null;
+    selectRegion = null;
+    dragState = null;
 
-    for (const cData of (tData.clips || [])) {
-      try {
-        const buffer = await loadAudioBuffer(cData.filename);
-        const peaks = computePeaks(buffer);
-        track.clips.push({
-          id: nextClipId++,
-          trackId: track.id,
-          filename: cData.filename,
-          startTime: cData.startTime || 0,
-          duration: buffer.duration,
-          originalDuration: buffer.duration,
-          loopCount: cData.loopCount || 1,
-          buffer,
-          peaks,
-        });
-      } catch (e) {
-        console.warn(`Failed to restore clip ${cData.filename}:`, e);
+    const next = (doc.tracks || []).map(t => ({
+      ...t,
+      automation: (t.automation || []).map(p => ({ ...p })),
+      extra: { ...(t.extra || {}) },
+      clips: (t.clips || []).map(c => ({
+        ...c, meta: { ...(c.meta || {}) }, extra: { ...(c.extra || {}) }, trackId: t.id,
+      })),
+    }));
+
+    const files = [...new Set(next.flatMap(t => t.clips.map(c => c.filename)))];
+    const results = await Promise.allSettled(files.map(f => loadAudioBuffer(f)));
+    const buffers = new Map();
+    const missing = [];
+    files.forEach((f, i) => {
+      if (results[i].status === 'fulfilled') buffers.set(f, results[i].value);
+      else missing.push(f);
+    });
+
+    for (const t of next) {
+      for (const c of t.clips) {
+        const buffer = buffers.get(c.filename);
+        if (buffer) {
+          const available = Math.max(0, buffer.duration - (c.offset || 0));
+          if (!(c.duration > 0) || c.duration > available + 1e-3) c.duration = available;
+          c.buffer = buffer;
+          c.peaks = computePeaks(buffer);
+          c.missing = false;
+        } else {
+          if (!(c.duration > 0)) c.duration = fallbackDuration();
+          c.buffer = null;
+          c.peaks = null;
+          c.missing = true;
+        }
       }
     }
+    tracks = next;
+    draw();
+    return { missing };
+  } finally {
+    restoring = false;
   }
+}
+
+/** New project: empty document and a cold buffer cache. */
+export function clearProject() {
+  if (isPlaying) stopPlayback();
+  tracks = [];
+  loopRegion = null;
+  timeSignature = [...DEFAULT_TIME_SIGNATURE];
+  selectedClip = null;
+  selectedTrack = null;
+  selectedAutomationPoint = null;
+  selectRegion = null;
+  playheadTime = 0;
+  scrollX = 0;
+  clearBufferCache();
+  notifyChange();
   draw();
 }
 
@@ -345,11 +378,11 @@ export function play(fromTime) {
   const startFrom = fromTime ?? playheadTime;
 
   for (const track of tracks) {
-    if (track.muted) continue;
+    if (track.mute) continue;
     if (anySolo && !track.solo) continue;
 
     const trackGain = audioCtx.createGain();
-    const autoPoints = track.automation.points;
+    const autoPoints = track.automation;
     if (autoPoints.length > 0) {
       const startValue = valueAt(autoPoints, startFrom);
       trackGain.gain.setValueAtTime(startValue, audioCtx.currentTime);
@@ -365,6 +398,7 @@ export function play(fromTime) {
     trackGain.connect(masterGain);
 
     for (const clip of track.clips) {
+      if (clip.missing || !clip.buffer) continue;
       const end = clipEnd(clip);
       if (end <= startFrom) continue;
 
@@ -446,7 +480,7 @@ function trackAtY(y) {
     const h = getTrackHeight(tracks[i]);
     if (ty < cumY + h) {
       const relY = ty - cumY;
-      const inAutomationLane = relY >= TRACK_HEIGHT && tracks[i].automation.visible;
+      const inAutomationLane = relY >= TRACK_HEIGHT && tracks[i].automationVisible;
       return { track: tracks[i], index: i, relY, inAutomationLane };
     }
     cumY += h + TRACK_GAP;
@@ -583,7 +617,7 @@ function drawTrack(track, index, displayW) {
   ctx.fillRect(0, y, 4, TRACK_HEIGHT);
 
   // Track name
-  ctx.fillStyle = track.muted ? '#555' : '#ccc';
+  ctx.fillStyle = track.mute ? '#555' : '#ccc';
   ctx.font = 'bold 11px sans-serif';
   ctx.textAlign = 'left';
   const displayName = track.name.length > 16 ? track.name.slice(0, 14) + '...' : track.name;
@@ -591,7 +625,7 @@ function drawTrack(track, index, displayW) {
 
   // Mute/Solo indicators
   ctx.font = '9px sans-serif';
-  ctx.fillStyle = track.muted ? '#e94560' : '#555';
+  ctx.fillStyle = track.mute ? '#e94560' : '#555';
   ctx.fillText('M', 10, y + 32);
   ctx.fillStyle = track.solo ? '#4caf82' : '#555';
   ctx.fillText('S', 24, y + 32);
@@ -603,14 +637,14 @@ function drawTrack(track, index, displayW) {
   ctx.fillRect(10, y + 38, (TRACK_HEADER_WIDTH - 20) * track.volume, 4);
 
   // Automation toggle
-  const autoToggle = track.automation.visible ? '\u25BC' : '\u25B8';
+  const autoToggle = track.automationVisible ? '\u25BC' : '\u25B8';
   ctx.fillStyle = '#666';
   ctx.font = '10px sans-serif';
   ctx.fillText(autoToggle, 10, y + 58);
   ctx.fillStyle = '#555';
   ctx.font = '8px sans-serif';
   ctx.fillText('Auto', 22, y + 58);
-  if (track.automation.points.length > 0) {
+  if (track.automation.length > 0) {
     ctx.fillStyle = '#4caf82';
     ctx.beginPath();
     ctx.arc(55, y + 55, 3, 0, Math.PI * 2);
@@ -627,7 +661,7 @@ function drawTrack(track, index, displayW) {
   }
 
   // Automation lane (when expanded)
-  if (track.automation.visible) {
+  if (track.automationVisible) {
     const autoY = y + TRACK_HEIGHT;
     ctx.strokeStyle = '#333';
     ctx.lineWidth = 1;
@@ -673,6 +707,11 @@ function drawClip(clip, track, trackY) {
   const isSelected = selectedClip?.id === clip.id;
   const clipY = trackY + CLIP_PADDING;
   const clipH = TRACK_HEIGHT - CLIP_PADDING * 2;
+
+  if (clip.missing) {
+    drawMissingClip(clip, x1, clipY, clipW, clipH, isSelected);
+    return;
+  }
 
   // Clip background
   ctx.fillStyle = isSelected ? '#1e3a5f' : '#141e30';
@@ -743,8 +782,36 @@ function drawClip(clip, track, trackY) {
   }
 }
 
+/** Placeholder for a clip whose audio file could not be loaded: red hatching + filename. */
+function drawMissingClip(clip, x1, y, w, h, isSelected) {
+  ctx.save();
+  ctx.fillStyle = '#2a0d14';
+  ctx.fillRect(x1, y, w, h);
+  ctx.beginPath();
+  ctx.rect(x1, y, w, h);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(233, 69, 96, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let hx = x1 - h; hx < x1 + w; hx += 10) {
+    ctx.moveTo(hx, y + h);
+    ctx.lineTo(hx + h, y);
+  }
+  ctx.stroke();
+  ctx.fillStyle = '#ffb3c0';
+  ctx.font = 'bold 10px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('MISSING', x1 + 4, y + 12);
+  ctx.font = '10px sans-serif';
+  ctx.fillText(clip.filename, x1 + 4, y + 26);
+  ctx.restore();
+  ctx.strokeStyle = isSelected ? '#4dabf7' : '#e94560';
+  ctx.lineWidth = isSelected ? 2 : 1;
+  ctx.strokeRect(x1, y, w, h);
+}
+
 function drawAutomationEnvelope(track, autoY, displayW) {
-  const points = track.automation.points;
+  const points = track.automation;
   const laneTop = autoY + 2;
   const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
   const laneH = laneBottom - laneTop;
@@ -823,15 +890,15 @@ function drawAutomationEnvelope(track, autoY, displayW) {
 function automationPointAtPos(x, y) {
   for (let i = 0; i < tracks.length; i++) {
     const track = tracks[i];
-    if (!track.automation.visible || track.automation.points.length === 0) continue;
+    if (!track.automationVisible || track.automation.length === 0) continue;
     const trackY = RULER_HEIGHT + trackYOffset(i);
     const autoY = trackY + TRACK_HEIGHT;
     const laneTop = autoY + 2;
     const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
     const laneH = laneBottom - laneTop;
 
-    for (let j = 0; j < track.automation.points.length; j++) {
-      const p = track.automation.points[j];
+    for (let j = 0; j < track.automation.length; j++) {
+      const p = track.automation[j];
       const px = timeToX(p.time);
       const py = laneBottom - p.value * laneH;
       const dist = Math.sqrt((x - px) ** 2 + (y - py) ** 2);
@@ -877,7 +944,7 @@ function onMouseDown(e) {
     const { track, relY } = trackAtY(pos.y);
     if (track) {
       if (relY >= 24 && relY <= 36 && pos.x >= 10 && pos.x < 20) {
-        track.muted = !track.muted;
+        track.mute = !track.mute;
         notifyChange();
         draw();
       } else if (relY >= 24 && relY <= 36 && pos.x >= 24 && pos.x < 40) {
@@ -891,7 +958,7 @@ function onMouseDown(e) {
         draw();
       }
       if (relY >= 48 && relY <= 65 && pos.x < 60) {
-        track.automation.visible = !track.automation.visible;
+        track.automationVisible = !track.automationVisible;
         notifyChange();
         draw();
         return;
@@ -916,7 +983,7 @@ function onMouseDown(e) {
     const autoHit = automationPointAtPos(pos.x, pos.y);
     if (autoHit) {
       if (e.button === 2) {
-        deletePoint(autoHit.track.automation.points, autoHit.pointIndex);
+        deletePoint(autoHit.track.automation, autoHit.pointIndex);
         if (selectedAutomationPoint?.trackId === autoHit.track.id && selectedAutomationPoint?.pointIndex === autoHit.pointIndex) {
           selectedAutomationPoint = null;
         }
@@ -944,7 +1011,7 @@ function onMouseDown(e) {
       const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
       const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
 
-      const newIdx = insertPoint(clickTrack.automation.points, time, value);
+      const newIdx = insertPoint(clickTrack.automation, time, value);
       selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
       selectedClip = null;
       notifyChange();
@@ -1042,7 +1109,7 @@ function onMouseMove(e) {
         const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
         const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
 
-        const pt = track.automation.points[dragState.pointIndex];
+        const pt = track.automation[dragState.pointIndex];
         pt.time = Math.max(0, time);
         pt.value = value;
         draw();
@@ -1089,9 +1156,9 @@ function onMouseUp(e) {
     if (dragState.type === 'automation') {
       const track = tracks.find(t => t.id === dragState.trackId);
       if (track) {
-        const point = track.automation.points[dragState.pointIndex];
-        track.automation.points.sort((a, b) => a.time - b.time);
-        const newIdx = track.automation.points.indexOf(point);
+        const point = track.automation[dragState.pointIndex];
+        track.automation.sort((a, b) => a.time - b.time);
+        const newIdx = track.automation.indexOf(point);
         if (selectedAutomationPoint?.trackId === track.id) {
           selectedAutomationPoint.pointIndex = newIdx;
         }
