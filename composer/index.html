@@ -98,7 +98,16 @@
             <button class="toolbar-btn" id="btn-redo" disabled title="Nothing to redo">&#8631; Redo</button>
           </div>
           <div class="toolbar-right">
-            <label class="toolbar-toggle"><input type="checkbox" id="chk-snap" checked> Snap BPM</label>
+            <label class="toolbar-toggle" title="Snap grid for moving, trimming, splitting, looping and pasting (hold Alt while dragging to snap freely)">Snap
+              <select id="select-snap">
+                <option value="bar" selected>Bar</option>
+                <option value="1/2">1/2</option>
+                <option value="1/4">1/4</option>
+                <option value="1/8">1/8</option>
+                <option value="1/16">1/16</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
             <span class="toolbar-label">Zoom:</span>
             <button class="toolbar-btn" id="btn-zoom-out">-</button>
             <button class="toolbar-btn" id="btn-zoom-in">+</button>

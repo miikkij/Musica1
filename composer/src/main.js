@@ -1,6 +1,6 @@
 import './style.css';
 import { refreshClipLibrary, initGeneratePanel, cycleClipSort } from './sidebar.js';
-import { initToolbar, setMode as setToolbarMode, setHistoryState } from './toolbar.js';
+import { initToolbar, setMode as setToolbarMode, setHistoryState, setSnapSelect } from './toolbar.js';
 import {
   saveProjectUI, loadProjectUI, exportMixUI, buildProject, applyProject, resetProject,
   syncTransportInputs, isApplyingProject,
@@ -22,7 +22,8 @@ import {
   getSelectedClip,
   getIsPlaying,
   setMode,
-  setSnapBpm,
+  setSnapDivision,
+  getSnapDivision,
   setOnSelect,
   zoomIn,
   zoomOut,
@@ -90,6 +91,7 @@ function viewPrefs() {
     loop: player.isLoopEnabled(),
     metronome: player.isMetronomeOn(),
     countIn: player.isCountInOn(),
+    snap: getSnapDivision(),
   };
 }
 
@@ -156,10 +158,9 @@ lengthInput.addEventListener('change', () => {
   }
 });
 
-// ── BPM snap toggle ──────────────────────────────────────────────────────────
-document.getElementById('chk-snap').addEventListener('change', (e) => {
-  setSnapBpm(e.target.checked);
-});
+// ── Snap grid (view pref, not undoable) ──────────────────────────────────────
+setSnapDivision(savedView.snap);
+setSnapSelect(getSnapDivision());
 
 // ── Play / Stop / Loop ───────────────────────────────────────────────────────
 document.getElementById('btn-play').addEventListener('click', () => play());
@@ -263,6 +264,7 @@ initToolbar({
   onZoomOut: () => zoomOut(),
   onUndo: () => doUndo(),
   onRedo: () => doRedo(),
+  onSnapChange: (division) => { setSnapDivision(division); autoSave(); },
 });
 setHistoryState(historyInfo());
 
@@ -545,7 +547,7 @@ function showHelp() {
     <h4>Tips</h4>
     <p>Drag clips from the Clip Library onto existing tracks or below all tracks to create a new one.</p>
     <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill.</p>
-    <p>Snap BPM aligns clips to bar boundaries. Toggle it in the toolbar.</p>
+    <p>Snap (toolbar) aligns moves, trims, splits, loop edges and pastes to bars or note values (1/2 to 1/16), or Off. Hold <kbd>Alt</kbd> while dragging to place freely.</p>
     <p>Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
   `);
 }

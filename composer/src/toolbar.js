@@ -5,7 +5,7 @@ let onZoomOutCallback = null;
 
 const MODE_BUTTONS = ['btn-mode-cursor', 'btn-mode-move', 'btn-mode-select'];
 
-export function initToolbar({ onModeChange, onZoomIn, onZoomOut, onUndo, onRedo }) {
+export function initToolbar({ onModeChange, onZoomIn, onZoomOut, onUndo, onRedo, onSnapChange }) {
   onModeChangeCallback = onModeChange;
   onZoomInCallback = onZoomIn;
   onZoomOutCallback = onZoomOut;
@@ -25,6 +25,17 @@ export function initToolbar({ onModeChange, onZoomIn, onZoomOut, onUndo, onRedo 
   });
   document.getElementById('btn-undo').addEventListener('click', () => onUndo && onUndo());
   document.getElementById('btn-redo').addEventListener('click', () => onRedo && onRedo());
+  const snapSelect = document.getElementById('select-snap');
+  snapSelect.addEventListener('change', () => {
+    if (onSnapChange) onSnapChange(snapSelect.value);
+    snapSelect.blur(); // keep keyboard shortcuts (a focused select swallows them)
+  });
+}
+
+/** Show the snap division (view pref restored at startup). */
+export function setSnapSelect(division) {
+  const el = document.getElementById('select-snap');
+  if (el && [...el.options].some(o => o.value === division)) el.value = division;
 }
 
 /** Enable/disable undo/redo buttons; tooltips name the action. */

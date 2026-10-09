@@ -4,8 +4,11 @@
  */
 
 import { toast, dialogPrompt, showDialog } from './toast.js';
-import { snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration } from './model/timebase.js';
-import { clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
+import {
+  snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration,
+  DEFAULT_SNAP, isSnapDivision,
+} from './model/timebase.js';
+import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
@@ -20,7 +23,7 @@ import * as player from './audio/player.js';
 let pixelsPerSecond = 80;
 let scrollX = 0;
 let scrollY = 0; // vertical scroll of the track area (the ruler stays fixed)
-let snapToBpm = true;
+let snapDivision = DEFAULT_SNAP; // 'bar' | '1/2' | '1/4' | '1/8' | '1/16' | 'off' (view pref)
 
 // Interaction state
 let mode = 'cursor';  // 'cursor' | 'move' | 'select'
@@ -99,8 +102,9 @@ function trackYOffset(index) {
   return y;
 }
 
-function snap(time) {
-  return snapTime(time, { enabled: snapToBpm, bpm: doc.bpm, timeSignature: doc.timeSignature });
+/** Snap to the toolbar grid; `bypass` (Alt held during a drag) skips snapping. */
+function snap(time, bypass = false) {
+  return snapTime(time, { enabled: !bypass, division: snapDivision, bpm: doc.bpm, timeSignature: doc.timeSignature });
 }
 
 // ── Getters / Setters ────────────────────────────────────────────────────────
@@ -109,7 +113,8 @@ export function getSelectedClip() { return selectedClip; }
 export function getSelectedTrack() { return selectedTrack; }
 
 export function setMode(m) { mode = m; selectedAutomationPoint = null; hoveredAutomationPoint = null; requestDraw(); }
-export function setSnapBpm(enabled) { snapToBpm = enabled; }
+export function setSnapDivision(division) { snapDivision = isSnapDivision(division) ? division : DEFAULT_SNAP; }
+export function getSnapDivision() { return snapDivision; }
 export function getSnap() { return snap; }
 export function getIsPlaying() { return player.isPlaying(); }
 export function setOnSelect(cb) { onSelectCallback = cb; }
@@ -921,7 +926,7 @@ function onMouseDown(e) {
 
     const { track: clickTrack, index: clickIndex, inAutomationLane } = trackAtY(pos.y);
     if (left && clickTrack && inAutomationLane) {
-      const time = snap(xToTime(pos.x));
+      const time = snap(xToTime(pos.x), e.altKey);
       const newIdx = addAutomationPoint(clickTrack.id, time, automationValueAtY(clickIndex, pos.y));
       selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
       selectedClip = null;
@@ -975,7 +980,7 @@ function onDragMove(e) {
 
   if (dragState) {
     if (dragState.type === 'move') {
-      dragState.clip.startTime = snap(xToTime(pos.x - dragState.offsetX));
+      dragState.clip.startTime = snap(xToTime(pos.x - dragState.offsetX), e.altKey);
       const { track: hoverTrack } = trackAtY(pos.y);
       if (hoverTrack && hoverTrack.id !== dragState.clip.trackId) {
         moveClipToTrack(dragState.clip.id, hoverTrack.id);
@@ -983,14 +988,20 @@ function onDragMove(e) {
       }
       touch();
     } else if (dragState.type === 'loop') {
-      // Minimum 0.5s, no maximum: audio loops to fill
-      dragState.clip.loopCount = resizeLoopCount(dragState.clip, dragState.originalLoopCount, (pos.x - dragState.startX) / pixelsPerSecond);
+      // The end snaps to the grid (Alt: free). Minimum 0.5 s, no maximum: audio loops to fill.
+      const c = dragState.clip;
+      if (Math.abs(pos.x - dragState.startX) < 3) {
+        c.loopCount = dragState.originalLoopCount;
+      } else {
+        const rawEnd = c.startTime + c.duration * dragState.originalLoopCount + (pos.x - dragState.startX) / pixelsPerSecond;
+        c.loopCount = loopCountForLength(snap(rawEnd, e.altKey) - c.startTime, c.duration);
+      }
       touch();
     } else if (dragState.type === 'automation') {
       const track = findTrack(dragState.trackId);
       const pt = track?.automation[dragState.pointIndex];
       if (pt) {
-        pt.time = Math.max(0, snap(xToTime(pos.x)));
+        pt.time = Math.max(0, snap(xToTime(pos.x), e.altKey));
         pt.value = automationValueAtY(tracks().indexOf(track), pos.y);
         dragState.moved = true;
         touch();
@@ -1009,7 +1020,7 @@ function onDragMove(e) {
       }
       requestDraw();
     } else if (dragState.type === 'loopEdge') {
-      const t = snap(Math.max(0, xToTime(pos.x)));
+      const t = snap(Math.max(0, xToTime(pos.x)), e.altKey);
       const r = { ...dragState.before };
       r[dragState.edge] = t;
       if (r.end - r.start >= 0.05) {
@@ -1059,7 +1070,7 @@ function onHover(e) {
   }
 }
 
-function onMouseUp() {
+function onMouseUp(e) {
   if (dragState) {
     const d = dragState;
     dragState = null;
@@ -1092,8 +1103,8 @@ function onMouseUp() {
     selectRegion = null;
     // A drag (not a click) sets the loop region, snapped to bars when snap is on.
     if ((b - a) * pixelsPerSecond >= 4) {
-      let start = snap(a);
-      let end = snap(b);
+      let start = snap(a, e.altKey);
+      let end = snap(b, e.altKey);
       if (end - start < 0.05) { start = Math.max(0, a); end = b; }
       setLoopRegion({ start, end });
       if (onSelectCallback) onSelectCallback(start, end);
@@ -1160,7 +1171,7 @@ async function onDrop(e) {
   if (!clipData?.filename) return;
 
   const pos = getCanvasPos(e);
-  const startTime = snap(Math.max(0, xToTime(pos.x)));
+  const startTime = snap(Math.max(0, xToTime(pos.x)), e.altKey);
   const { track, index } = trackAtY(pos.y);
   const meta = {};
   if (clipData.meta && typeof clipData.meta === 'object') Object.assign(meta, clipData.meta); // e.g. midi, prompt, seed
