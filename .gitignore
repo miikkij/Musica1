@@ -163,6 +163,7 @@ cython_debug/
 *.wav
 wandb/*
 *.mid
+!composer/test/fixtures/*.mid
 *.safetensors
 *.png
 !docs/images/*.png

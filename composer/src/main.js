@@ -11,7 +11,7 @@ import {
 } from './features/project-status.js';
 import { legacyView } from './model/project.js';
 import {
-  initContextMenu, showContextMenu, hideContextMenu, setItemText, isContextMenuOpen, setShortcutResolver,
+  initContextMenu, showContextMenu, hideContextMenu, setItemText, setItemState, isContextMenuOpen, setShortcutResolver,
 } from './context-menu.js';
 import { registerActions, actionForEvent, shortcutHint, getAction, actionLabel } from './actions.js';
 import { openPalette } from './features/palette.js';
@@ -24,6 +24,7 @@ import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
 import { initMeters, meterState } from './features/meters.js';
 import { initPositionDisplay, getPositionPrimary } from './features/position.js';
+import { openMidiViewer, midiPathOf } from './features/midi-viewer.js';
 import {
   promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
 } from './features/markers.js';
@@ -408,6 +409,10 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     setItemText('delete', many('Delete Clip', 'Delete'));
     setItemText('duplicate', many('Duplicate Clip', 'Duplicate'));
     setItemText('split', n > 1 ? `Split ${n} Clips Here` : 'Split Here');
+    const midiClip = findClip(menuClipId);
+    setItemState('show-midi', midiPathOf(midiClip)
+      ? { disabled: false, title: 'Piano roll of the MIDI generated with this clip' }
+      : { disabled: true, title: 'This clip has no MIDI (RC Gradio loops come with one)' });
     // Header: the full file name (timeline labels are shortened); textContent, never HTML.
     const title = document.getElementById('ctx-clip-title');
     if (title) {
@@ -456,6 +461,12 @@ initContextMenu(async (action) => {
     case 'section-loop':
       if (menuMarker) loopSection(menuMarker.id, () => { if (!player.isLoopEnabled()) setLoop(true); });
       break;
+
+    case 'show-midi': {
+      const c = menuClipId && findClip(menuClipId);
+      if (c) openMidiViewer(c, { projectBpm: doc.bpm, timeSignature: doc.timeSignature });
+      break;
+    }
 
     case 'track-rename':
       if (menuTrack) promptRenameTrack(menuTrack);

@@ -440,3 +440,24 @@
 .palette-empty[hidden] {
   display: none;
 }
+
+/* ── MIDI viewer (features/midi-viewer.js) ────────────────────────────────── */
+.midi-info {
+  font-size: 12px;
+  color: var(--text-muted, #a3a8b8);
+  margin-bottom: 8px;
+}
+
+.midi-roll {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-bottom: 12px;
+}
+
+.midi-download {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}

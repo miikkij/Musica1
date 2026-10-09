@@ -25,7 +25,9 @@ def serve_clip(path: str):
     filepath = safe_join(_config.GENERATIONS_DIR, path)
     if not filepath.is_file():
         raise HTTPException(status_code=404, detail="Clip not found")
-    media_type = "audio/wav" if filepath.suffix.lower() == ".wav" else (
+    suffix = filepath.suffix.lower()
+    # Explicit types for what the composer fetches (mimetypes differs per OS: "audio/mid" on Windows).
+    media_type = {".wav": "audio/wav", ".mid": "audio/midi", ".midi": "audio/midi"}.get(suffix) or (
         mimetypes.guess_type(filepath.name)[0] or "application/octet-stream")
     return FileResponse(filepath, media_type=media_type)
 
