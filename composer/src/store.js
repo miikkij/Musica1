@@ -114,6 +114,11 @@ export function historyInfo() {
   return history.info();
 }
 
+/** JSON of the current undo-history state (compare with the saved state for "dirty"). */
+export function currentSnapshotJson() {
+  return history.current();
+}
+
 export function undo() {
   if (restoring) return null;
   const label = history.undoLabel();

@@ -1,5 +1,6 @@
 import {
   test, expect, mockApi, dragClipToTimeline, getState, getHistory, getTransport, trackY, timeX,
+  newProject,
 } from './fixtures.js';
 
 const strip = (state) => ({
@@ -59,8 +60,7 @@ test('drop, move, undo/redo, save as v2, reload the same state', async ({ page, 
 
   // Change the document, then load the saved project back: identical state.
   await page.keyboard.press('Delete');
-  await page.click('#btn-new');
-  await page.click('.dialog-list-item:has-text("Yes")');
+  await newProject(page);
   await expect.poll(async () => (await getState(page)).tracks.length).toBe(0);
   await page.click('#btn-load');
   await page.click('.dialog-list-item:has-text("e2e-song")');

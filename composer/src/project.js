@@ -1,5 +1,6 @@
 import { saveProject, loadProject, listProjects, exportMix } from './api.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
+import { isValidProjectName } from './model/savestate.js';
 import { getGenOpts, loadGenOpts, resetGenOpts } from './sidebar.js';
 import { serializeProject, deserializeProject } from './model/project.js';
 import { getState, loadDocument, clearDocument } from './store.js';
@@ -14,6 +15,9 @@ let applying = false;
 
 /** Keys main.js keeps in projectState and stores as top-level extras in the file. */
 const STATE_EXTRAS = ['keyNote', 'keyScale', 'targetLength'];
+
+export function getProjectName() { return projectName; }
+export function setProjectName(name) { projectName = String(name || ''); }
 
 /** True while a project is being applied; autosave must not run then. */
 export function isApplyingProject() {
@@ -98,18 +102,35 @@ export function resetProject(projectState) {
 }
 
 /**
- * Prompt user for a project name, then PUT /api/project/{name}.
+ * PUT /api/project/{name}. Saves under the project's name; asks for one first when the
+ * project has none (Untitled) or for Save As.
+ * @returns {Promise<boolean>} true when saved
  */
-export async function saveProjectUI(projectState) {
-  const name = await dialogPrompt('Save project as:', projectName || 'my-project');
-  if (!name || !name.trim()) return;
-
+export async function saveProjectUI(projectState, { saveAs = false } = {}) {
+  let name = projectName;
+  if (saveAs || !name) {
+    const answer = await dialogPrompt(saveAs ? 'Save project as:' : 'Save project as:', projectName || 'my-project');
+    if (!answer || !answer.trim()) return false;
+    name = answer.trim();
+  }
+  if (!isValidProjectName(name)) {
+    toast('Project names may use letters, digits, spaces, "-", "_" and "." (max 64, no leading dot)', 'warning', 6000);
+    return false;
+  }
   try {
-    projectName = name.trim();
-    await saveProject(projectName, buildProject(projectState));
+    const prev = projectName;
+    projectName = name;
+    try {
+      await saveProject(projectName, buildProject(projectState));
+    } catch (err) {
+      projectName = prev;
+      throw err;
+    }
     toast(`Project "${projectName}" saved.`, 'success');
+    return true;
   } catch (err) {
     toast(`Failed to save project: ${err.message}`, 'error');
+    return false;
   }
 }
 

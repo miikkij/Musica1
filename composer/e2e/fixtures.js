@@ -90,6 +90,16 @@ export async function dragClipToTimeline(page, filename, x, y) {
   await item.dragTo(page.locator('#timeline-canvas'), { targetPosition: { x, y } });
 }
 
+/**
+ * Click New; when the project has unsaved changes, confirm the "Unsaved changes" dialog.
+ * (The dialog only appears while dirty, and synchronously on the click.)
+ */
+export async function newProject(page) {
+  await page.click('#btn-new');
+  const discard = page.locator('.dialog-box button', { hasText: 'Discard and start new' });
+  if (await discard.count()) await discard.click();
+}
+
 export const getState = (page) => page.evaluate(() => window.__musica.getState());
 export const getHistory = (page) => page.evaluate(() => window.__musica.getHistory());
 export const getTransport = (page) => page.evaluate(() => window.__musica.getTransport());

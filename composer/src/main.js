@@ -4,8 +4,11 @@ import { refreshClipLibrary, initGeneratePanel, cycleClipSort } from './sidebar.
 import { initToolbar, setMode as setToolbarMode, setHistoryState, setSnapSelect } from './toolbar.js';
 import {
   saveProjectUI, loadProjectUI, exportMixUI, buildProject, applyProject, resetProject,
-  syncTransportInputs, isApplyingProject,
+  syncTransportInputs, isApplyingProject, getProjectName, setProjectName,
 } from './project.js';
+import {
+  initProjectStatus, markClean, markExtraDirty, restoreSaveState, confirmDiscard, isDirty,
+} from './features/project-status.js';
 import { legacyView } from './model/project.js';
 import { initContextMenu, showContextMenu, hideContextMenu, setItemText } from './context-menu.js';
 import { initMinimap } from './minimap.js';
@@ -154,11 +157,13 @@ bpmInput.addEventListener('input', () => {
 document.getElementById('select-key-note').addEventListener('change', (e) => {
   projectState.keyNote = e.target.value;
   refreshClipBadges();
+  markExtraDirty();
   autoSave();
 });
 document.getElementById('select-key-scale').addEventListener('change', (e) => {
   projectState.keyScale = e.target.value;
   refreshClipBadges();
+  markExtraDirty();
   autoSave();
 });
 
@@ -186,6 +191,7 @@ lengthInput.addEventListener('change', () => {
   }
   if (!isNaN(seconds) && seconds > 0) {
     projectState.targetLength = seconds;
+    markExtraDirty();
   }
 });
 
@@ -257,22 +263,34 @@ initServerPeaks();
 initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
 
 // ── Project new / save / load / export ────────────────────────────────────────
-document.getElementById('btn-new').addEventListener('click', async () => {
-  const confirm = await dialogSelect('Start a new project?', ['Yes, clear everything', 'Cancel']);
-  if (!confirm || confirm === 'Cancel') return;
-
+// New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
+async function newProject() {
+  if (!(await confirmDiscard('Start a new, empty project anyway?', 'Discard and start new'))) return;
   resetProject(projectState);
   localStorage.removeItem(STORAGE_KEY);
   // A fresh document is safe to autosave, even if the startup restore had failed.
   autosaveReady = true;
+  markClean();
   toast('New project started', 'success');
-});
+}
 
-document.getElementById('btn-save').addEventListener('click', () => saveProjectUI(projectState));
-document.getElementById('btn-load').addEventListener('click', async () => {
+async function saveProject({ saveAs = false } = {}) {
+  if (await saveProjectUI(projectState, { saveAs })) markClean({ saved: true });
+}
+
+async function loadProject() {
+  if (!(await confirmDiscard('Load another project anyway?', 'Discard and load'))) return;
   // A project loaded successfully replaces the one a failed restore protected.
-  if (await loadProjectUI(projectState)) autosaveReady = true;
-});
+  if (await loadProjectUI(projectState)) {
+    autosaveReady = true;
+    markClean();
+  }
+}
+
+document.getElementById('btn-new').addEventListener('click', newProject);
+document.getElementById('btn-save').addEventListener('click', () => saveProject());
+document.getElementById('btn-load').addEventListener('click', loadProject);
+initProjectStatus({ getName: getProjectName, setName: setProjectName });
 document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState));
 
 // ── Init Engine ──────────────────────────────────────────────────────────────
@@ -293,14 +311,17 @@ if (saved) {
       const n = doc.tracks.length;
       if (n) toast(`Restored ${n} track(s)`, 'info', 3000);
       autosaveReady = true;
+      restoreSaveState({ hasContent: doc.tracks.length > 0 || doc.markers.length > 0 });
     })
     .catch(err => {
       // Keep autosave off: the stored project is left untouched for the next attempt.
       console.warn('Restore failed:', err);
       toast(`Autosave restore failed: ${err.message}. Autosave paused to protect it.`, 'error', 10000);
+      markClean(); // the empty document in memory has nothing to lose
     });
 } else {
   autosaveReady = true;
+  markClean();
 }
 
 initMinimap(playlistContainer);
@@ -635,7 +656,7 @@ document.addEventListener('keydown', (e) => {
     case 'S':
       if (mod) {
         e.preventDefault();
-        document.getElementById('btn-save').click();
+        saveProject();
       } else {
         splitAtPlayhead();
       }
@@ -745,6 +766,7 @@ if (import.meta.env.DEV) {
   window.__musica = {
     getState: () => JSON.parse(JSON.stringify(buildProject(projectState))),
     getHistory: () => historyInfo(),
+    isDirty: () => isDirty(),
     getMeters: () => meterState(),
     // What the track headers show (canvas text): pan and volume readouts.
     getHeaderReadouts: () => doc.tracks.map(t => ({ pan: panLabel(t.pan), volume: formatDb(t.volume) })),

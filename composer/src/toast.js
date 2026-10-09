@@ -230,8 +230,9 @@ export function dialogSelect(title, options) {
  * @param {string} title
  * @param {string} htmlContent
  * @param {Array<{label: string, primary?: boolean, action: Function}>} buttons
+ * @param {{onClose?: Function}} [opts] — onClose runs after every close (button, Esc, backdrop)
  */
-export function showDialog(title, htmlContent, buttons = []) {
+export function showDialog(title, htmlContent, buttons = [], { onClose = null } = {}) {
   const overlay = document.createElement('div');
   overlay.className = 'dialog-overlay';
 
@@ -258,6 +259,7 @@ export function showDialog(title, htmlContent, buttons = []) {
   function close() {
     document.removeEventListener('keydown', onKey);
     overlay.remove();
+    if (onClose) onClose();
   }
 
   for (const btn of buttons) {

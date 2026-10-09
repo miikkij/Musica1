@@ -1,4 +1,4 @@
-import { test, expect, mockApi, dragClipToTimeline, getState, trackY, timeX } from './fixtures.js';
+import { test, expect, mockApi, dragClipToTimeline, getState, trackY, timeX, newProject } from './fixtures.js';
 
 async function seed(page, autosave, genOpts) {
   await page.addInitScript(([a, g]) => {
@@ -40,8 +40,7 @@ test('autosave resumes after New when the startup restore failed', async ({ page
   await page.goto('/');
   await expect(page.locator('.toast', { hasText: 'Autosave restore failed' })).toBeVisible();
 
-  await page.click('#btn-new');
-  await page.click('.dialog-list-item:has-text("Yes")');
+  await newProject(page);
   await dragClipToTimeline(page, 'pad.wav', timeX(0.1), trackY(0));
   await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
   await expect.poll(async () => (await stored(page))?.tracks?.length, { timeout: 8000 }).toBe(1);
@@ -63,8 +62,7 @@ test('New Project resets the generation options to defaults', async ({ page, pag
   await seed(page, JSON.stringify({ version: 2, tracks: [] }), { steps: 33, cfg_scale: 3, negative_prompt: 'noise' });
   await mockApi(page);
   await page.goto('/');
-  await page.click('#btn-new');
-  await page.click('.dialog-list-item:has-text("Yes")');
+  await newProject(page);
   const opts = await page.evaluate(() => JSON.parse(localStorage.getItem('composer_gen_opts')));
   expect(opts).toMatchObject({ steps: 100, cfg_scale: 7, negative_prompt: '' });
 });

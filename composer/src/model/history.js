@@ -69,6 +69,9 @@ export class History {
     return true;
   }
 
+  /** JSON of the current state (what Save would write, minus non-undoable fields). */
+  current() { return this.index >= 0 ? this.entries[this.index].json : null; }
+
   canUndo() { return this.index > 0; }
   canRedo() { return this.index >= 0 && this.index < this.entries.length - 1; }
 

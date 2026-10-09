@@ -11,6 +11,13 @@
     <header id="transport">
       <div class="transport-left">
         <span class="logo">COMPOSER</span>
+        <!-- UI chrome: project name and save state -->
+        <span class="project-title">
+          <button type="button" id="project-name" class="project-name" title="Project name: click to rename">Untitled</button>
+          <span id="project-dirty" class="project-dirty" title="Unsaved changes since the last Save / Load / New" hidden>&bull;</span>
+          <span id="project-saved" class="project-saved" aria-live="polite"></span>
+        </span>
+        <!-- /UI chrome -->
         <button id="btn-play">&#9654; Play</button>
         <button id="btn-stop">&#9632; Stop</button>
         <!-- UI chrome: position readout -->

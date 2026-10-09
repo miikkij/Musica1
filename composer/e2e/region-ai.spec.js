@@ -1,4 +1,4 @@
-import { test, expect, mockApi, getState, getHistory, trackY, timeX } from './fixtures.js';
+import { test, expect, mockApi, getState, getHistory, trackY, timeX, newProject } from './fixtures.js';
 
 const ACE = {
   id: 'ace_step', name: 'ACE-Step 1.5', capabilities: ['add_part', 'extend', 'extract_stem', 'repaint', 'song'],
@@ -107,8 +107,7 @@ test('a result that finishes after New Project is not placed into the new projec
   await expect.poll(() => gen.posts.length).toBe(1);
 
   // Start a new project while the job runs, then let the job finish.
-  await page.click('#btn-new');
-  await page.click('.dialog-list-item:has-text("Yes")');
+  await newProject(page);
   await expect.poll(async () => (await getState(page)).tracks.length).toBe(0);
   gen.done = true;
 

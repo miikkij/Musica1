@@ -132,3 +132,43 @@
   border-color: #b197fc;
   color: #fff;
 }
+
+/* ── Project name and save state (features/project-status.js) ─────────────── */
+.project-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+}
+
+.project-name {
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 3px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-name:hover {
+  background: var(--bg-dark);
+  border-color: var(--border);
+}
+
+.project-dirty {
+  color: #fab005;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.project-dirty[hidden] {
+  display: none;
+}
+
+.project-saved {
+  font-size: 11px;
+  color: var(--text-muted, #a3a8b8);
+  white-space: nowrap;
+}
