@@ -519,13 +519,13 @@ function showHelp() {
     <table>
       <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>Zoom in / out</td></tr>
       <tr><td><kbd>Ctrl</kbd>+scroll</td><td>Zoom in / out</td></tr>
-      <tr><td>Scroll</td><td>Scroll timeline left/right</td></tr>
+      <tr><td>Scroll</td><td>Scroll tracks up/down</td></tr>
+      <tr><td><kbd>Shift</kbd>+scroll</td><td>Scroll the timeline left/right</td></tr>
     </table>
 
     <h4>Track Controls</h4>
     <table>
-      <tr><td><kbd>M</kbd> on header</td><td>Mute/unmute track</td></tr>
-      <tr><td><kbd>S</kbd> on header</td><td>Solo/unsolo track</td></tr>
+      <tr><td>M / S buttons</td><td>Mute / solo the track (buttons in the track header)</td></tr>
       <tr><td>Volume bar</td><td>Click or drag to set track volume (double-click: 100%)</td></tr>
       <tr><td>Pan bar</td><td>Drag to pan left/right (double-click: center)</td></tr>
       <tr><td>&times; on header</td><td>Delete track (asks first, undoable)</td></tr>

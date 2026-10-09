@@ -134,13 +134,19 @@ export function dialogInfo(title, htmlContent) {
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
 
-    function close() { overlay.remove(); resolve(); }
+    // Every way of closing removes the document listener (not only Escape/Enter).
+    function onKey(e) {
+      if (e.key === 'Escape' || e.key === 'Enter') close();
+    }
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve();
+    }
 
     okBtn.addEventListener('click', close);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-    document.addEventListener('keydown', function handler(e) {
-      if (e.key === 'Escape' || e.key === 'Enter') { close(); document.removeEventListener('keydown', handler); }
-    });
+    document.addEventListener('keydown', onKey);
     okBtn.focus();
   });
 }
@@ -155,6 +161,15 @@ export function dialogSelect(title, options) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'dialog-overlay';
+
+    function onKey(e) {
+      if (e.key === 'Escape') finish(null);
+    }
+    function finish(value) {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve(value);
+    }
 
     const dialog = document.createElement('div');
     dialog.className = 'dialog-box';
@@ -171,10 +186,7 @@ export function dialogSelect(title, options) {
       const item = document.createElement('div');
       item.className = 'dialog-list-item';
       item.textContent = opt;
-      item.addEventListener('click', () => {
-        overlay.remove();
-        resolve(opt);
-      });
+      item.addEventListener('click', () => finish(opt));
       list.appendChild(item);
     }
 
@@ -184,16 +196,14 @@ export function dialogSelect(title, options) {
     cancelBtn.className = 'dialog-btn dialog-cancel';
     cancelBtn.textContent = 'Cancel';
     cancelBtn.style.marginTop = '8px';
-    cancelBtn.addEventListener('click', () => { overlay.remove(); resolve(null); });
+    cancelBtn.addEventListener('click', () => finish(null));
     dialog.appendChild(cancelBtn);
 
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
 
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) { overlay.remove(); resolve(null); } });
-    document.addEventListener('keydown', function handler(e) {
-      if (e.key === 'Escape') { overlay.remove(); resolve(null); document.removeEventListener('keydown', handler); }
-    });
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(null); });
+    document.addEventListener('keydown', onKey);
   });
 }
 
@@ -224,7 +234,13 @@ export function showDialog(title, htmlContent, buttons = []) {
   dialog.appendChild(titleEl);
   dialog.appendChild(body);
 
-  function close() { overlay.remove(); }
+  function onKey(e) {
+    if (e.key === 'Escape') close();
+  }
+  function close() {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+  }
 
   for (const btn of buttons) {
     const el = document.createElement('button');
@@ -242,7 +258,5 @@ export function showDialog(title, htmlContent, buttons = []) {
   document.body.appendChild(overlay);
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  document.addEventListener('keydown', function handler(e) {
-    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', handler); }
-  });
+  document.addEventListener('keydown', onKey);
 }

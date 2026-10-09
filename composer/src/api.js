@@ -3,18 +3,19 @@
  * All endpoints are proxied via Vite's /api prefix.
  */
 
+import { formatApiError } from './model/apierror.js';
+
 const BASE = '/api';
 
 async function handleResponse(res) {
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
+    let body = null;
     try {
-      const body = await res.json();
-      msg = body.detail || body.message || JSON.stringify(body);
+      body = await res.json();
     } catch {
-      // ignore parse errors
+      // not JSON
     }
-    const err = new Error(msg);
+    const err = new Error(formatApiError(res.status, body));
     err.status = res.status;
     throw err;
   }
@@ -113,12 +114,11 @@ export async function exportMix(project, format = 'wav', { targetLufs = null, tr
     body: JSON.stringify(project),
   });
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      msg = body.detail || body.message || JSON.stringify(body);
-    } catch { /* ignore */ }
-    throw new Error(msg);
+    let body = null;
+    try { body = await res.json(); } catch { /* not JSON */ }
+    const err = new Error(formatApiError(res.status, body));
+    err.status = res.status;
+    throw err;
   }
   const blob = await res.blob();
   // Backend clip/peak warning (contract 2 export), e.g. "Mix peaked at +6.0 dBFS..."
