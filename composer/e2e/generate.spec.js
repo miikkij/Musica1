@@ -82,6 +82,7 @@ test('generate a loop: job progress, clip appears, meta travels to the timeline'
   await expect(page.locator('#gen-generator option[value="ace_step"]')).toBeDisabled();
   await expect(page.locator('#gen-generator option[value="ace_step"]')).toHaveAttribute('title', /not running/);
   await expect(page.locator('#gen-mode option')).toHaveText(['Loop', 'One-shot', 'Variations']);
+  await expect(page.locator('#btn-gen-options')).toBeVisible();
 
   // Schema form: bars for loop, note for one-shot.
   await expect(page.locator('#gen-f-bars')).toBeVisible();
@@ -141,4 +142,19 @@ test('unsupported project BPM is reported before any request', async ({ page, pa
   await page.click('#btn-generate');
   await expect(page.locator('#gen-status')).toHaveText(/Project BPM 125 isn't supported/);
   expect(gen.posts).toHaveLength(0);
+});
+
+test('a generator without sampler options hides the Options button', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  await mockGeneration(page, api);
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [RC, {
+    ...ACE, available: true, reason: '', capabilities: ['song'],
+    params_schema: { type: 'object', properties: { prompt: { type: 'string', 'x-widget': 'prompt' },
+      lyrics: { type: 'string', title: 'Lyrics', 'x-widget': 'textarea', 'x-modes': ['song'] } } },
+  }] }));
+  await page.goto('/');
+  await page.selectOption('#gen-generator', 'ace_step');
+  await expect(page.locator('#gen-mode')).toHaveValue('song');
+  await expect(page.locator('#gen-f-lyrics')).toBeVisible();
+  await expect(page.locator('#btn-gen-options')).toBeHidden();
 });

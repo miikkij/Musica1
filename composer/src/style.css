@@ -1096,6 +1096,7 @@ select:focus {
 .job-msg { margin-top: 3px; opacity: 0.7; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Generate panel: generators, schema form, progress, history (Session 4) ── */
+#generate-panel [hidden] { display: none !important; } /* beats inline display:flex rows */
 .gen-selectors { display: flex; gap: 4px; margin-bottom: 6px; }
 .gen-selectors select { flex: 1; min-width: 0; font-size: 11px; }
 #gen-fields:empty { display: none; }
