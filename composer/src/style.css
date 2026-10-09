@@ -1143,3 +1143,15 @@ select:focus {
 .ctx-item.disabled:hover { background: transparent; }
 .ai-song-form label { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }
 .ai-song-form textarea, .ai-song-form input { width: 100%; }
+
+/* ── Clip analysis badges (features/audio-tools.js) ──────────────────────── */
+.clip-badges { margin-left: 6px; display: inline-flex; gap: 3px; vertical-align: middle; }
+.clip-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255,255,255,0.08);
+  color: #cfd8e3;
+}
+.clip-badge.warn { background: rgba(245,158,11,0.18); color: #f59e0b; }

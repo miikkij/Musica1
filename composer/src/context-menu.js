@@ -1,6 +1,8 @@
 /**
  * Right-click context menu for clips and track headers on the timeline.
  * Active in any mode (not just Move) for usability. Items carry data-kind="clip|track".
+ * Static items (index.html) report their data-action to the initContextMenu callback;
+ * features add their own items with addContextMenuItems (each with its own handler).
  */
 
 const menu = document.getElementById('context-menu');
@@ -10,6 +12,7 @@ export function initContextMenu(onAction) {
   actionCallback = onAction;
 
   menu.querySelectorAll('.ctx-item').forEach(item => {
+    if (item.dataset.feature) return; // feature items handle their own clicks
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       if (item.classList.contains('disabled')) return; // greyed out: its title says why
@@ -28,6 +31,35 @@ export function initContextMenu(onAction) {
   });
 }
 
+/**
+ * Add feature items to the menu, before the first danger item of that kind (or at the end),
+ * preceded by a separator.
+ * @param {'clip'|'track'} kind
+ * @param {Array<{action: string, label: string, onClick: () => void}>} items
+ */
+export function addContextMenuItems(kind, items) {
+  const anchor = [...menu.querySelectorAll(`.ctx-separator[data-kind="${kind}"]`)].pop() || null;
+  const sep = document.createElement('div');
+  sep.className = 'ctx-separator';
+  sep.dataset.kind = kind;
+  sep.dataset.feature = '1';
+  menu.insertBefore(sep, anchor);
+  for (const { action, label, onClick } of items) {
+    const el = document.createElement('div');
+    el.className = 'ctx-item';
+    el.dataset.kind = kind;
+    el.dataset.action = action;
+    el.dataset.feature = '1';
+    el.textContent = label;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideContextMenu();
+      onClick();
+    });
+    menu.insertBefore(el, anchor);
+  }
+}
+
 export function showContextMenu(x, y, kind = 'clip') {
   menu.querySelectorAll('[data-kind]').forEach(el => {
     el.style.display = el.dataset.kind === kind ? '' : 'none';
@@ -35,12 +67,13 @@ export function showContextMenu(x, y, kind = 'clip') {
   menu.style.left = '0px';
   menu.style.top = '0px';
   menu.classList.add('visible');
-  const posX = Math.min(x, window.innerWidth - Math.max(170, menu.offsetWidth));
-  const posY = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4));
+  const w = menu.offsetWidth || 170;
+  const h = menu.offsetHeight || 210;
+  const posX = Math.max(0, Math.min(x, window.innerWidth - w - 4));
+  const posY = Math.max(0, Math.min(y, window.innerHeight - h - 4));
 
   menu.style.left = posX + 'px';
   menu.style.top = posY + 'px';
-  menu.classList.add('visible');
 }
 
 /** Grey out (or re-enable) every item with this action; `title` explains why. */

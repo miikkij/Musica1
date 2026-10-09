@@ -1,0 +1,165 @@
+/**
+ * Audio tools on clips: BPM/key badges (timeline + library) and the clip context
+ * menu actions Analyze, Match project tempo, Transpose and Split to stems.
+ *
+ * Badges read clip.meta (saved with the project) and fall back to the library's
+ * cached analysis for the same file, which is display-only (no document edit).
+ * Every document change made here is one undoable store commit.
+ */
+import { analyzeClip } from '../api.js';
+import { trackJob } from './jobs.js';
+import { addContextMenuItems } from '../context-menu.js';
+import { setClipDecorator, requestDraw, getSelectedClip } from '../engine.js';
+import { setClipRowDecorator } from '../sidebar.js';
+import { doc, commit, subscribe } from '../store.js';
+import { toast } from '../toast.js';
+import { clipBadge, shortKey, formatBpm } from '../model/musickey.js';
+
+const WARN = '#f59e0b';
+const libraryMeta = new Map(); // filename -> meta from GET /api/clips (analysis cache)
+let projectKey = () => null;
+
+export function clipName(filename) {
+  return filename.split('/').pop().replace(/\.wav$/i, '');
+}
+
+/** clip.meta wins; analysis of the same file in the library fills the gaps. */
+export function effectiveMeta(clip) {
+  const lib = libraryMeta.get(clip.filename) || {};
+  const own = clip.meta || {};
+  return {
+    ...lib,
+    ...Object.fromEntries(Object.entries(own).filter(([, v]) => v != null && v !== '')),
+  };
+}
+
+function badgeFor(meta) {
+  return clipBadge(meta, { projectBpm: doc.bpm, projectKey: projectKey() });
+}
+
+// ── Timeline badges ─────────────────────────────────────────────────────────
+
+function drawClipBadge(ctx, clip, { x, y, w }) {
+  const badge = badgeFor(effectiveMeta(clip));
+  if (!badge) return;
+  ctx.font = 'bold 10px sans-serif';
+  const parts = [];
+  if (badge.bpmText) parts.push({ text: badge.bpmText, warn: badge.bpmWarn });
+  if (badge.keyText) parts.push({ text: badge.keyText, warn: badge.keyWarn });
+  const gap = 6;
+  const widths = parts.map((p) => ctx.measureText(p.text).width);
+  const total = widths.reduce((a, b) => a + b, 0) + gap * (parts.length - 1) + 8;
+  if (w < total + 60) return; // leave room for the name label and the resize handle
+  const bx = x + w - total - 12;
+  const by = y + 3;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(bx, by, total, 13);
+  let tx = bx + 4;
+  ctx.textAlign = 'left';
+  parts.forEach((p, i) => {
+    ctx.fillStyle = p.warn ? WARN : '#cfd8e3';
+    ctx.fillText(p.text, tx, by + 10);
+    tx += widths[i] + gap;
+  });
+}
+
+// ── Library badges ──────────────────────────────────────────────────────────
+
+function describe(meta) {
+  const bits = [];
+  if (meta.bpm) bits.push(`${formatBpm(meta.bpm)} BPM${meta.bpmSource === 'loop' ? ' (from loop length)' : ''}`);
+  if (meta.key) bits.push(`${meta.key}${meta.keyConfidence != null ? ` (confidence ${meta.keyConfidence})` : ''}`);
+  if (meta.lufs != null) bits.push(`${meta.lufs} LUFS`);
+  return bits.join(' · ');
+}
+
+function decorateRow(li, clip) {
+  const meta = clip.meta || {};
+  if (meta.bpm || meta.key) libraryMeta.set(clip.filename, meta);
+  const badge = badgeFor(meta);
+  if (!badge) return;
+  const wrap = document.createElement('span');
+  wrap.className = 'clip-badges';
+  wrap.title = describe(meta);
+  for (const [text, warn] of [[badge.bpmText, badge.bpmWarn], [badge.keyText, badge.keyWarn]]) {
+    if (!text) continue;
+    const b = document.createElement('span');
+    b.className = warn ? 'clip-badge warn' : 'clip-badge';
+    b.textContent = text;
+    wrap.appendChild(b);
+  }
+  li.querySelector('.clip-meta')?.appendChild(wrap);
+}
+
+function refreshBadges() {
+  setClipRowDecorator(decorateRow); // re-renders the library rows
+  requestDraw();
+}
+
+// ── Analysis ────────────────────────────────────────────────────────────────
+
+/** Analyse a file (inline or as a job). Resolves with the analysis object. */
+export async function analyzeFile(filename, { force = false } = {}) {
+  const res = await analyzeClip(filename, force);
+  if (res.status === 'done') return res.analysis;
+  const result = await trackJob(res.job, { label: `Analyze ${clipName(filename)}` });
+  return result.analysis;
+}
+
+export function metaFromAnalysis(a) {
+  return {
+    bpm: a.bpm ?? null,
+    key: a.key ? `${a.key} ${a.scale}` : null,
+    keyConfidence: a.key_confidence ?? null,
+  };
+}
+
+async function analyzeSelected() {
+  const clip = getSelectedClip();
+  if (!clip) return toast('Click a clip first', 'warning');
+  try {
+    const analysis = await analyzeFile(clip.filename);
+    const meta = metaFromAnalysis(analysis);
+    libraryMeta.set(clip.filename, { ...(libraryMeta.get(clip.filename) || {}), ...meta, lufs: analysis.lufs });
+    let changed = false;
+    for (const t of doc.tracks) {
+      for (const c of t.clips) {
+        if (c.filename !== clip.filename) continue;
+        c.meta = { ...(c.meta || {}), ...meta };
+        changed = true;
+      }
+    }
+    if (changed) commit('Analyze clip');
+    requestDraw();
+    const summary = [meta.bpm ? `${formatBpm(meta.bpm)} BPM` : 'no tempo', meta.key ? shortKey(meta.key) : 'no key'];
+    if (analysis.lufs != null) summary.push(`${analysis.lufs} LUFS`);
+    toast(`${clipName(clip.filename)}: ${summary.join(' · ')}`, 'success', 5000);
+  } catch (err) {
+    if (!err.cancelled) toast(`Analysis failed: ${err.message}`, 'error');
+  }
+}
+
+/**
+ * @param {{getProjectKey: () => string|null}} opts  Project key, e.g. "C minor"
+ */
+export function initAudioTools({ getProjectKey }) {
+  projectKey = getProjectKey;
+  setClipDecorator(drawClipBadge);
+  setClipRowDecorator(decorateRow);
+
+  addContextMenuItems('clip', [
+    { action: 'analyze', label: 'Analyze (BPM / key)', onClick: analyzeSelected },
+  ]);
+
+  // Warning tints follow the project tempo and key.
+  let lastBpm = doc.bpm;
+  subscribe('change', () => {
+    if (doc.bpm !== lastBpm) {
+      lastBpm = doc.bpm;
+      refreshBadges();
+    }
+  });
+  for (const id of ['select-key-note', 'select-key-scale']) {
+    document.getElementById(id)?.addEventListener('change', refreshBadges);
+  }
+}

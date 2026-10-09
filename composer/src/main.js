@@ -10,6 +10,7 @@ import { initContextMenu, showContextMenu } from './context-menu.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
+import { initAudioTools } from './features/audio-tools.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { clipEnd, contentEnd } from './model/loop.js';
@@ -199,6 +200,7 @@ document.getElementById('btn-refresh-clips').addEventListener('click', () => ref
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
 initJobs();
+initAudioTools({ getProjectKey: () => `${projectState.keyNote} ${projectState.keyScale}` });
 
 // ── Project new / save / load / export ────────────────────────────────────────
 document.getElementById('btn-new').addEventListener('click', async () => {

@@ -32,6 +32,7 @@ let selectedAutomationPoint = null; // { trackId, pointIndex } or null
 let hoveredAutomationPoint = null;  // { trackId, pointIndex } or null
 let onSelectCallback = null;
 let onChangeCallback = null;
+let clipDecorator = null; // features can draw extras (badges) on top of each clip
 
 // Layout constants
 const TRACK_HEIGHT = 90;
@@ -113,6 +114,8 @@ export function getSnap() { return snap; }
 export function getIsPlaying() { return player.isPlaying(); }
 export function setOnSelect(cb) { onSelectCallback = cb; }
 export function setOnChange(cb) { onChangeCallback = cb; }
+/** fn(ctx, clip, {x, y, w, h}) draws over a (non-missing) clip after the waveform and label. */
+export function setClipDecorator(fn) { clipDecorator = fn; requestDraw(); }
 
 export function play(fromTime) { player.play(fromTime); }
 export function stopPlayback() { player.stop(); }
@@ -613,6 +616,11 @@ function drawClip(clip, track, trackY) {
     const maxChars = Math.floor((clipW - 10) / 6);
     const displayName = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
     ctx.fillText(displayName, x1 + 4, clipY + 12);
+  }
+
+  if (clipDecorator) {
+    ctx.save();
+    try { clipDecorator(ctx, clip, { x: x1, y: clipY, w: clipW, h: clipH }); } finally { ctx.restore(); }
   }
 }
 
@@ -1141,6 +1149,7 @@ async function onDrop(e) {
   const meta = {};
   if (clipData.meta && typeof clipData.meta === 'object') Object.assign(meta, clipData.meta); // e.g. midi, prompt, seed
   if (clipData.bpm != null) meta.bpm = clipData.bpm;
+  if (clipData.key) meta.key = clipData.key;
 
   try {
     if (track) {

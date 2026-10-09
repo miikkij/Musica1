@@ -132,16 +132,45 @@ export async function loopClip(filename, repeatCount) {
 }
 
 /**
- * POST /api/stretch — time-stretch a clip to a new BPM
+ * POST /api/stretch — time-stretch and/or transpose a clip into a new file
  * @param {string} filename
- * @param {number} originalBpm
- * @param {number} targetBpm
+ * @param {{originalBpm?: number, targetBpm?: number, semitones?: number, engine?: 'signalsmith'|'librosa'}} opts
+ * @returns {Promise<{output_filename: string, engine: string, target_bpm: number|null, semitones: number}>}
  */
-export async function stretchClip(filename, originalBpm, targetBpm) {
+export async function stretchClip(filename, { originalBpm = null, targetBpm = null, semitones = 0, engine = null } = {}) {
+  const body = { filename, original_bpm: originalBpm, target_bpm: targetBpm, semitones };
+  if (engine) body.engine = engine;
   const res = await fetch(`${BASE}/stretch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename, original_bpm: originalBpm, target_bpm: targetBpm }),
+    body: JSON.stringify(body),
+  });
+  return handleResponse(res);
+}
+
+/**
+ * POST /api/analyze — BPM, beats, key, loudness of a clip
+ * @returns {Promise<{status: 'done', analysis: Object}|{status: 'queued', job: Object}>}
+ */
+export async function analyzeClip(filename, force = false) {
+  const res = await fetch(`${BASE}/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, force }),
+  });
+  return handleResponse(res);
+}
+
+/**
+ * POST /api/stems — separate a clip into stems (a GPU job unless already cached)
+ * @param {'vocals'|'4stem'|'6stem'} preset
+ * @returns {Promise<{status: 'done', result: Object}|{status: 'queued', job: Object}>}
+ */
+export async function splitStems(filename, preset) {
+  const res = await fetch(`${BASE}/stems`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, preset }),
   });
   return handleResponse(res);
 }

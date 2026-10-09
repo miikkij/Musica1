@@ -236,6 +236,15 @@ export async function refreshClipLibrary() {
   renderClipList(clips);
 }
 
+// ── Clip row hook (features/audio-tools.js adds BPM/key badges) ────────────
+let clipRowDecorator = null;
+
+/** fn(li, clip) runs for every rendered library row. Re-renders the current list. */
+export function setClipRowDecorator(fn) {
+  clipRowDecorator = fn;
+  if (lastClips.length > 0) renderClipList(lastClips);
+}
+
 // ── Live library updates (Session 1: GET /api/events SSE) ──────────────────
 let clipEvents = null;
 let clipEventsTimer = null;
@@ -318,7 +327,7 @@ function clipItem(clip, prefix = '') {
   const meta = document.createElement('span');
   meta.className = 'clip-meta';
   const dur = clip.duration != null ? `${Number(clip.duration).toFixed(2)}s` : '';
-  const bpm = clip.bpm != null ? ` · ${clip.bpm} BPM` : '';
+  const bpm = clip.bpm != null ? ` · ${clip.bpm} BPM` : ''; // analysed BPM shows as a badge instead
   const time = clip.created_at ? ` · ${formatTime(clip.created_at)}` : '';
   meta.textContent = dur + bpm + time;
 
@@ -330,9 +339,13 @@ function clipItem(clip, prefix = '') {
   li.dataset.clip = JSON.stringify({
     filename: clip.filename,
     duration: clip.duration ?? null,
-    bpm: clip.bpm ?? null,
+    bpm: clip.bpm ?? clip.meta?.bpm ?? null,
+    key: clip.meta?.key ?? null,
     meta: clipMeta,
   });
+  if (clipRowDecorator) {
+    try { clipRowDecorator(li, clip); } catch (err) { console.error('clip row decorator failed', err); }
+  }
 
   li.addEventListener('dragstart', (e) => {
     const clipData = JSON.parse(li.dataset.clip);
