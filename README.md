@@ -292,6 +292,8 @@ The backend dependencies (FastAPI, uvicorn, …) are part of `uv sync`.
 - **Three Modes** — Cursor (seek), Move (drag clips), Select (regions) — switch with 1/2/3 keys
 - **BPM Snap** — clips snap to beat boundaries when moving (toggle with toolbar)
 - **Song Length** — auto-extends or set a target duration in mm:ss
+- **Generation hub** — pick a generator and mode (Loop, One-shot, Variations ×N, Full song); generation runs as a background job with progress, queue position and Cancel; variations land as a group in the library with **Audition**
+- **Timeline AI actions** — right-click a clip: Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument; right-click empty space: Full Song Draft (needs ACE-Step, see *Optional generators*)
 - **Advanced Generation** — full sampler options modal (seed, steps, CFG, sampler, sigma, negative prompt)
 - **Prompt Guide** — built-in help with all instrument/timbre/FX/behavior tags
 - **Random Prompt** — generates tag-based prompts from the Foundation-1 vocabulary
@@ -325,7 +327,9 @@ Browser
 └── Composer App (port 8000)                       │
     ├── Canvas Timeline Engine (custom JS)         │
     └── FastAPI Backend ◄──────────────────────────┘
-        ├── /api/generate   (proxies to Gradio)
+        ├── /api/generators (available generators + capabilities)
+        ├── /api/generate   (starts a job: Gradio or ACE-Step)
+        ├── /api/jobs       (progress / cancel; events on /api/events)
         ├── /api/clips      (list/serve WAVs)
         ├── /api/bpm        (BPM detection)
         ├── /api/project    (save/load)
@@ -343,6 +347,45 @@ git pull upstream main   # fetch latest changes from RC Stable Audio Tools
 ```
 
 ---
+
+## Optional generators
+
+The Composer talks to generation backends over HTTP and shows only what is installed and running. A backend that isn't reachable is listed but disabled, and its tooltip says why. Generators run as **separate services in their own folders and virtual environments**, never inside Musica1's `.venv`.
+
+| Generator | What it adds | Needs |
+|---|---|---|
+| **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a clip | `run_gradio.py` running (port 7860) |
+| **ACE-Step 1.5** (MIT) | Full songs with lyrics; timeline actions Regenerate Region, Extend, Add Part, Extract Instrument | Separate install, ~15 GB of models, NVIDIA GPU (CUDA 12.8 driver) |
+| Stable Audio 3 | Not wired in yet. See `docs/superpowers/specs/2026-10-09-sa3-feasibility.md` | Gated Hugging Face weights |
+
+**Foundation-1.2:** the *Samples* and *Keybeds* checkpoints are in the same `RoyalCities/Foundation-1` repo as Foundation-1 and are picked up from `models/` automatically; *Samples* loads first.
+
+### ACE-Step 1.5
+
+```powershell
+# outside the Musica1 folder (it needs Python 3.11 and its own torch)
+git clone https://github.com/ACE-Step/ACE-Step-1.5 ..\ACE-Step-1.5
+cd ..\ACE-Step-1.5
+uv sync
+uv run acestep-download --model acestep-v15-base   # turbo + base models, ~15 GB
+cd ..\Musica1
+start_ace_step.bat                                  # or set "ace_step_autostart": true for start.bat
+```
+
+`config.json` settings: `ace_step_url` (default `http://127.0.0.1:8011`), `ace_step_dir` (default `../ACE-Step-1.5`) and `ace_step_autostart`.
+
+- The script loads the turbo model plus the base model, which **Add Part** and **Extract** need. Set `ACE_STEP_NO_BASE=1` to save about 5 GB of VRAM; those two actions are then unavailable.
+- It keeps idle models in system RAM (`ACESTEP_OFFLOAD_TO_CPU=true`) so they fit next to the Gradio model on a 24 GB GPU.
+- Generated files go to `generations/ACE/`.
+
+**Timeline actions.** Draw a region in Select mode (key `3`), then right-click:
+- **Regenerate Region**: a new take of that part of a clip. It goes on a new track; the original track is muted for A/B, not deleted.
+- **Extend Clip**: continues a clip by 2, 4, 8 or 16 bars.
+- **Add Part Over Region**: a bass, drums or other part generated against the mix of the region.
+- **Extract Instrument**: isolates one instrument from a clip.
+- **Full Song Draft**: a whole song from a prompt and optional lyrics, at the project tempo and key.
+
+Every action is a single undo step.
 
 ## 🛠️ Advanced Usage
 

@@ -23,7 +23,7 @@ Musica1/
 │   │   │   ├── clips.py             # Recursive list/serve, POST /notify (Send to Composer)
 │   │   │   ├── events.py            # GET /api/events (SSE)
 │   │   │   ├── bpm.py               # BPM detection (librosa)
-│   │   │   ├── generate.py          # Proxy to Gradio generation API
+│   │   │   ├── generate.py          # GET /api/generators, POST /api/generate (-> job)
 │   │   │   ├── project.py           # Save/load project JSON
 │   │   │   ├── export.py            # Mix tracks to single WAV
 │   │   │   ├── stretch.py           # Time-stretch clips
@@ -33,7 +33,13 @@ Musica1/
 │   │       ├── events.py            # In-process pub/sub: publish(event)
 │   │       ├── library.py           # Recursive clip scan, metadata, mtime watcher
 │   │       ├── paths.py             # safe_join(), project-name validation
-│   │       └── gradio_proxy.py      # Name-based Gradio /generate client + submit() jobs
+│   │       ├── gradio_proxy.py      # Name-based Gradio /generate client + submit() jobs
+│   │       └── generators/          # Generator protocol + registry (Session 4)
+│   │           ├── base.py          # Generator protocol, capabilities, errors, result shape
+│   │           ├── __init__.py      # Registry: register/get/describe_all, cached health checks
+│   │           ├── common.py        # Clip/source resolution, output paths, progress throttling
+│   │           ├── rc_gradio.py     # Foundation/SAO via gradio_proxy: loop, oneshot, variations
+│   │           └── ace_step.py      # ACE-Step 1.5 REST client: song, repaint, extend, lego, extract
 │   ├── src/                         # Frontend (vanilla JS + Vite)
 │   │   ├── main.js                  # App entry: wiring, autosave, keyboard shortcuts, help
 │   │   ├── store.js                 # THE document + undo history + every mutating action (commit)
@@ -56,7 +62,9 @@ Musica1/
 │   │   │   ├── buffers.js           # Decoded-audio LRU cache (1.5 GB), folder-safe clip URLs
 │   │   │   └── peaks-source.js      # Pluggable waveform peaks source (local by default)
 │   │   ├── view/waveform.js         # Cached waveform bitmaps per clip pass and zoom
-│   │   ├── sidebar.js               # Generate panel + clip library
+│   │   ├── sidebar.js               # Prompt tools (autocomplete, guide, Options) + clip library
+│   │   ├── features/generate/       # Generate panel: panel.js (form/jobs/history), state.js, audition.js
+│   │   ├── features/region-ai.js    # Timeline AI actions (context menu) -> jobs -> placeGeneratedClip
 │   │   ├── minimap.js               # Overview strip with draggable viewport
 │   │   ├── toolbar.js               # Mode buttons, zoom, undo/redo buttons
 │   │   ├── context-menu.js          # Right-click menu (clip items / track-header items)
@@ -100,6 +108,56 @@ Musica1/
 - **Security:** every user-supplied path goes through `services/paths.safe_join()` (400 on absolute paths, drive letters, `..`, NUL, `:`, or anything resolving outside the base). Project names: `^[\w\- .]{1,64}$`, no leading dot, no Windows device names. Project bodies: a JSON object, max 5 MB, stored verbatim.
 - **Events (contract 4):** `GET /api/events` is SSE with unnamed `data: {"type": ...}` messages, so use `EventSource.onmessage` and dispatch on `type`. Keepalive every 15 s. Backend code calls `services.events.publish({...})` (thread-safe). Types: `clip_added`, `clips_changed` (2 s mtime poll, only while subscribed), `job_progress`, `job_done`, `job_error`.
 - **Gain law (contract 2):** export renders `master × trackVolume × automation(t)` with the Web Audio StereoPannerNode equal-power pan; normalisation is opt-in (`?normalize=true`). Upstream clips are about 0 dBFS, so unnormalised multi-track mixes often clip; the response carries `X-Musica1-Warning`.
+- **Generators (Session 4):** `services/generators/` defines a `Generator` protocol: `id`, `name`, `capabilities` ⊂ {loop, oneshot, variations, song, repaint, extend, add_part, extract_stem, init_audio}, `available() -> (ok, reason)`, `params_schema()`, `prepare(request)`, `run(request, ctx)`.
+  - `prepare` runs synchronously in the route: 422 for bad input, 502 when the backend is down.
+  - `run` runs as a `services/jobs.py` job with `gpu=True`, so generations and Session 3's GPU jobs never overlap. It returns `{files, midi, items: [{filename, midi, meta}], meta}`. To end a job as cancelled, raise `GenerationCancelled`; the route maps it to `jobs.JobCancelled`.
+  - `GET /api/generators` lists generators with their availability reason and schema. Health checks are cached for 5 s; `?fresh=1` skips the cache.
+  - `POST /api/generate {generator, mode, params, count}` returns 202 `{job_id, ...}`. The old flat body still works for `rc_gradio`.
+  - Results land under the generations root and publish `clip_added`.
+  - Registration order decides which generator the timeline actions use for a capability.
+- **params_schema UI hints:**
+  - `x-modes`: the modes a field applies to.
+  - `x-advanced`: shown under "More".
+  - `x-project`: `bpm` / `key` / `timeSignature`; filled from the project and not shown.
+  - `x-widget`: `prompt` = main textarea, `options` = the sampler Options dialog, `clip` = "use selected clip", `textarea`, `hidden` = set by timeline actions.
+  - The panel's form logic is in `src/model/genform.js` (Vitest).
+- **RC Gradio generator:**
+  - Polls `client.submit()` + `job.status()`. The queue rank is exact. While sampling, progress is an ETA estimate: upstream has no `gr.Progress`, so seconds-per-step is learned from finished takes.
+  - Variations = N submissions with `seed, seed+1, ...`. Upstream's Batch tab has no `api_name`; only `/generate` is exposed.
+  - MIDI is recorded in item meta.
+  - `init_audio` (a clip path) turns on style transfer via `handle_file`.
+  - `job.cancel()` only drops queued work; a take Gradio has already started finishes on the GPU.
+- **ACE-Step 1.5** (verified against github.com/ACE-Step/ACE-Step-1.5 @ `ca1e85fe`, 2026-08-29; MIT licensed):
+  - **Install:** separate install with its own venv (Python 3.11, torch 2.7.1+cu128) at `ace_step_dir`, default `../ACE-Step-1.5`.
+  - **Start:** `start_ace_step.bat`, or `start.bat` when `ace_step_autostart` is true. It listens on `ace_step_url`, default **8011**, because ACE's own default 8001 is often taken.
+  - **Envelope:** every response is `{data, code, error, timestamp, extra}`.
+  - **Submit:** `POST /release_task` (JSON, or multipart with a `src_audio` file) returns a `task_id`.
+  - **Poll:** `POST /query_result {"task_id_list": [id]}`.
+    - `status` is 0 running, 1 done, 2 failed.
+    - `result` is a **JSON string** of items: `progress` and `stage`, then `file` = `/v1/audio?path=...`.
+    - An unknown task id stays at `status 0, result "[]"` forever, so we time out after 120 s.
+    - Poll errors are tolerated for 120 s, because a GPU-bound ACE misses polls.
+  - **Cancel:** there is no cancel endpoint, so cancelling only stops waiting.
+  - **Health:** `/health` must say `service: "ACE-Step API"`.
+  - **Mode mapping:**
+    - song = `text2music`. Send `thinking`/`use_cot_*: false`, an int `bpm`, `key_scale` like "A minor", only the numerator for `time_signature`, `audio_duration`, and the lyrics or `[Instrumental]`.
+    - repaint = `repaint` with `repainting_start`/`repainting_end`.
+    - extend = `repaint` with the window past the source end; ACE right-pads and outpaints (`padding_utils.py`).
+    - add_part = `lego` + `track_name`.
+    - extract_stem = `extract`.
+  - **Base model:** lego and extract need `acestep-v15-base`, loaded in slot 2 via `ACESTEP_CONFIG_PATH2`. ACE silently falls back to its primary model for an unknown `model`, so we check `/v1/model_inventory` first.
+  - **Output:** 48 kHz WAV in `generations/ACE/{Songs,Repaint,Extend,Parts,Stems}/`.
+  - **Track names:** `vocals, backing_vocals, drums, bass, guitar, keyboard, percussion, strings, synth, fx, brass, woodwinds`.
+- **Timeline AI actions:**
+  - **Menus:** the clip menu has Regenerate Region, Extend Clip, Add Part Over Region and Extract Instrument; the empty-timeline menu has Add Part and Full Song Draft.
+  - **Sources** are sent as `{project, start, end}` and rendered server-side with the contract-2 mix (`common.render_source`), so trimmed or looped clips are sent exactly as heard. A clip on its own is rendered at unity gain; Add Part sends the audible mix of the region.
+  - **Placement** (`model/regionai.js`):
+    - repaint: only the region is placed (cut from the full-length result via the clip `offset`), on a new track; the original track is muted.
+    - extend: appended on the same track, with `offset` = source length.
+    - add part: a new track at the region start.
+  - One `placeGeneratedClip()` store action = one undo entry.
+  - Menu items are greyed out with the reason when no available generator has the capability.
+  - `POST /api/export` also takes `start`/`end`.
 - **Generation errors** are HTTP errors: 502 (Gradio down or failed) or 422 (bad or unsupported value), never 200 with `status:"error"`.
 - **Windows compatibility** — time-stretch uses `librosa.effects.time_stretch` (phase vocoder), NOT `torchaudio.sox_effects` which requires SoX
 - **Gradio 6.x** — uses `js=` parameter, not `_js=` for JavaScript callbacks on buttons
@@ -126,6 +184,16 @@ cd composer && npx vite
 cd composer && npm run build
 # Then just run the backend — it serves dist/ automatically
 uv run python -m composer.server.app
+```
+
+### Optional generator: ACE-Step 1.5
+
+Install it **outside** this repo, in its own venv. Never add its dependencies to Musica1's `pyproject.toml`.
+```powershell
+git clone https://github.com/ACE-Step/ACE-Step-1.5 E:\dev\GitHub\ACE-Step-1.5
+cd E:\dev\GitHub\ACE-Step-1.5; uv sync                     # Python 3.11 + torch 2.7.1+cu128
+uv run acestep-download --model acestep-v15-base             # turbo (main) + base, ~15 GB
+cd E:\dev\GitHub\Musica1; .\start_ace_step.bat            # port from config.json ace_step_url (8011)
 ```
 
 ### Running tests
@@ -186,6 +254,17 @@ git push origin main     # push to our repo
 - Performance: LRU audio cache, cached waveform bitmaps, playhead on its own canvas layer
 - Vitest unit tests and a Playwright e2e smoke suite. Dead `timeline.js`/`transport.js` and the `tone`/`waveform-playlist` deps were removed
 
+### Generation hub (October 2026, Session 4)
+- Generator registry and `GET /api/generators`. `POST /api/generate` runs as a job, with progress and cancel over SSE, and is re-attached after a page reload.
+- Generate panel:
+  - Generator and mode selectors; unavailable generators are disabled and show the reason.
+  - Schema-driven form, a progress bar with queue position and ETA, Cancel, and a list of recent generations.
+  - Variations ×N land as a group in the library, with "Audition" to play the takes in sequence.
+  - Library drags carry clip meta (MIDI path, prompt, seed).
+- RC Gradio modes: Loop, One-shot (note/octave), Variations, MIDI, and style transfer from a selected clip. Foundation-1.2 Samples was verified live.
+- ACE-Step 1.5 generator and the timeline AI actions (see Key Technical Decisions).
+- Stable Audio 3: feasibility study only, blocked on gated weights (`docs/superpowers/specs/2026-10-09-sa3-feasibility.md`).
+
 ### Known Limitations
 - Select mode now only sets the loop region. There is no multi-clip selection, and no copy/paste
 - Clip `offset` (trim start) is stored, played and exported, but there's no UI to trim yet
@@ -195,6 +274,13 @@ git push origin main     # push to our repo
 - Waveform peaks are computed on the main thread (about 10 ms per 30 s stereo clip, once per file)
 - The minimap only scrolls horizontally when clicked or dragged; vertical scrolling is via wheel or scrollbar
 - Composer's BPM must be one the loaded model supports to generate (Foundation-1: 100/110/120/128/130/140/150); other values get a 422
+- Cancelling a generation only stops Musica1 waiting. A Gradio take that has already started, and any ACE-Step task, still finishes on the GPU, because neither backend can abort a running sample.
+- RC Gradio progress during sampling is an estimate (upstream reports no step progress). The queue position is exact.
+- ACE-Step turbo + base + Gradio don't all fit fully resident on one 24 GB GPU when other apps also use VRAM.
+  - `start_ace_step.bat` therefore defaults to `ACESTEP_OFFLOAD_TO_CPU=true`. Without it, extract crawled until ACE's 600 s timeout.
+  - `ACE_STEP_NO_BASE=1` skips the base model, which disables Add part and Extract.
+- ACE-Step lego/extract output quality, and how well repaint/extend seams fit musically, have only been checked by ear, not measured. Regenerated regions are placed with hard edges (no crossfade).
+- Generation meta (prompt, seed) is attached to library drags only for clips generated in this browser; the history lives in `localStorage.composer_gen_history`. The MIDI path comes from the backend, so everyone gets it.
 - (Fixed: loop-extend is free-form; clips can be dragged between tracks; loop playback, undo/redo, missing-clip restore and the playback/export gain mismatch)
 
 ## Coding Conventions
