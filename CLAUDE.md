@@ -54,7 +54,8 @@ Musica1/
 │   │           ├── rc_gradio.py     # Foundation/SAO via gradio_proxy: loop, oneshot, variations
 │   │           └── ace_step.py      # ACE-Step 1.5 REST client: song, repaint, extend, lego, extract
 │   ├── src/                         # Frontend (vanilla JS + Vite)
-│   │   ├── main.js                  # App entry: wiring, autosave, keyboard shortcuts, help
+│   │   ├── main.js                  # App entry: wiring, autosave, action registrations (shortcuts), help
+│   │   ├── actions.js               # Action registry: labels, shortcuts, run(); keydown, palette, hints read it
 │   │   ├── store.js                 # THE document + undo history + every mutating action (commit)
 │   │   ├── engine.js                # Canvas timeline view: drawing + pointer interaction
 │   │   ├── model/                   # Pure logic, no DOM/audio (unit-tested in test/)
@@ -65,6 +66,16 @@ Musica1/
 │   │   │   ├── clipedit.js          # Left trim, split, loop phase, sourcePositionAt (sample mapping)
 │   │   │   ├── fades.js             # Equal-power clip fades + 5 ms de-click, scheduled envelope events
 │   │   │   ├── selection.js         # Group move planning, rubber-band hits, group span
+│   │   │   ├── markers.js           # Section markers: sanitise, section bounds, Duplicate Section plan
+│   │   │   ├── ruler.js             # Ruler ticks (bars/beats or time), bar.beat.tick / mm:ss.mmm readouts
+│   │   │   ├── trackheader.js       # Track header layout + hit tests, dB readout, pan knob drag, height limits
+│   │   │   ├── meter.js             # Peak-meter ballistics, short-term loudness (LUFS) on preallocated buffers
+│   │   │   ├── view.js              # Zoom limits, zoom to fit, follow-playhead paging
+│   │   │   ├── savestate.js         # Dirty state (hash of the history snapshot), project-name rule
+│   │   │   ├── exportopts.js        # Export dialog ranges, file name, /api/export query
+│   │   │   ├── fuzzy.js             # Command palette fuzzy match + ranking
+│   │   │   ├── keys.js              # Canonical shortcut strings (eventToKey, normalizeKey, formatKey)
+│   │   │   ├── midi.js              # Dependency-free SMF parser (notes, tempo map), midiPathOf(clip)
 │   │   │   ├── clipboard.js         # Clip copy/paste as data (relative tracks/times)
 │   │   │   ├── clipname.js          # Short clip display names (displayName / fullName)
 │   │   │   ├── automation.js        # Automation value at t, point edits, per-window events
@@ -100,15 +111,25 @@ Musica1/
 │   │   │   ├── events.js            # The one shared EventSource (reconnects with backoff)
 │   │   │   ├── jobs.js              # Jobs panel (progress, cancel) + trackJob(job) -> Promise<result>
 │   │   │   ├── audio-tools.js       # BPM/key badges; Analyze, Match tempo, Transpose, Split to stems
+│   │   │   ├── markers.js           # Marker prompts, colour swatches, section actions (select/duplicate/loop)
+│   │   │   ├── meters.js            # Track + master meters, loudness readout (overlay loop, ≤ 30 fps)
+│   │   │   ├── position.js          # LCD position readout in the transport bar
+│   │   │   ├── project-status.js    # Project name, dirty dot, "Saved hh:mm", New/Load warnings, beforeunload
+│   │   │   ├── export-dialog.js     # The export modal (format, loudness, range, file name, result)
+│   │   │   ├── palette.js           # Command palette (Ctrl+K) over the action registry
+│   │   │   ├── midi-viewer.js       # Piano-roll dialog for a clip's MIDI + Download .mid
+│   │   │   ├── track-color.js       # Track colour palette popover
+│   │   │   ├── onboarding.js        # Empty-project card (three steps)
 │   │   │   └── peaks.js             # Plugs GET .../peaks into peaks-source
 │   │   ├── sidebar.js               # Prompt tools (autocomplete, guide, Options); re-exports the library API
 │   │   ├── minimap.js               # Overview strip with draggable viewport
 │   │   ├── toolbar.js               # Mode buttons, snap grid select, zoom, undo/redo buttons
-│   │   ├── context-menu.js          # Right-click menu (clip / track-header / timeline items)
+│   │   ├── context-menu.js          # Right-click menu: kinds, submenus (Loop/AI/Tempo & Key), keyboard nav, hints
 │   │   ├── project.js               # Save/load/new/export UI around model/project.js
 │   │   ├── toast.js                 # Toast notifications + dialog system
 │   │   ├── api.js                   # Fetch wrappers for all backend endpoints
-│   │   └── style.css                # Dark theme CSS
+│   │   ├── style.css                # Dark theme CSS
+│   │   └── chrome.css               # Ruler/header/meter/transport/menu/palette/dialog styles + a11y pass (loaded after style.css)
 │   ├── scripts/check-node.mjs       # Node.js 22.12+ check (start.bat)
 │   ├── test/                        # Vitest unit tests for src/model (+ fixtures/)
 │   ├── tests/                       # pytest suite for the backend (+ fixtures/: real Gradio schema)
@@ -139,15 +160,21 @@ Musica1/
 
 - **Canvas-based timeline** — waveform-playlist was used initially but replaced with a custom Canvas engine (`engine.js`) because waveform-playlist doesn't support multiple clips per track or drag-between-tracks
 - **Composer architecture (frontend):** `store.js` owns the document (`doc`: bpm, timeSignature, masterVolume, loopRegion, markers, tracks). Every edit goes through a store action or ends with `commit(label)`. Never mutate `doc` from UI code without committing. Gestures (drags) mutate live, call `touch()` for redraws, and commit **once on pointerup**. Continuous controls (sliders, BPM typing) commit with a `coalesceKey`. Subscribers: `change` (redraw, mixer sync, reschedule), `history` (toolbar), `applied` (document replaced by load/undo: resync UI and playback). `engine.js` holds only view state (zoom, scroll, selection, drag).
-- **Project format v2 (contract 3)** is implemented in `src/model/project.js`. Clips may carry `mute: true` (per-clip mute; omitted when off), `phase` (seconds into the loop segment where the first pass starts, 0 ≤ phase < duration; set by left-trimming or splitting a looped clip), and `fadeIn` / `fadeOut` (seconds, equal-power). All three are optional, serialized only when > 0, and migrate absent → 0. The sample heard at clip time t is `offset + ((phase + t) mod duration)` (`model/clipedit.js` `sourcePositionAt`); `passesInWindow`, the waveform view and export's `_clip_samples` all follow it. Save, load and autosave all go through `serializeProject` / `deserializeProject`, which migrate v1 files (`{bpm,keyNote,...}`), v1 autosaves (`{engine:{tracks}}`) and the oldest `file`/`startBar` clips. Unknown keys are preserved at project, track and clip level (in memory as `extras` / `extra`). `keyNote`, `keyScale`, `targetLength` are top-level extras. `automationVisible` is saved as an extra track key (view state). Runtime-only clip fields: `trackId`, `buffer`, `missing`.
+- **Project format v2 (contract 3)** is implemented in `src/model/project.js`. Clips may carry `mute: true` (per-clip mute; omitted when off), `phase` (seconds into the loop segment where the first pass starts, 0 ≤ phase < duration; set by left-trimming or splitting a looped clip), and `fadeIn` / `fadeOut` (seconds, equal-power). All three are optional, serialized only when > 0, and migrate absent → 0. The sample heard at clip time t is `offset + ((phase + t) mod duration)` (`model/clipedit.js` `sourcePositionAt`); `passesInWindow`, the waveform view and export's `_clip_samples` all follow it. Save, load and autosave all go through `serializeProject` / `deserializeProject`, which migrate v1 files (`{bpm,keyNote,...}`), v1 autosaves (`{engine:{tracks}}`) and the oldest `file`/`startBar` clips. Unknown keys are preserved at project, track and clip level (in memory as `extras` / `extra`). `keyNote`, `keyScale`, `targetLength` are top-level extras. `automationVisible` is saved as an extra track key (view state). Tracks may carry `height` (px, 72..240, clamped on load; omitted for the default 90), which is part of the document and of undo. Runtime-only clip fields: `trackId`, `buffer`, `missing`.
   - **Section markers:** top-level `markers: [{id, time, name, color}]` (seconds, sorted by time; `color` `#rrggbb`; `name` ≤ 40 chars, shown as canvas text only). Omitted when empty, absent → `[]`, sanitised by `model/markers.js` `cleanMarkers`. They are part of the document and of undo snapshots. A marker's section runs to the next marker at a later time; the last one to the arrangement end (at least one bar). `planDuplicateSection` copies the clips that **start** in the section (and its markers) to right after it and shifts every clip and marker at or after the section end by the section length; clips that start before the section are left alone. One store action each (`addMarker`, `renameMarker`, `setMarkerColor`, `deleteMarker`, `duplicateSection`; marker drags commit `Move marker` on pointerup).
 - **Selection model:** clip selection is view state in `engine.js` (a set of clip ids plus the last-clicked "primary" clip that single-clip features get from `getSelectedClip()`; `getSelectedClips()` returns all). It is never in the document or undo history; undo prunes ids that no longer exist, load/New clears it. Click selects one clip, Shift/Ctrl-click toggles, Ctrl+A selects all, Esc clears, and in Move mode a drag on empty timeline draws a rubber band. Dragging a selected clip moves the group (`model/selection.js` `planGroupMove`: the leftmost clip snaps, a track change applies only if every target track exists). Delete, D, S, Ctrl+C/X/V and the clip menu act on the whole selection (the menu only when the right-clicked clip is part of it). The clipboard is in memory (`model/clipboard.js`): paste goes to the snapped playhead, onto the source tracks or onto the track whose header was clicked last, creating tracks as needed. Every one of these is a single store action = one undo step.
 - **Snap grid** (toolbar select, view pref `snap` in `localStorage.composer_view`): Bar, 1/2, 1/4, 1/8, 1/16 (note values at the quarter-note tempo, grid restarting at every bar line) or Off; `model/timebase.js` `snapTime`. It applies to move, left trim, loop-extend, loop region, Split Here, paste and library drops; Alt while dragging bypasses it. Fade lengths are never snapped.
 - **Missing audio** never drops clips. They stay in the model flagged `missing`, are drawn as red hatched placeholders, are skipped by playback, are saved unchanged and are listed once in a toast. Autosave (`localStorage.composer_autosave`, v2 JSON) is paused until the startup restore finishes and while any restore runs. View prefs (zoom, loop, metronome, count-in) live in `localStorage.composer_view`.
 - **Undo/redo:** snapshot history (`model/history.js`) of the document only (tracks, clips, automation, bpm, time signature, master, loop region), not zoom, scroll, selection, playhead, key/scale or generation options. Capped at 200 entries. Load/New reset it. Snapshots were chosen over Immer patches because the document is small and restoring a snapshot can't drift.
 - **Playback** (`audio/player.js`) is a lookahead scheduler (25 ms timer, 100 ms window) driven by `PlaybackClock`. Loop wraps are window boundaries, so looping is seamless. Mixer edits apply live via `setTargetAtTime`. Structural edits while playing (clips, fades, loop region, tempo) reschedule from the heard position. Graph: source → clip gain (fade envelope) → automation gain → track gain (volume × mute/solo) → StereoPanner → master, i.e. contract 2, the same law as export.
-- **Rendering:** two stacked canvases. `#timeline-canvas` is static and redrawn only on change through `requestDraw()`. `#timeline-overlay` (playhead) is the only layer repainted during playback. Waveforms are cached bitmaps per (clip pass, zoom) from multi-resolution peaks. `audio/peaks-source.setPeaksProvider()` can plug in server-side peaks.
+- **Rendering:** two stacked canvases. `#timeline-canvas` is static and redrawn only on change through `requestDraw()`. `#timeline-overlay` (playhead, header level meters) is the only layer repainted during playback. `engine.addOverlayListener(fn)` hooks run at the start of every overlay frame (`features/position.js`, `features/meters.js`; a `true` return repaints the meter column); `setTrackMeterPainter` draws into each header's meter well. Waveforms are cached bitmaps per (clip pass, zoom) from multi-resolution peaks. `audio/peaks-source.setPeaksProvider()` can plug in server-side peaks.
 - **Clip URLs:** use `clipPathUrl()` from `audio/buffers.js` (encodes each path segment, keeps `/`).
+- **Timeline geometry:** the ruler is 40 px: a 15 px marker lane on top, the loop band below it, then the bar/beat (or time) ticks (`model/ruler.js`). Track headers are 160 px wide; their controls come from `model/trackheader.js` `headerLayout(height)` (all hit targets ≥ 20 px). A track's height is the optional `height` (72..240 px, default 90) plus the automation lane. e2e geometry lives in `e2e/fixtures.js` `LAYOUT`.
+- **Action registry (`src/actions.js`):** every command is registered once in `main.js` with `{id, label, group, keys, run, enabled?, keywords?, dispatch?, palette?}`. The document keydown handler runs `actionForEvent(e)` (shortcut strings are canonical, `model/keys.js`), the command palette (`Ctrl+K`, `features/palette.js`) lists the registry, and context-menu items (`setShortcutResolver`) and toolbar tooltips show `shortcutHint(id)`, so a shortcut is defined in one place. `Ctrl+B` is registered with `dispatch: false` because `features/library/sidebar-layout.js` owns that key. Add a new command there instead of another `keydown` listener.
+- **Context menu:** items carry `data-kind` (`clip`, `track`, `timeline`, `ruler`, `marker`). Items with `data-group` (or a default group for feature actions in `ACTION_GROUPS`) live in the Loop ▸ / AI ▸ / Tempo & Key ▸ submenus; `addContextMenuItems(kind, items)` accepts an optional `group`. The menu is keyboard-operable (it stops key propagation while focused). In e2e, open a submenu with `openSubmenu(page, group)` and select items with `.ctx-item:not(.ctx-parent)` when matching by text.
+- **Meters:** `audio/mixer.js` taps every strip after the panner and the master after its gain with a splitter + two AnalyserNodes (fftSize 2048, buffers preallocated), and the master again through a K-weighting pair (high shelf 1682 Hz +4 dB, high pass 38 Hz) for loudness. `features/meters.js` reads them at most 30 times a second while playing (`model/meter.js` ballistics, `ShortTermLoudness` over 3 s, no gating, so it is approximate) and idles when stopped. The mixer exists only while playing.
+- **Save state:** `features/project-status.js` compares a hash of the current undo-history snapshot (`store.currentSnapshotJson()`) with the one recorded at the last Save/Load/New (`model/savestate.js`), plus a flag for non-undoable changes (rename, key, song length). It persists in `localStorage.composer_saved`, so a restored autosave that differs from the last save shows as dirty. New/Load ask (`showDialog`) only when dirty; `beforeunload` prompts only when dirty. Save uses the project name and asks only while Untitled (Save As in the palette).
+- **Dialogs:** `toast.js` dialogs and the feature dialogs (export, MIDI, palette) are `role="dialog"` `aria-modal`, use `trapFocus(container)` (Tab stays inside, focus returns to the opener on close; the listener is on the container, not `document`) and `preventDefault()` the keys they consume, so an Enter that closes a dialog can't re-activate the button that opened it. `dialogPrompt(title, value, {suggestions})` shows clickable presets; `showDialog(..., {onClose})` reports every close.
 - **Library & sidebar** (`features/library/`):
   - Rows show `displayName()` (`model/clipname.js`: cleaned prompt, else the file name without timestamp/hash/seed/metadata, max 5 words); the full file name, folder, duration and BPM/key are in the row tooltip. Rows carry `data-filename` (e2e selectors use it). Timeline labels may import the same `displayName`.
   - Search (name, file name, folder, prompt; all words must match) and chips (folder, Fits tempo ±0.5 BPM or half/double, Fits key = same pitch set) live in `model/libraryfilter.js`; the state persists in `localStorage.composer_library_filter`.
@@ -206,7 +233,7 @@ Musica1/
   - **Output:** 48 kHz WAV in `generations/ACE/{Songs,Repaint,Extend,Parts,Stems}/`.
   - **Track names:** `vocals, backing_vocals, drums, bass, guitar, keyboard, percussion, strings, synth, fx, brass, woodwinds`.
 - **Timeline AI actions:**
-  - **Menus:** the clip menu has Regenerate Region, Extend Clip, Add Part Over Region and Extract Instrument; the empty-timeline menu has Add Part and Full Song Draft.
+  - **Menus:** the clip menu's AI ▸ submenu has Regenerate Region, Extend Clip, Add Part Over Region and Extract Instrument; the empty-timeline menu has Add Part and Full Song Draft.
   - **Sources** are sent as `{project, start, end}` and rendered server-side with the contract-2 mix (`common.render_source`), so trimmed or looped clips are sent exactly as heard. A clip on its own is rendered at unity gain; Add Part sends the audible mix of the region.
   - **Placement** (`model/regionai.js`):
     - repaint: only the region is placed (cut from the full-length result via the clip `offset`), on a new track; only the original **clip** is muted (`clip.mute`), the rest of its track keeps playing.
@@ -323,10 +350,11 @@ git push origin main     # push to our repo
 - **Backend:** clips (recursive library, Send to Composer), SSE events, jobs, generators (RC Gradio, ACE-Step), analysis, stretch/transpose, stems, peaks, project save/load, export with loudness target; path safety and Host checks
 - **Timeline:** canvas engine with multi-clip tracks, drag from the library (new track below), move between tracks, loop-extend by the right edge, snap grid, short clip labels (full name in the tooltip), minimap, vertical/horizontal scroll and zoom, waveform bitmaps, missing-clip placeholders, BPM/key badges
 - **Editing:** undo/redo for every document edit, left-edge trim (also on loops), split (S / Split Here), clip fades with handles, multi-clip selection (click, Shift/Ctrl-click, rubber band, Ctrl+A), group moves, copy/cut/paste, duplicate/delete, Loop x2/x4/Loop to Fill, per-clip mute, track rename/reorder/delete, volume automation lanes, snap grid (bar to 1/16, Alt to bypass)
-- **Mixer and transport:** volume, pan, mute/solo, master (all live), loop region, metronome with count-in, time signature, auto-stop
+- **Mixer and transport:** volume (dB readout), pan knob, mute/solo, master (all live), track colours and heights, per-track and master meters with clip light and ≈ LUFS, position readout, loop region, metronome with count-in, time signature, auto-stop
+- **View and chrome:** bars/beats or time ruler, section markers with section actions, zoom to fit, follow playhead, command palette, context-menu submenus with shortcut hints, project name with dirty state, MIDI viewer, empty-project card, keyboard/focus/contrast pass outside the sidebar
 - **Generation:** Generate panel (generator/mode selectors, schema form, jobs with progress/cancel, history, variations with Audition, match tempo for unsupported BPMs, sampler Options dialog, prompt guide, random prompt, autocomplete), timeline AI actions (Regenerate Region, Extend Clip, Add Part, Extract Instrument, Full Song Draft)
 - **Audio tools:** Analyze, Match Project Tempo, Transpose, Split to Stems
-- **Project:** format v2 with migration, autosave to localStorage, New/Save/Load, export WAV/MP3 with optional LUFS target
+- **Project:** format v2 with migration (markers, track heights), autosave to localStorage, New/Save/Load, export dialog (WAV/MP3, LUFS target, whole song / loop / section, file name)
 - **Tests:** pytest (backend), Vitest (src/model), Playwright (mocked API)
 - History of each phase: `CHANGELOG.md` ("Musica1" section)
 
@@ -348,10 +376,14 @@ git push origin main     # push to our repo
 | `L` | Loop on/off |
 | `M` | Metronome on/off |
 | `+` / `=`, `-` | Zoom in / out |
-| `Escape` | Clear the clip and automation selection, close menus and dialogs |
-| `Ctrl+S` | Save project |
+| `F` | Zoom to fit the arrangement |
+| `Escape` | Clear the clip and automation selection, close menus and dialogs (in a submenu: back one level) |
+| `Ctrl+S` | Save project (asks for a name only while Untitled) |
+| `Ctrl+K` | Command palette |
 | `Ctrl+B` | Show / hide the sidebar |
 | `H` | Help |
+| Right-click ruler / marker | Add Marker / rename, colour, select section clips, duplicate or loop section, delete; drag a marker to move it (snapped), double-click to rename |
+| Track header | M / S / Auto buttons, pan knob (drag up/down, double-click centres), volume bar (dB, double-click 0 dB), colour strip (palette), bottom edge (drag: height, double-click: reset) |
 | Wheel / `Shift`+wheel / `Ctrl`+wheel | Scroll tracks / scroll the timeline / zoom |
 | Right-click | Clip menu (Split Here, ...; acts on the selection), track-header menu, or timeline menu (AI actions) |
 | Move mode: left edge / right edge / top corners | Trim the start / loop or shorten / fade in or out (double-click a handle removes the fade) |
@@ -381,6 +413,12 @@ git push origin main     # push to our repo
 - A manual key correction is stored server-side, but undoing the timeline commit doesn't remove the server override (use "Auto" in the key dialog)
 - Projects and autosaves saved before the key became optional usually store `keyNote: "C"`, so they keep C minor (and its tints) until the key is set to "–"
 - Export approximates the browser's mixed mono/stereo up-mix by clip spans; the browser decides per 128-frame render quantum, so the first/last milliseconds of an overlap can differ slightly
+- Meters read the analysers at 30 fps from a 2048-sample window; very short peaks between reads can be missed. The loudness readout is an ungated BS.1770-style short-term value through BiquadFilter K-weighting (approximate); export reports the real integrated LUFS
+- Track volume is a 0..1 gain, so the header's dB readout tops out at 0 dB (no +6 dB headroom on the fader)
+- Duplicate Section copies only clips that start inside the section; a clip that starts earlier and runs into it is neither copied nor shifted
+- The MIDI viewer shows the basic-pitch MIDI as written (always 120 BPM, 4/4 in the file); the grid uses the clip's tempo. "Show MIDI" is in the timeline clip menu only (library rows have no menu entry)
+- The leave-page prompt appears whenever the project is dirty, even though the autosave would restore the work
+- The README screenshots of the clip menu and the export dialog predate the submenus and the single export dialog
 - Stable Audio 3 isn't wired in (gated weights; see `docs/superpowers/specs/2026-10-09-sa3-feasibility.md`)
 
 ## Coding Conventions

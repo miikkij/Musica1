@@ -78,6 +78,24 @@ Changes in this fork, on top of the upstream releases listed further down.
 #### Changed
 - Removed the empty `gen-extra` extra; README, CLAUDE.md and CHANGELOG brought up to date.
 
+### Composer UI
+#### Added
+- Musical ruler: bars, and beats when zoomed in (1, 1.2, 1.3 ...), following tempo and time signature; toggle to minutes and seconds (toolbar or ruler corner).
+- Section markers on a lane at the top of the ruler: add from the ruler's right-click menu with preset names, drag (snapped), double-click to rename, recolour, delete; Select Section Clips, Duplicate Section (clips and markers after it shift right, one undo step) and Loop Section. Saved in project v2 as `markers`.
+- Track headers: larger M (amber) / S (green) and Auto buttons, a pan knob (drag up/down, double-click centres, L30/C/R30), a volume bar with a dB readout, a colour palette on the colour strip, and track height resizing on the bottom edge (saved as an optional track `height`). Hit targets are at least 20 px.
+- Level meters: post-fader peak meter per track, master peak with hold and a latching clip light, and an approximate short-term loudness readout (K-weighted, 3 s). Analysers are read at most 30 times a second and idle when stopped.
+- Position readout (bar.beat.tick and mm:ss.mmm, click swaps), zoom to fit (`F`, toolbar Fit) and Follow playhead.
+- Project name in the header (click to rename), an unsaved-changes dot derived from the undo history, "Saved 12:04", and a leave-page prompt only while dirty.
+- One export dialog: format, loudness target, range (whole song, loop region or a marker section) and file name, then progress and the measured LUFS / true peak.
+- Command palette (`Ctrl+K`) on a single action registry (`src/actions.js`) that also drives the keyboard shortcuts, menu hints and toolbar tooltips.
+- MIDI viewer: Show MIDI... draws a clip's basic-pitch MIDI as a piano roll on its bar grid, with Download .mid (dependency-free parser in `model/midi.js`).
+- Empty-project card with the first three steps, a button to the Generate prompt and the shortcuts link.
+#### Changed
+- Clip menu items are grouped into Loop ▸, AI ▸ and Tempo & Key ▸ submenus with right-aligned shortcut hints; the menu is keyboard-operable and submenus flip near the window edges.
+- Save no longer asks for a name once the project has one (Save As... is in the palette). New and Load ask only when there are unsaved changes, with a dialog instead of a list.
+- Accessibility outside the sidebar: text at least 11 px in the toolbar, transport, headers, menus and dialogs; muted text at 4.5:1; focus rings everywhere; labelled icon buttons; dialogs trap focus and restore it; reduced motion respected.
+- `GET /api/clips/{path}` sends `audio/midi` for `.mid` files on every OS.
+
 ## [0.2.0] - 2026-10-09 — upstream v1.4 sync and backend hardening
 ### Added
 - Upstream RC-stable-audio-tools v1.4 merged: One Shot mode, Keybeds with DecentSampler/SFZ export, Layered Keybeds, Batch Generation, MIDI/spectrogram output, and per-model prompt builders.

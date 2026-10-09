@@ -76,16 +76,19 @@ Then open:
 
 1. **Generate** clips in the Composer's Generate panel, or in the Gradio app and press *Send to Composer*.
 2. **Drag** clips from the library onto the timeline. Drop below the last track to create a new one.
-3. **Arrange.** Move clips (also between tracks), drag a clip's right edge to loop it, mix with volume, pan, mute and solo, open a track's automation lane with **▸ Auto**.
+3. **Arrange.** Move clips (also between tracks), drag a clip's right edge to loop it, mix with the track header's volume, pan knob, **M**ute and **S**olo, open a track's automation lane with **Auto**. Right-click the ruler to add section markers (Intro, Verse, Chorus ...).
 4. **Play** with Space. Draw a loop region in Select mode (`3`) and toggle looping with `L`. `M` toggles the metronome.
-5. **Right-click** a clip for duplicate, loop, mute, analysis, tempo and key tools, stems and AI actions.
+5. **Right-click** a clip for split, duplicate, mute, Loop ▸, AI ▸, Tempo & Key ▸, Show MIDI and delete. **Ctrl+K** opens the command palette with every command.
 6. **Undo** anything with Ctrl+Z.
-7. **Export** the mix as WAV or MP3, and **Save/Load** projects. Work is also auto-saved in the browser.
+7. **Export** the mix (WAV or MP3, loudness target, whole song / loop / a section) and **Save/Load** projects. The dot next to the project name means unsaved changes; work is also auto-saved in the browser.
 
 ### Features
 
 **Timeline and editing**
-- **Canvas timeline**: multi-clip tracks, waveforms (server-side peaks, cached), bar/beat grid, minimap, vertical and horizontal scrolling, zoom
+- **Canvas timeline**: multi-clip tracks, waveforms (server-side peaks, cached), bar/beat grid, minimap, vertical and horizontal scrolling, zoom, zoom to fit (`F`), follow playhead
+- **Musical ruler**: bars and beats (1, 1.2, 1.3 ... when zoomed in) following the tempo and time signature, or minutes and seconds
+- **Section markers**: add from the ruler's right-click menu, drag (snapped), rename, recolour; select a section's clips, loop it, or duplicate it (everything after it moves right, one undo step). Saved in the project
+- **Empty-project guide**: three first steps on the timeline until the first clip lands
 - **Three modes**: Cursor (seek), Move (drag clips), Select (draw the loop region), keys `1` / `2` / `3`
 - **Clip looping**: drag the right edge, or Loop x2 / x4 / Loop to Fill from the clip menu
 - **Snap grid**: Bar, 1/2, 1/4, 1/8, 1/16 or Off (toolbar); hold Alt while dragging to place freely
@@ -97,7 +100,9 @@ Then open:
 - **Missing audio**: clips whose file is gone stay as red placeholders and are saved unchanged
 
 **Mixer and transport**
-- **Live mixer**: track volume, pan, mute/solo and master, applied while playing
+- **Live mixer**: track volume (dB readout), pan knob, mute (amber) / solo (green) and master, applied while playing; track colours and resizable track heights
+- **Level meters**: post-fader peak meter per track; master peak with hold, a clip light and an approximate short-term loudness readout (≈ LUFS)
+- **Position readout**: bar.beat.tick and mm:ss.mmm of the playhead in the transport bar
 - **Loop region**: draw it in Select mode, drag its edges on the ruler, `L` toggles looping
 - **Metronome**: accented downbeat, optional one-bar count-in, any time signature
 - **Auto-stop** at the end of the arrangement
@@ -113,10 +118,14 @@ Then open:
 - **Analysis**: BPM (beat_this, librosa fallback), key and loudness per clip, shown as badges that turn amber when they clash with the project tempo or key. The project key is optional
 - **Match Project Tempo / Transpose**: Signalsmith Stretch, always re-rendered from the original file
 - **Split to Stems**: Demucs (vocals, 4 or 6 stems) onto new aligned tracks, with the source track muted
-- **Export**: WAV or MP3, optional loudness target with a true-peak limiter at −1 dBTP
+- **Export**: one dialog for WAV or MP3, an optional loudness target with a true-peak limiter at −1 dBTP, the range (whole song, loop region or a marker section) and the file name; shows the measured LUFS and true peak
+- **MIDI viewer**: Show MIDI... draws the piano roll of a clip's basic-pitch MIDI on its bar grid, with Download .mid
 
 **Project**
 - **Save/Load** as JSON (format v2; older files are migrated), browser autosave, New Project
+- **Project name and save state** in the header: click the name to rename, a dot while there are unsaved changes, "Saved 12:04" after a save; New/Load warn only when something would be lost
+- **Command palette** (`Ctrl+K`): search and run every command, with its shortcut
+- **Keyboard and screen readers**: the context menu, palette and dialogs work from the keyboard, dialogs keep focus inside, text is at least 11 px, reduced motion is respected
 
 ### Keyboard shortcuts
 
@@ -138,9 +147,13 @@ Then open:
 | L | Loop on/off |
 | M | Metronome on/off |
 | + / = and - | Zoom in / out |
-| Ctrl+S | Save project |
+| F | Zoom to fit the whole arrangement |
+| Ctrl+S | Save project (asks for a name only while the project is Untitled) |
+| Ctrl+K | Command palette |
 | Ctrl+B | Show / hide the sidebar |
 | H | Help dialog |
+| Right-click the ruler / a marker | Add a marker / marker and section actions; drag a marker to move it, double-click to rename |
+| Arrow keys, Enter, Esc in menus | Navigate the context menu and its submenus |
 | Wheel / Shift+wheel / Ctrl+wheel | Scroll tracks / scroll the timeline / zoom |
 
 ---
