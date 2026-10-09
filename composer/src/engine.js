@@ -831,11 +831,15 @@ export function hitTest(clientX, clientY) {
 
 function onMouseDown(e) {
   const pos = getCanvasPos(e);
+  // Only the left button seeks, drags or draws. A right-click still selects the clip
+  // under it (the context menu acts on the selection); middle/back/forward do nothing.
+  const left = e.button === 0;
+  if (!left && e.button !== 2) return;
 
   // Vertical scrollbar
   const displayH = canvas.height / (window.devicePixelRatio || 1);
   const thumb = vScrollThumb(displayH);
-  if (thumb && pos.y >= RULER_HEIGHT && pos.x >= canvas.width / (window.devicePixelRatio || 1) - VSCROLL_WIDTH - 2) {
+  if (left && thumb && pos.y >= RULER_HEIGHT && pos.x >= canvas.width / (window.devicePixelRatio || 1) - VSCROLL_WIDTH - 2) {
     if (pos.y < thumb.y || pos.y > thumb.y + thumb.h) {
       // Page jump towards the click
       scrollY += (pos.y < thumb.y ? -1 : 1) * viewHeight() * 0.9;
@@ -879,7 +883,8 @@ function onMouseDown(e) {
 
   // Ruler: drag a loop edge, otherwise seek (and start a region in Select mode)
   if (pos.y < RULER_HEIGHT) {
-    const edge = e.button === 0 ? loopEdgeAt(pos.x) : null;
+    if (!left) return;
+    const edge = loopEdgeAt(pos.x);
     if (edge) {
       dragState = { type: 'loopEdge', edge, before: { ...doc.loopRegion } };
       return;
@@ -911,7 +916,7 @@ function onMouseDown(e) {
     }
 
     const { track: clickTrack, index: clickIndex, inAutomationLane } = trackAtY(pos.y);
-    if (clickTrack && inAutomationLane) {
+    if (left && clickTrack && inAutomationLane) {
       const time = snap(xToTime(pos.x));
       const newIdx = addAutomationPoint(clickTrack.id, time, automationValueAtY(clickIndex, pos.y));
       selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
@@ -929,6 +934,13 @@ function onMouseDown(e) {
 
   const clip = clipAtPos(pos.x, pos.y);
   const { track } = trackAtY(pos.y);
+
+  if (!left) {
+    selectedClip = clip;
+    selectedTrack = track;
+    requestDraw();
+    return;
+  }
 
   if (mode === 'cursor') {
     seek(xToTime(pos.x));
