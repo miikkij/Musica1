@@ -132,7 +132,7 @@ test('variations land as a group in the library', async ({ page, pageErrors }) =
   await expect(page.locator('#clip-list li.clip-group button')).toHaveText('▶ Audition');
 });
 
-test('unsupported project BPM is reported before any request', async ({ page, pageErrors }) => {
+test('unsupported project BPM: offers the nearest allowed tempo, Cancel sends nothing', async ({ page, pageErrors }) => {
   const api = await mockApi(page);
   const gen = await mockGeneration(page, api);
   await page.goto('/');
@@ -140,8 +140,39 @@ test('unsupported project BPM is reported before any request', async ({ page, pa
   await page.fill('#gen-prompt', 'Bass');
   await page.keyboard.press('Escape');
   await page.click('#btn-generate');
-  await expect(page.locator('#gen-status')).toHaveText(/Project BPM 125 isn't supported/);
+  await expect(page.locator('.dialog-list-item', { hasText: 'Generate at 128 BPM and match tempo to 125' })).toBeVisible();
+  await page.click('.dialog-list-item:has-text("Cancel")');
+  await expect(page.locator('#gen-status')).toHaveText(/125 BPM isn't supported/);
   expect(gen.posts).toHaveLength(0);
+});
+
+test('unsupported project BPM: generate at the nearest tempo, then match tempo', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api);
+  const stretches = [];
+  await page.route('**/api/stretch', (route) => {
+    const body = JSON.parse(route.request().postData());
+    stretches.push(body);
+    api.clips.push('Stretched/Loops/gen_take1_125bpm_from128.wav');
+    return route.fulfill({ json: { output_filename: 'Stretched/Loops/gen_take1_125bpm_from128.wav', engine: 'signalsmith',
+      rate: 125 / 128, duration: 1.9, cached: false } });
+  });
+  await page.goto('/');
+  await page.fill('#input-bpm', '125');
+  await page.fill('#gen-prompt', 'Bass');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-generate');
+  await page.click('.dialog-list-item:has-text("Generate at 128 BPM")');
+
+  await expect.poll(() => gen.posts.length).toBe(1);
+  expect(gen.posts[0].params.bpm).toBe(128);
+  await expect.poll(() => stretches.length, { timeout: 10000 }).toBe(1);
+  expect(stretches[0]).toMatchObject({ filename: 'Loops/gen_take1.wav', original_bpm: 128, target_bpm: 125 });
+  await expect(page.locator('#gen-status')).toHaveText(/Done: gen_take1_125bpm_from128\.wav/);
+  // The history (and so the clip meta on drop) points at the tempo-matched file and its source.
+  const hist = await page.evaluate(() => JSON.parse(localStorage.getItem('composer_gen_history')));
+  expect(hist[0].files).toEqual(['Stretched/Loops/gen_take1_125bpm_from128.wav']);
+  expect(hist[0].items[0].meta).toMatchObject({ derivedFrom: 'Loops/gen_take1.wav', sourceBpm: 128, bpm: 125 });
 });
 
 test('a generator without sampler options hides the Options button', async ({ page, pageErrors }) => {

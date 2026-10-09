@@ -5,15 +5,15 @@
  * The prompt textarea, autocomplete, prompt guide, random prompt and the Options
  * dialog stay in sidebar.js; this module reads the Options values via getOptions().
  */
-import { startGeneration, fetchJob, cancelJob } from '../../api.js';
+import { startGeneration, fetchJob, cancelJob, stretchClip } from '../../api.js';
 import { trackJob } from '../jobs.js';
 import { onServerEvent } from '../events.js';
-import { toast } from '../../toast.js';
+import { toast, dialogSelect } from '../../toast.js';
 import { doc } from '../../store.js';
 import { getSelectedClip } from '../../engine.js';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
-  fieldsKey,
+  fieldsKey, tempoMismatch,
 } from '../../model/genform.js';
 import { pendingEntries } from '../../model/genhistory.js';
 import {
@@ -252,11 +252,39 @@ function projectInfo() {
   };
 }
 
-async function follow(job, label) {
+/**
+ * Generated at a supported tempo (`from`) for a project at `to`: stretch every take to
+ * the project tempo (Signalsmith, Stretched/...) and hand back the stretched files,
+ * with meta.derivedFrom/sourceBpm so later re-renders start from the original.
+ */
+async function matchResultTempo(result, { from, to }) {
+  const items = [];
+  for (const item of result.items || []) {
+    try {
+      const out = await stretchClip(item.filename, { originalBpm: from, targetBpm: to });
+      items.push({
+        filename: out.output_filename,
+        midi: null, // the MIDI is at the generated tempo
+        meta: { ...(item.meta || {}), derivedFrom: item.filename, sourceBpm: from, bpm: to,
+          ...(item.midi ? { sourceMidi: item.midi } : {}) },
+      });
+    } catch (err) {
+      toast(`Match tempo failed for ${item.filename}: ${err.message}. Keeping it at ${from} BPM.`, 'error', 8000);
+      items.push(item);
+    }
+  }
+  return { ...result, items, files: items.map((i) => i.filename), midi: items[0]?.midi ?? null };
+}
+
+async function follow(job, label, matchTempo = null) {
   activeJobId = job.id;
   showProgress(job);
   try {
-    const result = await trackJob(job, { label });
+    let result = await trackJob(job, { label });
+    if (matchTempo) {
+      if (activeJobId === job.id) setStatus(`Matching tempo ${matchTempo.from} → ${matchTempo.to} BPM...`);
+      result = await matchResultTempo(result, matchTempo);
+    }
     recordResult(job.id, result);
     const n = result.files?.length || 0;
     if (activeJobId === job.id) {
@@ -281,7 +309,22 @@ async function generate() {
   if (!gen) return;
   const prompt = els.prompt.value.trim();
   const values = { ...valuesFor(gen.id), prompt };
-  const { body, errors } = buildRequest(gen, prefs.mode, values, projectInfo(), getOptions());
+  let project = projectInfo();
+  let matchTempo = null;
+  const mismatch = tempoMismatch(gen, prefs.mode, project);
+  if (mismatch) {
+    const { requested, nearest, allowed } = mismatch;
+    const notSupported = `${requested} BPM isn't supported by ${gen.name}; allowed: ${allowed.join(', ')}`;
+    const go = `Generate at ${nearest} BPM and match tempo to ${requested}`;
+    const choice = await dialogSelect(`${notSupported}.`, [go, 'Cancel']);
+    if (choice !== go) {
+      setStatus(notSupported, 'error');
+      return;
+    }
+    project = { ...project, bpm: nearest };
+    matchTempo = { from: nearest, to: requested };
+  }
+  const { body, errors } = buildRequest(gen, prefs.mode, values, project, getOptions());
   if (errors.length) {
     setStatus(errors.join('. '), 'error');
     return;
@@ -296,8 +339,8 @@ async function generate() {
     return;
   }
   const label = jobLabel(gen, prefs.mode, prompt);
-  recordJob({ id: job.id, generator: gen.id, mode: prefs.mode, label, prompt, state: job.state });
-  await follow(job, label);
+  recordJob({ id: job.id, generator: gen.id, mode: prefs.mode, label, prompt, state: job.state, matchTempo });
+  await follow(job, label, matchTempo);
 }
 
 /** Re-attach to jobs that were still running when the page was reloaded. */
@@ -305,7 +348,7 @@ async function resumePending() {
   for (const e of pendingEntries(getHistory())) {
     try {
       const job = await fetchJob(e.id);
-      follow(job, e.label);
+      follow(job, e.label, e.matchTempo || null);
     } catch {
       updateJob(e.id, { state: 'error', message: 'Interrupted (backend restarted)' });
     }

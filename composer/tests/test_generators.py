@@ -276,3 +276,9 @@ def test_cancel_running_generation_cancels_gradio_job(client, generated):
         jobs.wait(job_id, timeout=5)
     assert jobs.get(job_id).state == "cancelled"
     assert mc.jobs[0].cancelled is True
+
+
+def test_bpm_applies_to_loop_modes_only(client):
+    with patch.object(rc_gradio.httpx, "get", side_effect=httpx.ConnectError("refused")):
+        rc = {g["id"]: g for g in client.get("/api/generators?fresh=1").json()}["rc_gradio"]
+    assert rc["params_schema"]["properties"]["bpm"]["x-modes"] == ["loop", "variations"]

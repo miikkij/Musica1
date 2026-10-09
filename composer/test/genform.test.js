@@ -153,3 +153,24 @@ describe('generator list change detection', () => {
     expect(fieldsKey({ ...RC, reason: 'x' }, 'loop')).toBe(fieldsKey(RC, 'loop'));   // availability text only
   });
 });
+
+describe('project tempo the model does not support', () => {
+  it('finds the nearest allowed BPM for modes that use the project tempo', async () => {
+    const { tempoMismatch } = await import('../src/model/genform.js');
+    expect(tempoMismatch(RC, 'loop', { bpm: 125 })).toEqual({ requested: 125, nearest: 128, allowed: [100, 120, 128] });
+    expect(tempoMismatch(RC, 'loop', { bpm: 110 })).toMatchObject({ nearest: 100 });   // tie -> lower... 100 vs 120
+    expect(tempoMismatch(RC, 'loop', { bpm: 120 })).toBeNull();
+    const oneshotless = { ...RC, params_schema: { ...RC.params_schema, properties: {
+      ...RC.params_schema.properties, bpm: { ...RC.params_schema.properties.bpm, 'x-modes': ['loop', 'variations'] } } } };
+    expect(tempoMismatch(oneshotless, 'oneshot', { bpm: 125 })).toBeNull();
+    expect(tempoMismatch(ACE, 'song', { bpm: 125 })).toBeNull();                    // no enum: any tempo
+  });
+
+  it('a one-shot is not blocked by the project tempo when bpm is loop-only', () => {
+    const rc = { ...RC, params_schema: { ...RC.params_schema, properties: {
+      ...RC.params_schema.properties, bpm: { ...RC.params_schema.properties.bpm, 'x-modes': ['loop', 'variations'] } } } };
+    const { body, errors } = buildRequest(rc, 'oneshot', { prompt: 'bell' }, { ...project, bpm: 125 });
+    expect(errors).toEqual([]);
+    expect(body.params.bpm).toBeUndefined();
+  });
+});

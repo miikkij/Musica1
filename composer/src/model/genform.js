@@ -172,3 +172,20 @@ export function fieldsKey(generator, mode) {
   if (!generator) return '';
   return JSON.stringify([generator.id, mode, generator.params_schema || {}]);
 }
+
+/**
+ * The project tempo isn't one the generator accepts for `mode` (e.g. Foundation-1 only
+ * knows 100/110/120/128/130/140/150): {requested, nearest, allowed}, else null.
+ * Ties go to the lower tempo.
+ */
+export function tempoMismatch(generator, mode, project) {
+  const props = generator?.params_schema?.properties || {};
+  const prop = Object.values(props).find((p) => p['x-project'] === 'bpm' && appliesTo(p, mode));
+  const bpm = project?.bpm;
+  if (!prop || !Array.isArray(prop.enum) || !prop.enum.length || !(bpm > 0)) return null;
+  const allowed = prop.enum.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  if (allowed.includes(bpm)) return null;
+  let nearest = allowed[0];
+  for (const v of allowed) if (Math.abs(v - bpm) < Math.abs(nearest - bpm)) nearest = v;
+  return { requested: bpm, nearest, allowed };
+}

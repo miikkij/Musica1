@@ -117,8 +117,9 @@ class RCGradioGenerator:
                 "prompt": {"type": "string", "title": "Prompt", "x-widget": "prompt"},
                 "bars": {"type": "integer", "title": "Bars", "enum": _choices("bars", [4, 8]), "default": 4,
                          "x-modes": loopish},
+                # One-shots have no tempo, so the project BPM never blocks them.
                 "bpm": {"type": "integer", "title": "BPM", "enum": _choices("bpm", [100, 110, 120, 128, 130, 140, 150]),
-                        "default": 120, "x-project": "bpm"},
+                        "default": 120, "x-project": "bpm", "x-modes": loopish},
                 "key": {"type": "string", "title": "Key", "default": "C minor", "x-project": "key",
                         "x-modes": loopish},
                 "oneshot_note_name": {"type": "string", "title": "Note", "enum": _choices("oneshot_note_name", NOTES),
