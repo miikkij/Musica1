@@ -1,8 +1,10 @@
 /**
  * Where waveform peaks come from. The default computes multi-resolution min/max peaks
- * from the decoded buffer once per buffer. A server-side source (e.g. a future
+ * from the decoded buffer once per buffer. A server-side source (features/peaks.js:
  * GET /api/clips/{path}/peaks) can be plugged in with setPeaksProvider; it may return
  * levels synchronously, a Promise of levels, or null to fall back to the local computation.
+ * While a provider Promise is pending the clip draws without a waveform (no local scan);
+ * when it resolves to null or fails, the local computation takes over.
  *
  * Levels shape: { sampleRate, levels: [{ samplesPerPeak, data: Float32Array(min,max pairs) }] }
  */
@@ -43,21 +45,22 @@ function computeLocal(buffer) {
 /** Peak levels for a clip, or null while unavailable. */
 export function peaksForClip(clip) {
   if (provider) {
-    const r = remote.get(clip.filename);
-    if (r && !(r instanceof Promise)) return r;
+    let r = remote.get(clip.filename);
     if (r === undefined) {
       const out = provider(clip.filename);
       if (out instanceof Promise) {
-        remote.set(clip.filename, out);
-        out.then(
-          (levels) => { remote.set(clip.filename, levels || null); if (levels && onReady) onReady(); },
-          () => remote.set(clip.filename, null),
-        );
-      } else {
-        remote.set(clip.filename, out || null);
-        if (out) return out;
+        const settle = (levels) => {
+          if (remote.get(clip.filename) !== out) return; // provider replaced meanwhile
+          remote.set(clip.filename, levels || null);
+          if (onReady) onReady(); // draw the server peaks, or the local fallback
+        };
+        out.then(settle, () => settle(null));
       }
+      remote.set(clip.filename, out || null);
+      r = remote.get(clip.filename);
     }
+    if (r instanceof Promise) return null; // server peaks on their way
+    if (r) return r;
   }
   if (!clip.buffer) return null;
   let levels = local.get(clip.buffer);

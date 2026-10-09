@@ -11,6 +11,7 @@ import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
 import { initAudioTools } from './features/audio-tools.js';
+import { initServerPeaks } from './features/peaks.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { clipEnd, contentEnd } from './model/loop.js';
@@ -200,6 +201,7 @@ document.getElementById('btn-refresh-clips').addEventListener('click', () => ref
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
 initJobs();
+initServerPeaks();
 initAudioTools({ getProjectKey: () => `${projectState.keyNote} ${projectState.keyScale}` });
 
 // ── Project new / save / load / export ────────────────────────────────────────
