@@ -86,7 +86,7 @@ export const timeX = (t) => LAYOUT.header + t * LAYOUT.pps;
 
 /** Drag a library item onto the timeline canvas with real HTML5 drag-and-drop. */
 export async function dragClipToTimeline(page, filename, x, y) {
-  const item = page.locator('#clip-list li', { has: page.locator(`.clip-name[title="${filename}"]`) });
+  const item = page.locator('#clip-list li', { has: page.locator(`.clip-name[data-filename="${filename}"]`) });
   await item.dragTo(page.locator('#timeline-canvas'), { targetPosition: { x, y } });
 }
 

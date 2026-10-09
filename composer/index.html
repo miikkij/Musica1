@@ -52,15 +52,16 @@
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
             <h3 style="margin:0">Generate</h3>
             <div style="display:flex;gap:4px;">
-              <button id="btn-gen-help" class="btn-sm" title="Prompt guide">?</button>
-              <button id="btn-random-prompt" class="btn-sm" title="Random prompt">&#127922;</button>
+              <button id="btn-gen-help" class="btn-sm" title="Prompt guide" aria-label="Prompt guide">?</button>
+              <button id="btn-random-prompt" class="btn-sm" title="Random prompt" aria-label="Random prompt">&#127922;</button>
+              <button id="btn-sidebar-collapse" class="btn-sm" title="Hide the sidebar (Ctrl+B)" aria-label="Hide the sidebar" aria-controls="sidebar">&laquo;</button>
             </div>
           </div>
           <div class="gen-selectors">
-            <select id="gen-generator" title="Generator"></select>
-            <select id="gen-mode" title="Mode"></select>
+            <select id="gen-generator" title="Generator" aria-label="Generator"></select>
+            <select id="gen-mode" title="Mode" aria-label="Mode"></select>
           </div>
-          <textarea id="gen-prompt" placeholder="Enter prompt... (e.g. Rhodes Piano, Warm, Rich, Chord Progression)" rows="3"></textarea>
+          <textarea id="gen-prompt" aria-label="Prompt" placeholder="Enter prompt... (e.g. Rhodes Piano, Warm, Rich, Chord Progression)" rows="3"></textarea>
           <div id="prompt-autocomplete"></div>
           <div id="gen-fields" class="gen-controls"></div>
           <div style="display:flex;gap:4px;margin-bottom:6px;">
@@ -72,21 +73,38 @@
             <button id="btn-gen-cancel" class="btn-sm" hidden title="Cancel this generation">Cancel</button>
           </div>
           <div id="gen-progress" hidden><div id="gen-progress-fill"></div></div>
-          <div id="gen-status"></div>
+          <div id="gen-status" aria-live="polite"></div>
+          <div id="gen-results" hidden>
+            <div class="gen-results-head">
+              <span>Results</span>
+              <button id="btn-gen-results-clear" class="btn-sm" title="Clear the results list (the clips stay in the library)">Clear</button>
+            </div>
+            <ul id="gen-results-list"></ul>
+          </div>
           <details id="gen-history-box">
             <summary>Recent generations</summary>
             <ul id="gen-history"></ul>
           </details>
         </div>
         <div id="clip-library">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <h3 style="margin:0">Clip Library</h3>
-            <button id="btn-clip-sort" class="btn-sm">Sort: Newest</button>
+          <div class="lib-header">
+            <h3>Clip Library</h3>
+            <div class="lib-header-actions">
+              <label class="lib-loop" title="Loop previews"><input type="checkbox" id="chk-preview-loop"> Loop</label>
+              <button id="btn-clip-sort" class="btn-sm" title="Change the sort order">Sort: Newest</button>
+              <button id="btn-refresh-clips" class="btn-sm" title="Refresh the clip list" aria-label="Refresh the clip list">&#10227;</button>
+            </div>
           </div>
-          <button id="btn-refresh-clips">Refresh</button>
-          <ul id="clip-list"></ul>
+          <div class="lib-search">
+            <input type="search" id="clip-search" placeholder="Search name, prompt, folder..." aria-label="Search clips" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="lib-chips" id="clip-chips" role="toolbar" aria-label="Filter clips"></div>
+          <div class="lib-count" id="clip-count" aria-live="polite"></div>
+          <ul id="clip-list" aria-label="Clips"></ul>
         </div>
       </aside>
+      <div id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-controls="sidebar" tabindex="0" title="Drag to resize, double-click to reset (Ctrl+B hides the sidebar)"></div>
+      <button id="btn-sidebar-open" class="sidebar-reopen" hidden title="Show the sidebar (Ctrl+B)" aria-label="Show the sidebar" aria-controls="sidebar">&raquo;</button>
       <section id="timeline-container">
         <div id="toolbar">
           <div class="toolbar-modes">

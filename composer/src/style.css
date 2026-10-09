@@ -4,13 +4,18 @@
   --bg-mid: #16213e;
   --bg-track: #1e1e3a;
   --text: #e0e0e0;
+  --text-muted: #a3a8b8;     /* secondary text: >= 4.5:1 on --bg-mid / --bg-track */
+  --text-dim: #8b91a3;       /* de-emphasised values (defaults): still >= 4.5:1 on --bg-mid */
+  --text-danger: #ff7a8f;    /* error text: readable on the dark panels (--accent is ~3.8:1) */
+  --text-ok: #5fd39a;
+  --focus: #4dabf7;          /* keyboard focus ring */
   --accent: #e94560;
   --accent2: #533483;
   --accent3: #0f3460;
   --border: #333;
   --input-bg: #0d0d1a;
   --btn-hover: #c73652;
-  --sidebar-width: 220px;
+  --sidebar-width: 280px;    /* features/library/sidebar-layout.js sets the user's width (220-440) */
   --transport-height: 56px;
 }
 
@@ -216,6 +221,62 @@ select:focus {
   flex-shrink: 0;
 }
 
+#sidebar[hidden] {
+  display: none;
+}
+
+/* Drag handle on the sidebar's right edge (also keyboard-resizable when focused) */
+#sidebar-resizer {
+  flex: 0 0 5px;
+  margin-left: -3px;
+  margin-right: -2px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+  background: transparent;
+  touch-action: none;
+  transition: background 0.12s;
+}
+
+#sidebar-resizer:hover,
+#sidebar-resizer:focus-visible,
+body.sidebar-resizing #sidebar-resizer {
+  background: var(--accent2);
+  outline: none;
+}
+
+#sidebar-resizer[hidden] {
+  display: none;
+}
+
+body.sidebar-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Slim tab that re-opens a collapsed sidebar */
+.sidebar-reopen {
+  flex: 0 0 16px;
+  width: 16px;
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-mid);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.sidebar-reopen:hover {
+  background: var(--accent3);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.sidebar-reopen[hidden] {
+  display: none;
+}
+
 #sidebar::-webkit-scrollbar {
   width: 5px;
 }
@@ -295,17 +356,17 @@ select:focus {
 
 #gen-status {
   font-size: 11px;
-  color: var(--accent2);
+  color: var(--text-muted);
   min-height: 16px;
   word-break: break-word;
 }
 
 #gen-status.error {
-  color: var(--accent);
+  color: var(--text-danger);
 }
 
 #gen-status.success {
-  color: #4caf82;
+  color: var(--text-ok);
 }
 
 .btn-sm {
@@ -326,7 +387,9 @@ select:focus {
 /* Clip Library */
 #clip-library {
   padding: 12px;
-  flex: 1 1 auto;
+  flex: 1 0 auto;           /* fills the rest of the sidebar, but never shrinks below: */
+  min-height: 360px;        /* a tall Generate panel scrolls the sidebar instead */
+  height: 0;                /* (lets the list scroll inside the remaining height) */
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -338,14 +401,93 @@ select:focus {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--accent);
-  margin-bottom: 8px;
+  margin: 0;
 }
 
-#btn-refresh-clips {
+.lib-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.lib-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lib-search input {
   width: 100%;
-  margin-bottom: 8px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+
+.lib-search input:focus {
+  border-color: var(--accent);
+}
+
+.lib-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 6px 0 4px;
+}
+
+.lib-chip {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1px 7px;
   font-size: 11px;
-  padding: 4px;
+  line-height: 1.5;
+}
+
+.lib-chip:hover {
+  background: var(--accent3);
+  color: var(--text);
+}
+
+.lib-chip[aria-pressed="true"] {
+  background: var(--accent2);
+  border-color: var(--accent2);
+  color: #fff;
+}
+
+.lib-chip:disabled,
+.lib-chip:disabled:hover {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lib-chip-sep {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.lib-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-count.filtering {
+  color: var(--text);
+}
+
+.lib-clear-filters {
+  margin-top: 4px;
 }
 
 #clip-list {
@@ -364,28 +506,46 @@ select:focus {
 }
 
 #clip-list li {
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  cursor: grab;
   margin-bottom: 3px;
-  background: var(--bg-track);
-  transition: border-color 0.12s, background 0.12s;
   user-select: none;
 }
 
-#clip-list li:hover {
+/* A draggable clip row (library and Generate results) */
+.clip-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px 6px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: grab;
+  background: var(--bg-track);
+  transition: border-color 0.12s, background 0.12s;
+  overflow: hidden;
+}
+
+.clip-row:hover {
   border-color: var(--accent2);
   background: var(--accent3);
 }
 
-#clip-list li:active {
+.clip-row:active {
   cursor: grabbing;
 }
 
-#clip-list li .clip-name {
+.clip-row.previewing {
+  border-color: var(--accent);
+}
+
+.clip-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.clip-row .clip-name {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -393,11 +553,77 @@ select:focus {
   white-space: nowrap;
 }
 
-#clip-list li .clip-meta {
+.clip-row .clip-meta {
   display: block;
-  font-size: 10px;
-  color: #888;
+  font-size: 11px;
+  color: var(--text-muted);
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Preview button: shown on hover, on the focused row and while playing */
+.clip-play {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent3);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 22px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.clip-row:hover .clip-play,
+.clip-row:focus-within .clip-play,
+.clip-row.previewing .clip-play {
+  opacity: 1;
+}
+
+.clip-play:hover,
+.clip-row.previewing .clip-play {
+  background: var(--accent);
+}
+
+.clip-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+}
+
+.clip-progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
+.lib-loop {
+  font-size: 11px;
+  color: var(--text-muted);
+  gap: 3px;
+  cursor: pointer;
+}
+
+#clip-list li.clip-list-msg {
+  cursor: default;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 6px;
+}
+
+#clip-list li.clip-list-msg.error {
+  color: var(--text-danger);
 }
 
 /* Timeline Container */
@@ -683,8 +909,9 @@ select:focus {
 
 /* ── Toast Notifications ─────────────────────────────────────────────────── */
 #toast-container {
+  /* Bottom-right: toasts must never cover the transport bar or the timeline ruler. */
   position: fixed;
-  top: 16px;
+  bottom: 16px;
   right: 16px;
   z-index: 10000;
   display: flex;
@@ -1005,7 +1232,7 @@ select:focus {
 }
 
 .ac-category {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 6px;
   border-radius: 3px;
   text-transform: uppercase;
@@ -1036,8 +1263,8 @@ select:focus {
 }
 
 .info-toggle {
-  color: #666;
-  font-size: 10px;
+  color: var(--text-muted);
+  font-size: 11px;
   cursor: pointer;
   user-select: none;
   border: none;
@@ -1046,11 +1273,16 @@ select:focus {
 }
 
 .info-toggle:hover {
-  color: #999;
+  color: var(--text);
+  background: none;
+}
+
+.info-label {
+  color: var(--text-muted);
 }
 
 .info-simple {
-  color: #888;
+  color: var(--text-muted);
 }
 
 .info-simple .info-val {
@@ -1061,11 +1293,11 @@ select:focus {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px 12px;
-  color: #666;
+  color: var(--text-dim);
 }
 
 .info-grid .info-val {
-  color: #666;
+  color: var(--text-dim);
 }
 
 .info-grid .info-changed {
@@ -1120,18 +1352,19 @@ select:focus {
 
 /* ── Generate panel: generators, schema form, progress, history (Session 4) ── */
 #generate-panel [hidden] { display: none !important; } /* beats inline display:flex rows */
-.gen-selectors { display: flex; gap: 4px; margin-bottom: 6px; }
-.gen-selectors select { flex: 1; min-width: 0; font-size: 11px; }
+/* Stacked full-width, so generator and mode names aren't truncated */
+.gen-selectors { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.gen-selectors select { width: 100%; min-width: 0; font-size: 12px; }
 #gen-fields:empty { display: none; }
 #gen-fields .gen-field-block { flex-direction: column; align-items: stretch; gap: 3px; }
 #gen-fields textarea { width: 100%; resize: vertical; font-size: 11px; }
 #gen-fields input[type="text"] { width: 110px; }
 .gen-clip-field { display: flex; gap: 4px; align-items: center; }
 .gen-clip-name {
-  flex: 1; min-width: 0; font-size: 10px; opacity: 0.8;
+  flex: 1; min-width: 0; font-size: 11px; color: var(--text-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.gen-more summary { cursor: pointer; font-size: 11px; opacity: 0.75; margin-bottom: 4px; }
+.gen-more summary { cursor: pointer; font-size: 11px; color: var(--text-muted); margin-bottom: 4px; }
 .gen-more label { margin-bottom: 4px; }
 .gen-run { display: flex; gap: 4px; align-items: stretch; }
 .gen-run #btn-generate { flex: 1; }
@@ -1141,16 +1374,53 @@ select:focus {
 #gen-progress[hidden] { display: none; }
 #gen-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.25s; }
 #gen-progress-fill.queued { width: 100% !important; opacity: 0.3; }
+/* Results under the Generate button (features/generate/results.js) */
+#gen-results { margin-top: 6px; }
+.gen-results-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-muted); margin-bottom: 4px;
+}
+#gen-results-list { list-style: none; max-height: 340px; overflow-y: auto; }
+.gen-result {
+  border: 1px solid var(--border); border-radius: 5px; padding: 5px; margin-bottom: 5px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.gen-result-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.gen-result-title {
+  flex: 1; min-width: 0; font-size: 11px; font-weight: 600; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gen-result-takes { list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.gen-result-actions { display: flex; gap: 4px; margin-top: 4px; }
+.gen-result-actions .btn-sm { flex: 1; font-size: 11px; }
 #gen-history-box { margin-top: 6px; font-size: 11px; }
 #gen-history-box[hidden] { display: none; }
-#gen-history-box summary { cursor: pointer; opacity: 0.75; }
+#gen-history-box summary { cursor: pointer; color: var(--text-muted); }
 #gen-history { list-style: none; max-height: 140px; overflow-y: auto; margin-top: 4px; }
 .gen-hist { padding: 3px 0; border-bottom: 1px solid var(--border); }
 .gen-hist-head { display: flex; gap: 6px; align-items: center; }
 .gen-hist-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gen-hist-error .gen-hist-head span:first-child { color: var(--accent); }
-.gen-hist-done .gen-hist-head span:first-child { color: #4caf82; }
-.gen-hist-msg { font-size: 10px; color: var(--accent); opacity: 0.85; word-break: break-word; }
+.gen-hist-error .gen-hist-head span:first-child { color: var(--text-danger); }
+.gen-hist-done .gen-hist-head span:first-child { color: var(--text-ok); }
+.gen-hist-msg { font-size: 11px; color: var(--text-danger); word-break: break-word; }
+
+/* ── Sidebar accessibility: visible keyboard focus (text is 11px minimum) ── */
+#sidebar :focus-visible,
+#sidebar-resizer:focus-visible,
+.sidebar-reopen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+#sidebar input:focus-visible,
+#sidebar select:focus-visible,
+#sidebar textarea:focus-visible {
+  outline-offset: 0;
+}
+.clip-row:focus-visible {
+  outline-offset: -1px;
+  border-color: var(--focus);
+}
 
 /* Clip library: variation groups */
 #clip-list li.clip-group {
@@ -1170,11 +1440,22 @@ select:focus {
 /* ── Clip analysis badges (features/audio-tools.js) ──────────────────────── */
 .clip-badges { margin-left: 6px; display: inline-flex; gap: 3px; vertical-align: middle; }
 .clip-badge {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1.4;
   padding: 0 4px;
   border-radius: 3px;
   background: rgba(255,255,255,0.08);
   color: #cfd8e3;
 }
 .clip-badge.warn { background: rgba(245,158,11,0.18); color: #f59e0b; }
+/* The key badge is a button: click to correct the key (dialog) */
+button.clip-key-badge {
+  border: 1px solid transparent;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button.clip-key-badge:hover { border-color: currentColor; background: rgba(255,255,255,0.16); }
+button.clip-key-badge.warn:hover { background: rgba(245,158,11,0.28); }
+button.clip-key-badge.manual { border-bottom: 1px dotted currentColor; border-radius: 3px 3px 0 0; }

@@ -1,10 +1,8 @@
-import { fetchClips } from './api.js';
 import { DEFAULT_GEN_OPTS, SAMPLERS, sanitizeGenOpts } from './model/genopts.js';
 import { showDialog } from './toast.js';
-import { onServerEvent } from './features/events.js';
 import { initGeneratePanelForm } from './features/generate/panel.js';
-import { getVariationGroups, onHistoryChange, generationMeta } from './features/generate/state.js';
-import { toggleAudition, isAuditioning } from './features/generate/audition.js';
+import { initLibrary } from './features/library/library.js';
+import { initSidebarLayout } from './features/library/sidebar-layout.js';
 
 /** Tag dictionary for autocomplete and random prompt generation */
 const TAG_DICTIONARY = {
@@ -156,204 +154,9 @@ function acceptSuggestion(textarea) {
   return true;
 }
 
-// ── Clip Library ────────────────────────────────────────────────────────────
-
-/** Current clip sort mode (persisted in localStorage) */
-let clipSortMode = localStorage.getItem('composer_clip_sort') || 'newest';
-
-/** Format a timestamp to a short relative or absolute string */
-function formatTime(ts) {
-  if (!ts) return '';
-  const d = new Date(ts * 1000);
-  const now = Date.now();
-  const diff = now - d.getTime();
-  if (diff < 60000) return 'just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  if (diff < 604800000) return `${Math.floor(diff / 86400000)}d ago`;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-/** Sort clips based on current mode */
-function sortClips(clips) {
-  const sorted = [...clips];
-  if (clipSortMode === 'newest') {
-    sorted.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-  } else if (clipSortMode === 'oldest') {
-    sorted.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
-  } else {
-    sorted.sort((a, b) => a.filename.localeCompare(b.filename));
-  }
-  return sorted;
-}
-
-/** Update the sort button label */
-function updateSortLabel() {
-  const btn = document.getElementById('btn-clip-sort');
-  if (!btn) return;
-  const labels = { newest: 'Newest', oldest: 'Oldest', alpha: 'A–Z' };
-  btn.textContent = `Sort: ${labels[clipSortMode] || 'Newest'}`;
-}
-
-/** Last fetched clips for re-sorting without re-fetch */
-let lastClips = [];
-
-/**
- * Fetch all clips from the API and render them as draggable <li> elements.
- */
-export async function refreshClipLibrary() {
-  subscribeClipEvents();
-  const list = document.getElementById('clip-list');
-  list.innerHTML = '<li style="color:#888;font-size:11px;padding:6px">Loading...</li>';
-
-  let clips;
-  try {
-    clips = await fetchClips();
-  } catch (err) {
-    list.innerHTML = '<li style="color:#e94560;font-size:11px;padding:6px"></li>';
-    list.firstChild.textContent = `Error: ${err.message}`; // server text: never as HTML
-    return;
-  }
-
-  if (!clips || clips.length === 0) {
-    list.innerHTML = '<li style="color:#888;font-size:11px;padding:6px">No clips found.</li>';
-    lastClips = [];
-    return;
-  }
-
-  lastClips = clips;
-  renderClipList(clips);
-}
-
-// ── Clip row hook (features/audio-tools.js adds BPM/key badges) ────────────
-let clipRowDecorator = null;
-
-/** fn(li, clip) runs for every rendered library row. Re-renders the current list. */
-export function setClipRowDecorator(fn) {
-  clipRowDecorator = fn;
-  if (lastClips.length > 0) renderClipList(lastClips);
-}
-
-// ── Live library updates (Session 1: GET /api/events SSE) ──────────────────
-let clipEvents = null;
-let clipEventsTimer = null;
-
-/** Refresh the library when the backend reports new or changed clips. Idempotent. */
-function subscribeClipEvents() {
-  if (clipEvents) return;
-  clipEvents = onServerEvent((evt) => {
-    if (evt.type !== 'clip_added' && evt.type !== 'clips_changed') return;
-    clearTimeout(clipEventsTimer);
-    clipEventsTimer = setTimeout(async () => {
-      try {
-        lastClips = (await fetchClips()) || [];
-        renderClipList(lastClips);
-      } catch { /* next event or manual refresh will retry */ }
-    }, 300);
-  });
-}
-// ── end live library updates ───────────────────────────────────────────────
-
-/** Variation runs from the Generate panel, shown as groups above the other clips. */
-function renderVariationGroups(list, clips) {
-  const byName = new Map(clips.map((c) => [c.filename, c]));
-  const grouped = new Set();
-  for (const g of getVariationGroups()) {
-    const takes = g.files.filter((f) => byName.has(f));
-    if (takes.length < 2) continue;
-    takes.forEach((f) => grouped.add(f));
-
-    const head = document.createElement('li');
-    head.className = 'clip-group';
-    head.draggable = false;
-    const title = document.createElement('span');
-    title.className = 'clip-group-title';
-    title.textContent = `◆ ${g.prompt || 'Variations'} (${takes.length})`;
-    title.title = g.label || '';
-    const play = document.createElement('button');
-    play.className = 'btn-sm';
-    play.textContent = isAuditioning(takes) ? '■ Stop' : '▶ Audition';
-    play.title = 'Play the takes one after another';
-    play.addEventListener('click', () => toggleAudition(takes, { onChange: () => renderClipList(lastClips) }));
-    head.append(title, play);
-    list.appendChild(head);
-
-    takes.forEach((f, i) => {
-      const li = clipItem(byName.get(f), `Take ${i + 1}`);
-      li.classList.add('clip-take');
-      list.appendChild(li);
-    });
-  }
-  return grouped;
-}
-
-/** Render clips into the list (used by both refresh and re-sort) */
-function renderClipList(clips) {
-  const list = document.getElementById('clip-list');
-  list.innerHTML = '';
-  const grouped = renderVariationGroups(list, clips);
-  sortClips(clips).filter((c) => !grouped.has(c.filename)).forEach((clip) => list.appendChild(clipItem(clip)));
-}
-
-/** One draggable library row. */
-function clipItem(clip, prefix = '') {
-  const li = document.createElement('li');
-  li.draggable = true;
-
-  const name = document.createElement('span');
-  name.className = 'clip-name';
-  name.textContent = prefix ? `${prefix} · ${clip.name || clip.filename}` : (clip.name || clip.filename);
-  name.title = clip.filename;
-  if (clip.folder) {
-    // Session 1: clips live in subfolders (Loops/, One_Shots/, Batch_Generation/...)
-    const folder = document.createElement('span');
-    folder.className = 'clip-folder';
-    folder.textContent = clip.folder;
-    folder.style.cssText = 'font-size:9px;opacity:.65;margin-right:4px;padding:0 3px;border:1px solid currentColor;border-radius:3px';
-    name.prepend(folder);
-  }
-
-  const meta = document.createElement('span');
-  meta.className = 'clip-meta';
-  const dur = clip.duration != null ? `${Number(clip.duration).toFixed(2)}s` : '';
-  const bpm = clip.bpm != null ? ` · ${clip.bpm} BPM` : ''; // analysed BPM shows as a badge instead
-  const time = clip.created_at ? ` · ${formatTime(clip.created_at)}` : '';
-  meta.textContent = dur + bpm + time;
-
-  li.appendChild(name);
-  li.appendChild(meta);
-
-  // Clip meta on drop: MIDI sibling (contract 1 list item) + this browser's generation info.
-  const clipMeta = { ...(clip.midi ? { midi: clip.midi } : {}), ...(generationMeta(clip.filename) || {}) };
-  li.dataset.clip = JSON.stringify({
-    filename: clip.filename,
-    duration: clip.duration ?? null,
-    bpm: clip.bpm ?? clip.meta?.bpm ?? null,
-    key: clip.meta?.key ?? null,
-    meta: clipMeta,
-  });
-  if (clipRowDecorator) {
-    try { clipRowDecorator(li, clip); } catch (err) { console.error('clip row decorator failed', err); }
-  }
-
-  li.addEventListener('dragstart', (e) => {
-    const clipData = JSON.parse(li.dataset.clip);
-    e.dataTransfer.setData('application/json', JSON.stringify(clipData));
-    e.dataTransfer.effectAllowed = 'copy';
-  });
-
-  return li;
-}
-
-/** Cycle through sort modes */
-export function cycleClipSort() {
-  const modes = ['newest', 'oldest', 'alpha'];
-  const idx = modes.indexOf(clipSortMode);
-  clipSortMode = modes[(idx + 1) % modes.length];
-  localStorage.setItem('composer_clip_sort', clipSortMode);
-  updateSortLabel();
-  if (lastClips.length > 0) renderClipList(lastClips);
-}
+// ── Clip Library (features/library/library.js) ─────────────────────────────
+// Re-exported so main.js and features keep importing them from the sidebar.
+export { refreshClipLibrary, setClipRowDecorator, cycleClipSort } from './features/library/library.js';
 
 // ── Options Modal ───────────────────────────────────────────────────────────
 
@@ -558,7 +361,7 @@ function updateSummary() {
     el.innerHTML = `
       <div class="info-header">
         <span class="info-simple">${parts.length > 0 ? parts.join(' &middot; ') : 'Default settings'}</span>
-        <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
+        <button type="button" class="info-toggle" id="info-toggle-btn" aria-expanded="false" aria-label="Show all generation settings">${toggleLabel}</button>
       </div>`;
   } else {
     const cls = (key, val) => {
@@ -579,8 +382,8 @@ function updateSummary() {
 
     el.innerHTML = `
       <div class="info-header">
-        <span style="color:#666;font-size:10px">Settings</span>
-        <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
+        <span class="info-label">Settings</span>
+        <button type="button" class="info-toggle" id="info-toggle-btn" aria-expanded="true" aria-label="Show the settings summary only">${toggleLabel}</button>
       </div>
       <div class="info-grid">
         <span>Steps: <span class="info-val ${cls('steps', o.steps)}">${escHtml(o.steps)}</span></span>
@@ -636,6 +439,9 @@ export function resetGenOpts() {
  * Wire up the generate panel UI to the generateClip API.
  */
 export function initGeneratePanel(projectState) {
+  // Width / collapsed state first, so the timeline lays out once at the right size.
+  initSidebarLayout();
+
   // Options button
   const optsBtn = document.getElementById('btn-gen-options');
   if (optsBtn) optsBtn.addEventListener('click', showOptionsModal);
@@ -712,7 +518,7 @@ export function initGeneratePanel(projectState) {
 
   // Generator/mode selectors, schema form, jobs and history (features/generate/panel.js)
   initGeneratePanelForm({ projectState, getOptions: getGenOpts });
-  onHistoryChange(() => { if (lastClips.length) renderClipList(lastClips); });
+  initLibrary({ projectState });
 }
 
 // ── Random Prompt ───────────────────────────────────────────────────────────

@@ -5,6 +5,10 @@
  */
 
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+// Conventional spelling: flat keys are F, Bb, Eb, Ab, Db, Gb major and D, G, C, F, Bb, Eb minor.
+const FLAT_MAJOR = new Set([5, 10, 3, 8, 1, 6]);
+const FLAT_MINOR = new Set([2, 7, 0, 5, 10, 3]);
 const FLATS = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#', Cb: 'B', Fb: 'E' };
 
 /** "A minor" | "Am" | "F#" | "Eb major" -> {tonic: 0..11, scale: 'major'|'minor'} or null. */
@@ -24,11 +28,70 @@ export function formatKey({ tonic, scale }) {
   return `${NOTE_NAMES[((tonic % 12) + 12) % 12]} ${scale}`;
 }
 
-/** Badge form: "Am", "F#". */
+/** Tonic as musicians spell it in that key: Eb major, C# minor, Bb minor, F# minor, Gb major. */
+export function tonicName(tonic, scale) {
+  const t = ((tonic % 12) + 12) % 12;
+  const flat = scale === 'minor' ? FLAT_MINOR.has(t) : FLAT_MAJOR.has(t);
+  return (flat ? FLAT_NAMES : NOTE_NAMES)[t];
+}
+
+/** Display form of a key, conventionally spelled: "D# major" -> "Eb major". '' when unknown. */
+export function spellKey(key) {
+  const k = typeof key === 'string' ? parseKey(key) : key;
+  if (!k) return '';
+  return `${tonicName(k.tonic, k.scale)} ${k.scale}`;
+}
+
+/** Badge form, conventionally spelled: "Am", "Eb", "F#m", "Bbm". */
 export function shortKey(key) {
   const k = typeof key === 'string' ? parseKey(key) : key;
   if (!k) return '';
-  return NOTE_NAMES[k.tonic] + (k.scale === 'minor' ? 'm' : '');
+  return tonicName(k.tonic, k.scale) + (k.scale === 'minor' ? 'm' : '');
+}
+
+/**
+ * Key badge tooltip: "Key: Eb major (detected, confidence 0.82)" or
+ * "Key: F minor (set by hand)". '' without a key. `meta` = clip meta / list meta.
+ */
+export function keyDescription(meta) {
+  if (!parseKey(meta?.key)) return '';
+  if (meta.keySource === 'manual') return `Key: ${spellKey(meta.key)} (set by hand)`;
+  const conf = Number.isFinite(meta.keyConfidence) ? `, confidence ${meta.keyConfidence.toFixed(2)}` : '';
+  return `Key: ${spellKey(meta.key)} (detected${conf})`;
+}
+
+// ── Manual key correction (the key badge dialog) ────────────────────────────
+
+export const AUTO_KEY_CHOICE = 'Auto (use the detected key)';
+const CURRENT_MARK = ' ✓';
+
+/**
+ * Options for the key correction dialog: "Auto" first, then all 24 keys in conventional
+ * spelling (by tonic, major before minor); the clip's current key is marked with ✓.
+ */
+export function keyChoices(currentKey = null) {
+  const current = spellKey(currentKey);
+  const out = [AUTO_KEY_CHOICE];
+  for (let t = 0; t < 12; t++) {
+    for (const scale of ['major', 'minor']) {
+      const label = `${tonicName(t, scale)} ${scale}`;
+      out.push(label === current ? label + CURRENT_MARK : label);
+    }
+  }
+  return out;
+}
+
+/**
+ * A picked dialog option -> {auto: true} | {key, scale} with the backend's sharp key name
+ * ("Eb minor" -> {key: "D#", scale: "minor"}) | null for anything else.
+ */
+export function parseKeyChoice(choice) {
+  if (typeof choice !== 'string') return null;
+  if (choice === AUTO_KEY_CHOICE) return { auto: true };
+  const label = choice.endsWith(CURRENT_MARK) ? choice.slice(0, -CURRENT_MARK.length) : choice;
+  if (!/ (major|minor)$/.test(label)) return null;
+  const k = parseKey(label);
+  return k ? { key: NOTE_NAMES[k.tonic], scale: k.scale } : null;
 }
 
 /** Index of the major key sharing this key's pitch set (relative major/minor are equal). */

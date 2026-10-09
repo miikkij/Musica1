@@ -18,6 +18,7 @@ can show BPM and key badges (``with_meta``).
 """
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import threading
@@ -259,17 +260,84 @@ def analyze(path: Path, *, use_cache: bool = True, tracker: BeatTracker | None =
 
 
 def clip_meta(analysis: dict | None) -> dict | None:
-    """The part of an analysis that goes into clip lists and project clip ``meta``."""
+    """The part of an analysis that goes into clip lists and project clip ``meta``.
+    A key set by hand (``key_source: "manual"``) adds ``keySource: "manual"``."""
     if not analysis:
         return None
     key = f"{analysis['key']} {analysis['scale']}" if analysis.get("key") else None
-    return {
+    meta = {
         "bpm": analysis.get("bpm"),
         "key": key,
         "bpmSource": analysis.get("bpm_source"),
         "keyConfidence": analysis.get("key_confidence"),
         "lufs": analysis.get("lufs"),
     }
+    if analysis.get("key_source") == "manual":
+        meta["keySource"] = "manual"
+    return meta
+
+
+# ── Manual key overrides ────────────────────────────────────────────────────
+# Key detection is a chroma estimate, so the user can correct it. Corrections live in
+# one sidecar file next to the analysis cache, keyed by the contract-1 clip path (not by
+# mtime: a re-analysis or touch keeps the correction). Applied whenever analysis is read.
+
+OVERRIDES_FILE = "overrides.json"
+SCALES = ("major", "minor")
+_FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+_override_lock = threading.Lock()
+
+
+def _overrides_path() -> Path:
+    return Path(_config.CACHE_DIR) / CACHE_KIND / OVERRIDES_FILE
+
+
+def load_overrides() -> dict[str, dict]:
+    try:
+        data = json.loads(_overrides_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def normalize_key_name(key: str) -> str | None:
+    """"C", "c#", "Eb" -> one of NOTE_NAMES (sharps), else None."""
+    k = key.strip() if isinstance(key, str) else ""
+    if not k:
+        return None
+    k = k[0].upper() + k[1:]
+    k = _FLAT_TO_SHARP.get(k, k)
+    return k if k in NOTE_NAMES else None
+
+
+def set_override(filename: str, key: str | None, scale: str | None = None) -> None:
+    """Store (or with ``key=None`` clear) the manual key of ``filename`` (a contract-1 path)."""
+    with _override_lock:
+        data = load_overrides()
+        if key is None:
+            data.pop(filename, None)
+        else:
+            data[filename] = {"key": key, "scale": scale}
+        filecache._atomic_write(_overrides_path(), json.dumps(data, indent=1, sort_keys=True).encode("utf-8"))
+        _meta_memo.clear()
+
+
+def get_override(filename: str, overrides: dict | None = None) -> dict | None:
+    ov = (load_overrides() if overrides is None else overrides).get(filename)
+    if not isinstance(ov, dict) or ov.get("key") not in NOTE_NAMES or ov.get("scale") not in SCALES:
+        return None
+    return ov
+
+
+def apply_override(result: dict | None, filename: str, overrides: dict | None = None) -> dict | None:
+    """``result`` with a manual key applied (a copy; the cache keeps the detected key)."""
+    ov = get_override(filename, overrides)
+    if ov is None:
+        return result
+    out = dict(result or {})
+    out.update(key=ov["key"], scale=ov["scale"], key_source="manual",
+               detected_key=(result or {}).get("key"), detected_scale=(result or {}).get("scale"))
+    return out
 
 
 _meta_memo: dict[tuple, dict | None] = {}
@@ -279,17 +347,19 @@ def with_meta(clips: list[dict], gen_dir: Path) -> list[dict]:
     """Add ``meta`` (bpm, key, keyConfidence, lufs) to clip-list items from the cache;
     queue unanalysed clips for background analysis."""
     gen_dir = Path(gen_dir)
+    overrides = load_overrides()
     for clip in clips:
         memo_key = (clip["filename"], clip.get("modified"), clip.get("file_size"))
         if memo_key in _meta_memo and _meta_memo[memo_key] is not None:
             clip["meta"] = _meta_memo[memo_key]
             continue
-        meta = clip_meta(cached(gen_dir / clip["filename"]))
-        if meta is not None:
+        hit = cached(gen_dir / clip["filename"])
+        meta = clip_meta(apply_override(hit, clip["filename"], overrides))
+        if hit is not None:
             _meta_memo[memo_key] = meta
             clip["meta"] = meta
         else:
-            clip["meta"] = {}
+            clip["meta"] = meta or {}   # a manual key shows before the analysis finished
             enqueue(gen_dir, clip["filename"])
     return clips
 

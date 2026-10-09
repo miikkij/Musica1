@@ -46,10 +46,10 @@ test('a new project has no key, so key badges are not tinted', async ({ page, pa
     meta: { bpm: 120, key: 'F# major', keyConfidence: 0.9 } }] }));
   await page.goto('/');
   await expect(page.locator('#select-key-note')).toHaveValue('');
-  const badge = page.locator('#clip-list .clip-badge', { hasText: 'F#' });
+  const badge = page.locator('#clip-list .clip-badge', { hasText: 'Gb' });   // F# major, spelled conventionally
   await expect(badge).toBeVisible();
   await expect(badge).not.toHaveClass(/warn/);
   // Choosing a project key turns the clash check on.
   await page.selectOption('#select-key-note', 'C');
-  await expect(page.locator('#clip-list .clip-badge', { hasText: 'F#' })).toHaveClass(/warn/);
+  await expect(page.locator('#clip-list .clip-badge', { hasText: 'Gb' })).toHaveClass(/warn/);
 });

@@ -1,21 +1,25 @@
 /**
- * Audio tools on clips: BPM/key badges (timeline + library) and the clip context
- * menu actions Analyze, Match project tempo, Transpose and Split to stems.
+ * Audio tools on clips: BPM/key badges (timeline + library; clicking a key badge corrects
+ * the key, stored server-side) and the clip context menu actions Analyze, Set Key,
+ * Match project tempo, Transpose and Split to stems.
  *
  * Badges read clip.meta (saved with the project) and fall back to the library's
  * cached analysis for the same file, which is display-only (no document edit).
  * Every document change made here is one undoable store commit.
  */
-import { analyzeClip, stretchClip, splitStems, fetchStemPresets } from '../api.js';
+import { analyzeClip, stretchClip, splitStems, fetchStemPresets, overrideClipKey } from '../api.js';
 import { trackJob } from './jobs.js';
 import { addContextMenuItems } from '../context-menu.js';
-import { setClipDecorator, requestDraw, getSelectedClip } from '../engine.js';
-import { setClipRowDecorator } from '../sidebar.js';
+import { setClipDecorator, requestDraw, getSelectedClip, getRenderVersion, hitTest } from '../engine.js';
+import { setClipRowDecorator, refreshClipLibrary } from '../sidebar.js';
 import { doc, commit, subscribe, findClip, trackOfClip, createTrack } from '../store.js';
 import { newId } from '../model/ids.js';
 import { loadAudioBuffer } from '../audio/buffers.js';
 import { toast, dialogSelect } from '../toast.js';
-import { clipBadge, shortKey, formatBpm, transposeKey, bpmMismatch } from '../model/musickey.js';
+import {
+  clipBadge, shortKey, spellKey, formatBpm, transposeKey, bpmMismatch, keyDescription, keyChoices, parseKeyChoice,
+} from '../model/musickey.js';
+import { displayName } from '../model/clipname.js';
 import { planRender, rescaleClip } from '../model/derived.js';
 
 const WARN = '#f59e0b';
@@ -42,7 +46,11 @@ function badgeFor(meta) {
 
 // ── Timeline badges ─────────────────────────────────────────────────────────
 
+/** clip id -> key badge rect (canvas px) from the last static redraw, for clicks/tooltips. */
+const keyBadgeRects = new Map();
+
 function drawClipBadge(ctx, clip, { x, y, w }) {
+  keyBadgeRects.delete(clip.id);
   const badge = badgeFor(effectiveMeta(clip));
   if (!badge) return;
   ctx.font = 'bold 10px sans-serif';
@@ -62,16 +70,58 @@ function drawClipBadge(ctx, clip, { x, y, w }) {
   parts.forEach((p, i) => {
     ctx.fillStyle = p.warn ? WARN : '#cfd8e3';
     ctx.fillText(p.text, tx, by + 10);
+    if (p.text === badge.keyText && i === parts.length - 1) {
+      keyBadgeRects.set(clip.id, { x: tx - 3, y: by, w: widths[i] + 6, h: 13, version: getRenderVersion() });
+    }
     tx += widths[i] + gap;
+  });
+}
+
+/** The timeline clip whose key badge is under the client position (current drawing only). */
+function keyBadgeAt(clientX, clientY) {
+  const canvas = document.getElementById('timeline-canvas');
+  if (!canvas) return null;
+  const hit = hitTest(clientX, clientY);
+  if (hit.area !== 'clip' || !hit.clip) return null;
+  const rect = keyBadgeRects.get(hit.clip.id);
+  if (!rect || rect.version !== getRenderVersion()) return null;
+  const r = canvas.getBoundingClientRect();
+  const x = clientX - r.left;
+  const y = clientY - r.top;
+  return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h ? hit.clip : null;
+}
+
+/** Click a timeline key badge to correct the key; hovering shows its description. */
+function wireTimelineKeyBadges() {
+  let down = null;
+  let titled = false;
+  document.addEventListener('pointerdown', (e) => {
+    down = e.target?.id === 'timeline-canvas' ? { x: e.clientX, y: e.clientY } : null;
+  }, true);
+  document.addEventListener('click', (e) => {
+    if (e.target?.id !== 'timeline-canvas' || !down) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return; // a drag, not a click
+    const clip = keyBadgeAt(e.clientX, e.clientY);
+    if (clip) correctKey(clip.filename, effectiveMeta(clip));
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (e.target?.id !== 'timeline-canvas' || e.buttons) return;
+    const clip = keyBadgeAt(e.clientX, e.clientY);
+    if (clip) {
+      e.target.title = `${keyDescription(effectiveMeta(clip))}\nClick to correct the key`;
+      titled = true;
+    } else if (titled) {
+      e.target.removeAttribute('title');
+      titled = false;
+    }
   });
 }
 
 // ── Library badges ──────────────────────────────────────────────────────────
 
-function describe(meta) {
+function describeTempo(meta) {
   const bits = [];
   if (meta.bpm) bits.push(`${formatBpm(meta.bpm)} BPM${meta.bpmSource === 'loop' ? ' (from loop length)' : ''}`);
-  if (meta.key) bits.push(`${meta.key}${meta.keyConfidence != null ? ` (confidence ${meta.keyConfidence})` : ''}`);
   if (meta.lufs != null) bits.push(`${meta.lufs} LUFS`);
   return bits.join(' · ');
 }
@@ -79,19 +129,84 @@ function describe(meta) {
 function decorateRow(li, clip) {
   const meta = clip.meta || {};
   if (meta.bpm || meta.key) libraryMeta.set(clip.filename, meta);
+  else libraryMeta.delete(clip.filename);
   const badge = badgeFor(meta);
   if (!badge) return;
   const wrap = document.createElement('span');
   wrap.className = 'clip-badges';
-  wrap.title = describe(meta);
-  for (const [text, warn] of [[badge.bpmText, badge.bpmWarn], [badge.keyText, badge.keyWarn]]) {
-    if (!text) continue;
+  if (badge.bpmText) {
     const b = document.createElement('span');
-    b.className = warn ? 'clip-badge warn' : 'clip-badge';
-    b.textContent = text;
+    b.className = badge.bpmWarn ? 'clip-badge warn' : 'clip-badge';
+    b.textContent = badge.bpmText;
+    b.title = describeTempo(meta);
+    wrap.appendChild(b);
+  }
+  if (badge.keyText) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `clip-badge clip-key-badge${badge.keyWarn ? ' warn' : ''}${meta.keySource === 'manual' ? ' manual' : ''}`;
+    b.textContent = badge.keyText;
+    b.title = `${keyDescription(meta)}\nClick to correct the key`;
+    b.setAttribute('aria-label', `${keyDescription(meta)}. Correct the key`);
+    b.draggable = false;
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      correctKey(clip.filename, meta);
+    });
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.stopPropagation(); }); // not the row's preview
     wrap.appendChild(b);
   }
   li.querySelector('.clip-meta')?.appendChild(wrap);
+}
+
+// ── Key correction ──────────────────────────────────────────────────────────
+
+/**
+ * Ask for the right key of `filename` (or "Auto"), store it server-side
+ * (POST /api/analyze/override) and update every timeline clip of that file (one commit).
+ */
+export async function correctKey(filename, meta = {}) {
+  const name = displayName(filename, meta);
+  const now = meta.key ? `now ${shortKey(meta.key)}${meta.keySource === 'manual' ? ', set by hand' : ''}` : 'no key detected';
+  const choice = parseKeyChoice(await dialogSelect(`Key of "${name}" (${now})`, keyChoices(meta.key)));
+  if (!choice) return;
+  let res;
+  try {
+    res = await overrideClipKey(filename, choice.auto ? null : choice.key, choice.auto ? null : choice.scale);
+  } catch (err) {
+    toast(`Could not set the key: ${err.message}`, 'error');
+    return;
+  }
+  const key = res.key ? `${res.key} ${res.scale}` : null;
+  const manual = res.key_source === 'manual';
+  const lib = { ...(libraryMeta.get(filename) || {}), key, keyConfidence: res.key_confidence ?? null };
+  if (manual) lib.keySource = 'manual';
+  else delete lib.keySource;
+  libraryMeta.set(filename, lib);
+
+  let changed = false;
+  for (const t of doc.tracks) {
+    for (const c of t.clips) {
+      if (c.filename !== filename) continue;
+      const next = { ...(c.meta || {}), key, keyConfidence: res.key_confidence ?? null };
+      if (manual) next.keySource = 'manual';
+      else delete next.keySource;
+      c.meta = next;
+      changed = true;
+    }
+  }
+  if (changed) commit('Set clip key');
+  requestDraw();
+  refreshClipLibrary();
+  toast(choice.auto
+    ? `${name}: back to the detected key${key ? ` (${shortKey(key)})` : ''}`
+    : `${name}: key set to ${spellKey(key)}`, 'success', 3000);
+}
+
+async function setKeySelected() {
+  const clip = getSelectedClip();
+  if (!clip) return toast('Click a clip first', 'warning');
+  await correctKey(clip.filename, effectiveMeta(clip));
 }
 
 /** Re-evaluate the tempo/key tints (e.g. after the project key changed). */
@@ -119,6 +234,7 @@ export function metaFromAnalysis(a) {
     bpm: a.bpm ?? null,
     key: a.key ? `${a.key} ${a.scale}` : null,
     keyConfidence: a.key_confidence ?? null,
+    ...(a.key_source === 'manual' ? { keySource: 'manual' } : {}),
   };
 }
 
@@ -304,9 +420,11 @@ export function initAudioTools({ getProjectKey }) {
   projectKey = getProjectKey;
   setClipDecorator(drawClipBadge);
   setClipRowDecorator(decorateRow);
+  wireTimelineKeyBadges();
 
   addContextMenuItems('clip', [
     { action: 'analyze', label: 'Analyze (BPM / key)', onClick: analyzeSelected },
+    { action: 'set-key', label: 'Set Key...', onClick: setKeySelected },
     { action: 'match-tempo', label: 'Match Project Tempo', onClick: matchTempo },
     { action: 'transpose', label: 'Transpose...', onClick: transpose },
     { action: 'stems', label: 'Split to Stems...', onClick: splitToStems },

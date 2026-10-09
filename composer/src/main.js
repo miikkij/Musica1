@@ -613,6 +613,7 @@ function showHelp() {
       <tr><td><kbd>Ctrl</kbd>+scroll</td><td>Zoom in / out</td></tr>
       <tr><td>Scroll</td><td>Scroll tracks up/down</td></tr>
       <tr><td><kbd>Shift</kbd>+scroll</td><td>Scroll the timeline left/right</td></tr>
+      <tr><td><kbd>Ctrl+B</kbd></td><td>Show / hide the sidebar (drag its edge to resize, double-click to reset)</td></tr>
     </table>
 
     <h4>Track Controls</h4>

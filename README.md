@@ -139,6 +139,7 @@ Then open:
 | M | Metronome on/off |
 | + / = and - | Zoom in / out |
 | Ctrl+S | Save project |
+| Ctrl+B | Show / hide the sidebar |
 | H | Help dialog |
 | Wheel / Shift+wheel / Ctrl+wheel | Scroll tracks / scroll the timeline / zoom |
 
