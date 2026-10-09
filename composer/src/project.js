@@ -5,6 +5,7 @@ import { serializeProject, deserializeProject } from './model/project.js';
 import { getState, loadDocument, clearDocument } from './store.js';
 import { resetView } from './engine.js';
 import * as player from './audio/player.js';
+import { clearWaveformCache } from './view/waveform.js';
 
 /** Project-level keys the engine doesn't own (kept from the loaded file). */
 let docExtras = {};
@@ -90,6 +91,7 @@ export function resetProject(projectState) {
   player.stop();
   player.seek(0);
   clearDocument();
+  clearWaveformCache();
   resetView();
   setGenOpts({});
   syncTransportInputs(projectState);

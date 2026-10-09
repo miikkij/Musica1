@@ -13,6 +13,7 @@ import { barDuration, formatTime } from './model/timebase.js';
 import { clipEnd, contentEnd } from './model/loop.js';
 import {
   initEngine,
+  requestDraw,
   getSelectedClip,
   getIsPlaying,
   setMode,
@@ -164,6 +165,7 @@ const countInCheckbox = document.getElementById('chk-countin');
 function setLoop(on) {
   player.setLoopEnabled(on);
   loopCheckbox.checked = on;
+  requestDraw(); // loop region tint follows the loop state
   if (on && !doc.loopRegion) toast('Drag across the timeline in Select mode (3) to set the loop region', 'info', 4000);
 }
 

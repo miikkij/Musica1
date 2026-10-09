@@ -6,7 +6,8 @@
 import { toast, dialogPrompt, showDialog } from './toast.js';
 import { snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration } from './model/timebase.js';
 import { clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
-import { computePeaks as computeChannelPeaks } from './model/peaks.js';
+import { drawClipWaveform } from './view/waveform.js';
+import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
 import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
@@ -57,9 +58,13 @@ const HDR = {
 
 // DOM elements
 let container = null;
-let canvas = null;
+let canvas = null;    // static layer: ruler, tracks, clips, regions
 let ctx = null;
+let overlay = null;   // playhead layer, redrawn every frame during playback
+let octx = null;
 let drawQueued = false;
+let overlayQueued = false;
+let renderVersion = 0; // bumps on every static redraw (minimap polls it)
 
 const tracks = () => doc.tracks;
 
@@ -91,19 +96,6 @@ function trackYOffset(index) {
     y += getTrackHeight(tracks()[i]) + TRACK_GAP;
   }
   return y;
-}
-
-// ── Peaks (per decoded buffer) ───────────────────────────────────────────────
-const peaksCache = new WeakMap(); // AudioBuffer -> Float32Array
-
-function peaksFor(buffer) {
-  if (!buffer) return null;
-  let p = peaksCache.get(buffer);
-  if (!p) {
-    p = computeChannelPeaks(buffer.getChannelData(0), 512);
-    peaksCache.set(buffer, p);
-  }
-  return p;
 }
 
 function snap(time) {
@@ -249,8 +241,43 @@ export function requestDraw() {
   });
 }
 
+/** Schedule a redraw of the playhead layer only. */
+function requestOverlay() {
+  if (overlayQueued || !overlay) return;
+  overlayQueued = true;
+  requestAnimationFrame(() => {
+    overlayQueued = false;
+    drawOverlay();
+  });
+}
+
+export function getRenderVersion() { return renderVersion; }
+
+function drawOverlay() {
+  if (!overlay || !octx) return;
+  const dpr = window.devicePixelRatio || 1;
+  const displayW = overlay.width / dpr;
+  const displayH = overlay.height / dpr;
+  octx.clearRect(0, 0, displayW, displayH);
+  const phX = timeToX(player.getPlayhead());
+  if (phX < TRACK_HEADER_WIDTH || phX > displayW) return;
+  octx.strokeStyle = '#fff';
+  octx.lineWidth = 1;
+  octx.beginPath();
+  octx.moveTo(Math.round(phX) + 0.5, 0);
+  octx.lineTo(Math.round(phX) + 0.5, displayH);
+  octx.stroke();
+  octx.fillStyle = '#fff';
+  octx.beginPath();
+  octx.moveTo(phX - 5, 0);
+  octx.lineTo(phX + 5, 0);
+  octx.lineTo(phX, 8);
+  octx.fill();
+}
+
 function draw() {
   if (!canvas || !ctx) return;
+  renderVersion++;
   const dpr = window.devicePixelRatio || 1;
   const displayW = canvas.width / dpr;
   const displayH = canvas.height / dpr;
@@ -303,22 +330,7 @@ function draw() {
     ctx.strokeRect(x1, RULER_HEIGHT, x2 - x1, displayH - RULER_HEIGHT);
   }
 
-  // Playhead
-  const phX = timeToX(player.getPlayhead());
-  if (phX >= TRACK_HEADER_WIDTH && phX <= displayW) {
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(phX, 0);
-    ctx.lineTo(phX, displayH);
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.moveTo(phX - 5, 0);
-    ctx.lineTo(phX + 5, 0);
-    ctx.lineTo(phX, 8);
-    ctx.fill();
-  }
+  drawOverlay(); // playhead follows scroll/zoom changes too
 }
 
 /** Loop region: band + edge handles on the ruler, tint over the tracks (stronger when looping). */
@@ -561,49 +573,33 @@ function drawClip(clip, track, trackY) {
   ctx.lineWidth = isSelected ? 2 : 1;
   ctx.strokeRect(x1, clipY, clipW, clipH);
 
-  const peaks = peaksFor(clip.buffer);
-  if (peaks) {
-    const oneDurPx = clip.duration * pixelsPerSecond;
-    const sr = clip.buffer.sampleRate;
-    const offsetPeaks = Math.floor(((clip.offset || 0) * sr) / 512);
-    const peaksInPass = (clip.duration * sr) / 512;
-    ctx.save();
+  // Waveform (cached bitmap per pass and zoom) + loop pass dividers
+  const dpr = window.devicePixelRatio || 1;
+  const viewRight = canvas.width / dpr;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x1, clipY, clipW, clipH);
+  ctx.clip();
+  drawClipWaveform(ctx, clip, {
+    x: x1, y: clipY, h: clipH, pps: pixelsPerSecond, color: track.color,
+    viewLeft: TRACK_HEADER_WIDTH, viewRight, dpr,
+  });
+  const passW = clip.duration * pixelsPerSecond;
+  if (passW >= 4) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    ctx.rect(x1, clipY, clipW, clipH);
-    ctx.clip();
-
-    const loopIterations = Math.ceil(clip.loopCount);
-    for (let loop = 0; loop < loopIterations; loop++) {
-      const loopX = x1 + loop * oneDurPx;
-
-      if (loop > 0) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(loopX, clipY);
-        ctx.lineTo(loopX, clipY + clipH);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      const peaksPerPixel = peaksInPass / oneDurPx;
-      ctx.fillStyle = track.color;
-      ctx.globalAlpha = loop === 0 ? 0.8 : 0.5;
-      const mid = clipY + clipH / 2;
-      const halfH = clipH / 2 - 4;
-
-      for (let px = 0; px < oneDurPx && (loopX + px) < x2; px++) {
-        const peakIdx = offsetPeaks + Math.floor(px * peaksPerPixel);
-        if (peakIdx * 2 + 1 >= peaks.length) break;
-        const min = peaks[peakIdx * 2];
-        const max = peaks[peakIdx * 2 + 1];
-        ctx.fillRect(loopX + px, mid + min * halfH, 1, (max - min) * halfH);
-      }
+    for (let i = 1; i < clip.loopCount; i++) {
+      const lx = x1 + i * passW;
+      if (lx < TRACK_HEADER_WIDTH || lx > viewRight) continue;
+      ctx.moveTo(lx, clipY);
+      ctx.lineTo(lx, clipY + clipH);
     }
-    ctx.globalAlpha = 1;
-    ctx.restore();
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
+  ctx.restore();
 
   // Right edge resize/loop handle
   ctx.fillStyle = isSelected ? '#4dabf7' : 'rgba(255,255,255,0.3)';
@@ -1165,24 +1161,33 @@ export function initEngine(containerEl) {
 
   canvas = document.createElement('canvas');
   canvas.id = 'timeline-canvas';
+  overlay = document.createElement('canvas');
+  overlay.id = 'timeline-overlay';
   container.innerHTML = '';
   container.appendChild(canvas);
+  container.appendChild(overlay);
   ctx = canvas.getContext('2d');
+  octx = overlay.getContext('2d');
 
   function resize() {
     const dpr = window.devicePixelRatio || 1;
     const rect = container.getBoundingClientRect();
-    canvas.width = rect.width * dpr;
-    canvas.height = Math.max(120, rect.height) * dpr;
-    canvas.style.width = rect.width + 'px';
-    canvas.style.height = Math.max(120, rect.height) + 'px';
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const h = Math.max(120, rect.height);
+    for (const [c, c2d] of [[canvas, ctx], [overlay, octx]]) {
+      c.width = rect.width * dpr;
+      c.height = h * dpr;
+      c.style.width = rect.width + 'px';
+      c.style.height = h + 'px';
+      c2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
     draw();
   }
 
   new ResizeObserver(resize).observe(container);
   resize();
 
-  player.setOnTick(requestDraw);
+  // During playback only the playhead layer repaints.
+  player.setOnTick(requestOverlay);
+  setOnPeaksReady(requestDraw);
   setupInteraction();
 }

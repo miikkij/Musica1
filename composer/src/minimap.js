@@ -11,6 +11,7 @@ import {
   getCanvasWidth,
   getTrackHeaderWidth,
   getVerticalView,
+  getRenderVersion,
 } from './engine.js';
 
 let canvas = null;
@@ -32,9 +33,17 @@ export function initMinimap(playlistContainer) {
   document.addEventListener('mousemove', onMouseMove);
   document.addEventListener('mouseup', onMouseUp);
 
-  // Start render loop
+  // Re-render only when the timeline redrew or the minimap was resized.
+  let lastVersion = -1;
+  let lastW = 0;
   function tick() {
-    renderMinimap();
+    const v = getRenderVersion();
+    const w = canvas.clientWidth;
+    if (v !== lastVersion || w !== lastW) {
+      lastVersion = v;
+      lastW = w;
+      renderMinimap();
+    }
     rafId = requestAnimationFrame(tick);
   }
   tick();

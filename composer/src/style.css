@@ -430,6 +430,14 @@ select:focus {
   cursor: default;
 }
 
+/* Playhead layer stacked over the timeline; never takes pointer events */
+#timeline-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
 /* Drop zone overlay when dragging */
 #timeline-container.drag-over {
   outline: 2px dashed var(--accent);
