@@ -61,9 +61,15 @@ def test_seamless_loop_has_full_level_at_the_edges(engine):
 
 
 def test_output_names():
-    assert stretch.output_name("Loops/a.wav", target_bpm=128, semitones=0, engine="signalsmith") == "Stretched/Loops/a_128bpm.wav"
-    assert stretch.output_name("a.wav", target_bpm=None, semitones=-3, engine="signalsmith") == "Stretched/a_-3st.wav"
-    assert stretch.output_name("Loops/a.wav", target_bpm=127.5, semitones=2, engine="librosa") == "Stretched/Loops/a_127_5bpm_+2st_lr.wav"
+    name = stretch.output_name
+    assert name("Loops/a.wav", original_bpm=120, target_bpm=128, semitones=0, engine="signalsmith") \
+        == "Stretched/Loops/a_128bpm_from120.wav"
+    assert name("a.wav", target_bpm=None, semitones=-3, engine="signalsmith") == "Stretched/a_-3st.wav"
+    assert name("Loops/a.wav", original_bpm=99.996, target_bpm=127.5, semitones=2, engine="librosa") \
+        == "Stretched/Loops/a_127_5bpm_from100_+2st_lr.wav"
+    # silence padding (one-shots) renders differently from a seamless loop
+    assert name("One_Shots/b.wav", original_bpm=120, target_bpm=128, semitones=0, engine="signalsmith",
+                seamless=False) == "Stretched/One_Shots/b_128bpm_from120_pad.wav"
     assert stretch.is_loop_path("Loops/a.wav") and not stretch.is_loop_path("One_Shots/kick.wav")
 
 
@@ -88,7 +94,7 @@ def test_route_tempo_and_transpose(client, tmp_generations, loop, seen):
     resp = client.post("/api/stretch", json={"filename": loop, "original_bpm": 120, "target_bpm": 150, "semitones": 2})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["output_filename"] == "Stretched/Loops/pad_150bpm_+2st.wav"
+    assert body["output_filename"] == "Stretched/Loops/pad_150bpm_from120_+2st.wav"
     assert body["engine"] == stretch.default_engine() and body["rate"] == pytest.approx(1.25)
     assert body["duration"] == pytest.approx(1.6, abs=1e-3) and body["cached"] is False
     info = sf.info(str(tmp_generations / body["output_filename"]))
@@ -109,6 +115,8 @@ def test_route_semitones_only_and_engine_choice(client, loop):
     {"original_bpm": 120},                       # half a pair
     {"semitones": 30},                           # out of range
     {"engine": "rubberband"},
+    {"original_bpm": 30, "target_bpm": 150},     # rate 5 > 4
+    {"original_bpm": 200, "target_bpm": 40},     # rate 0.2 < 0.25
 ])
 def test_route_validation(client, loop, payload):
     assert client.post("/api/stretch", json={"filename": loop, **payload}).status_code == 422
@@ -134,3 +142,24 @@ def test_loop_route_handles_float_wavs(client, tmp_generations, loop):
     out = tmp_generations / resp.json()["output_filename"]
     assert sf.info(str(out)).frames == 3 * sf.info(str(tmp_generations / stretched)).frames
     assert sf.info(str(out)).subtype == "FLOAT"
+
+
+def test_cache_key_includes_source_tempo(client, tmp_generations):
+    """Same file and target tempo from a different source tempo must render again."""
+    path = tmp_generations / "Loops" / "beat.wav"
+    path.parent.mkdir(exist_ok=True)
+    sf.write(str(path), sine(441, 4.0), SR)
+    first = client.post("/api/stretch", json={"filename": "Loops/beat.wav", "original_bpm": 120, "target_bpm": 128}).json()
+    assert first["duration"] == pytest.approx(3.75, abs=1e-3)
+    second = client.post("/api/stretch", json={"filename": "Loops/beat.wav", "original_bpm": 100, "target_bpm": 128}).json()
+    assert second["cached"] is False
+    assert second["duration"] == pytest.approx(3.125, abs=1e-3)
+    assert first["output_filename"] != second["output_filename"]
+    info = sf.info(str(tmp_generations / first["output_filename"]))
+    assert info.frames / info.samplerate == pytest.approx(3.75, abs=1e-3)   # first render untouched
+
+
+def test_cache_key_includes_padding_mode(client, tmp_generations, loop):
+    a = client.post("/api/stretch", json={"filename": loop, "original_bpm": 120, "target_bpm": 128}).json()
+    b = client.post("/api/stretch", json={"filename": loop, "original_bpm": 120, "target_bpm": 128, "seamless": False}).json()
+    assert a["output_filename"] != b["output_filename"] and b["cached"] is False

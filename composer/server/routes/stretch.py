@@ -23,6 +23,8 @@ class StretchRequest(BaseModel):
     def _bpm_pair(self):
         if (self.original_bpm is None) != (self.target_bpm is None):
             raise ValueError("original_bpm and target_bpm go together")
+        if self.original_bpm and not stretch.MIN_RATE <= self.target_bpm / self.original_bpm <= stretch.MAX_RATE:
+            raise ValueError(f"target_bpm / original_bpm must be {stretch.MIN_RATE}..{stretch.MAX_RATE}")
         return self
 
 

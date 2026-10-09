@@ -88,20 +88,33 @@ def stretch_audio(audio: np.ndarray, sr: int, *, rate: float = 1.0, semitones: f
     return out
 
 
+MIN_RATE, MAX_RATE = 0.25, 4.0   # target/original tempo; beyond this the result is mush
+
+
 def _fmt(value: float) -> str:
     return f"{value:g}".replace(".", "_")
 
 
-def output_name(src_rel: str, *, target_bpm: float | None, semitones: float, engine: str) -> str:
-    """``Stretched/<source folder>/<stem>[_<bpm>bpm][_<+n>st][_lr].wav`` (contract 1 path)."""
+def output_name(src_rel: str, *, original_bpm: float | None = None, target_bpm: float | None, semitones: float,
+                engine: str, seamless: bool = True) -> str:
+    """``Stretched/<folder>/<stem>[_<bpm>bpm_from<src bpm>][_<+n>st][_lr][_pad].wav`` (contract 1 path).
+
+    The name is the cache key, so it carries everything that changes the render: the
+    rate (target and source tempo, rounded to 0.01 BPM), the transposition, the engine
+    and the padding mode.
+    """
     src = Path(src_rel)
     parts = [src.stem]
     if target_bpm:
-        parts.append(f"{_fmt(target_bpm)}bpm")
+        parts.append(f"{_fmt(round(target_bpm, 2))}bpm")
+        if original_bpm:
+            parts.append(f"from{_fmt(round(original_bpm, 2))}")
     if semitones:
         parts.append(f"{'+' if semitones > 0 else '-'}{_fmt(abs(semitones))}st")
     if engine == "librosa":
         parts.append("lr")
+    if not seamless:
+        parts.append("pad")
     folder = Path(OUTPUT_DIR) / src.parent
     return (folder / ("_".join(parts) + ".wav")).as_posix()
 
@@ -120,14 +133,17 @@ def stretch_file(gen_dir: Path, src: Path, *, original_bpm: float | None = None,
     engine = engine or default_engine()
     src_rel = rel_posix(gen_dir, src)
     rate = (target_bpm / original_bpm) if (original_bpm and target_bpm) else 1.0
-    out_rel = output_name(src_rel, target_bpm=target_bpm, semitones=semitones, engine=engine)
+    if not MIN_RATE <= rate <= MAX_RATE:
+        raise ValueError(f"tempo ratio {rate:.3f} is outside {MIN_RATE}..{MAX_RATE}")
+    loop = is_loop_path(src_rel) if seamless is None else seamless
+    out_rel = output_name(src_rel, original_bpm=original_bpm, target_bpm=target_bpm, semitones=semitones,
+                          engine=engine, seamless=loop)
     out_path = Path(gen_dir) / out_rel
     if out_path.is_file() and out_path.stat().st_mtime >= src.stat().st_mtime:
         info = sf.info(str(out_path))
         return {"output_filename": out_rel, "engine": engine, "rate": rate,
                 "duration": info.frames / info.samplerate, "cached": True}
     audio, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    loop = is_loop_path(src_rel) if seamless is None else seamless
     out = stretch_audio(audio, sr, rate=rate, semitones=semitones, engine=engine, seamless=loop)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(str(out_path), out, sr, subtype="FLOAT")
