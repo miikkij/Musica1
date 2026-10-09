@@ -13,43 +13,44 @@ Musica1 is an AI music composition suite built on top of [RC Stable Audio Tools]
 ```
 Musica1/
 ├── run_gradio.py                    # Gradio app entry point
-├── stable_audio_tools/              # Core audio generation library
+├── stable_audio_tools/              # Core audio generation library (upstream)
 │   └── interface/gradio.py          # Gradio UI (modified: "Send to Composer" button)
 ├── composer/                        # Multi-track composer (our addition)
 │   ├── server/                      # FastAPI backend
-│   │   ├── app.py                   # App entry, router mounting, static serving
-│   │   ├── config.py                # Shared config (dirs, Gradio URL/auth; env overrides)
+│   │   ├── app.py                   # App entry, routers, CORS, TrustedHost, static serving (last)
+│   │   ├── config.py                # Shared config (config.json + env overrides)
 │   │   ├── routes/                  # API endpoints
 │   │   │   ├── clips.py             # Recursive list/serve, POST /notify (Send to Composer)
-│   │   │   ├── events.py            # GET /api/events (SSE)
-│   │   │   ├── bpm.py               # POST /api/bpm: thin wrapper over analysis (old shape)
-│   │   │   ├── analyze.py           # POST /api/analyze (inline < 30 s, else a job)
-│   │   │   ├── stems.py             # GET /api/stems/presets, POST /api/stems (-> GPU job)
 │   │   │   ├── peaks.py             # GET /api/clips/{path}/peaks (mounted BEFORE clips.py)
+│   │   │   ├── events.py            # GET /api/events (SSE)
 │   │   │   ├── jobs.py              # GET /api/jobs, GET /api/jobs/{id}, POST /api/jobs/{id}/cancel
 │   │   │   ├── generate.py          # GET /api/generators, POST /api/generate (-> job)
+│   │   │   ├── analyze.py           # POST /api/analyze (inline < 30 s, else a job)
+│   │   │   ├── bpm.py               # POST /api/bpm: thin wrapper over analysis (old shape)
+│   │   │   ├── stems.py             # GET /api/stems/presets, POST /api/stems (-> GPU job)
+│   │   │   ├── stretch.py           # POST /api/stretch: time-stretch / transpose (Signalsmith)
+│   │   │   ├── loop.py              # POST /api/loop: render a clip repeated N times
 │   │   │   ├── project.py           # Save/load project JSON
-│   │   │   ├── export.py            # Mix tracks to one file (+ target_lufs, start/end)
-│   │   │   ├── stretch.py           # Time-stretch / transpose clips (Signalsmith)
-│   │   │   └── loop.py              # Repeat/loop clips
+│   │   │   └── export.py            # Mix to WAV/MP3 (+ start/end, target_lufs, normalize)
 │   │   └── services/
-│   │       ├── audio.py             # BPM detection, time-stretch, numpy mix-down
+│   │       ├── audio.py             # Contract-2 mix-down (gain, pan laws, clip mute, -1 dBTP limiter), crop, WAV/MP3 encode, loop render
 │   │       ├── events.py            # In-process pub/sub: publish(event), add_listener(fn)
-│   │       ├── jobs.py              # Shared job runner: submit(kind, fn, gpu=), progress, cancel
-│   │       ├── analysis.py          # BPM/beats/downbeats (beat_this), key, LUFS; cache; bg worker
+│   │       ├── jobs.py              # Job runner: CPU pool + single-thread GPU executor, progress, cancel
+│   │       ├── analysis.py          # BPM/beats/downbeats (beat_this, librosa fallback), key, LUFS; cache; bg worker
 │   │       ├── stretch.py           # Signalsmith (python-stretch) / librosa stretch + transpose
 │   │       ├── stems.py             # Demucs presets + optional audio-separator CLI
 │   │       ├── peaks.py             # int8 min/max waveform peaks, disk cache
-│   │       ├── loudness.py          # LUFS target + true-peak brick-wall limiter (export)
+│   │       ├── loudness.py          # LUFS target + true-peak brick-wall limiter
 │   │       ├── filecache.py         # .musica1_cache/<kind>/ keyed by path+mtime+size
 │   │       ├── mlutil.py            # Lazy heavy imports -> 501, device choice, free_gpu()
 │   │       ├── library.py           # Recursive clip scan, metadata, mtime watcher
 │   │       ├── paths.py             # safe_join(), project-name validation
-│   │       ├── gradio_proxy.py      # Name-based Gradio /generate client + submit() jobs
-│   │       └── generators/          # Generator protocol + registry (Session 4)
+│   │       ├── gradio_proxy.py      # Name-based Gradio /generate client (submit() jobs)
+│   │       └── generators/          # Generator protocol + registry
 │   │           ├── base.py          # Generator protocol, capabilities, errors, result shape
 │   │           ├── __init__.py      # Registry: register/get/describe_all, cached health checks
-│   │           ├── common.py        # Clip/source resolution, output paths, progress throttling
+│   │           ├── defaults.py      # Built-in registration (order = preference per capability)
+│   │           ├── common.py        # as_int/as_float, clip/source resolution, output paths, progress
 │   │           ├── rc_gradio.py     # Foundation/SAO via gradio_proxy: loop, oneshot, variations
 │   │           └── ace_step.py      # ACE-Step 1.5 REST client: song, repaint, extend, lego, extract
 │   ├── src/                         # Frontend (vanilla JS + Vite)
@@ -61,14 +62,19 @@ Musica1/
 │   │   │   ├── history.js           # Snapshot undo/redo (cap 200, coalescing)
 │   │   │   ├── timebase.js          # time<->px, bars<->seconds (time signature), snap
 │   │   │   ├── loop.js              # Clip loop math, passes to schedule in a window
-│   │   │   ├── automation.js        # Automation value at t, point insert/move/delete
+│   │   │   ├── automation.js        # Automation value at t, point edits, per-window events
 │   │   │   ├── mix.js               # Contract 2 gain law, mute/solo, equal-power pan
-│   │   │   ├── transport.js         # PlaybackClock (loop wraps), metronome clicks
+│   │   │   ├── transport.js         # PlaybackClock (loop wraps), metronome, structureSignature
 │   │   │   ├── peaks.js             # Multi-resolution min/max waveform peaks
 │   │   │   ├── peak-codec.js        # Decode server int8 peaks into levels
-│   │   │   ├── musickey.js          # Key parse/format/compatibility, BPM mismatch, badge model
+│   │   │   ├── musickey.js          # Key parse/format/compatibility, projectKey, badge model
 │   │   │   ├── derived.js           # Re-render plans for stretched/transposed clips (derivedFrom)
-│   │   │   ├── jobs.js              # Job state folding for the jobs panel
+│   │   │   ├── genform.js           # Generate panel form: modes, schema fields, request, tempo mismatch
+│   │   │   ├── genhistory.js        # Generation history, variation groups, clip meta for drags
+│   │   │   ├── genopts.js           # Sampler options: defaults + validation (untrusted input)
+│   │   │   ├── regionai.js          # Timeline AI actions: sources, placement, menu states
+│   │   │   ├── apierror.js          # Readable API error messages (FastAPI 422 arrays)
+│   │   │   ├── jobs.js              # Job state folding, missing-job detection
 │   │   │   ├── lru.js               # Byte-bounded LRU cache
 │   │   │   └── ids.js               # UUIDs for tracks/clips
 │   │   ├── audio/
@@ -78,37 +84,46 @@ Musica1/
 │   │   │   ├── buffers.js           # Decoded-audio LRU cache (1.5 GB), folder-safe clip URLs
 │   │   │   └── peaks-source.js      # Pluggable waveform peaks source (server, local fallback)
 │   │   ├── view/waveform.js         # Cached waveform bitmaps per clip pass and zoom
+│   │   ├── features/
+│   │   │   ├── generate/            # Generate panel: panel.js (form/jobs/history), state.js, audition.js
+│   │   │   ├── region-ai.js         # Timeline AI actions (context menu) -> jobs -> placeGeneratedClip
+│   │   │   ├── events.js            # The one shared EventSource (reconnects with backoff)
+│   │   │   ├── jobs.js              # Jobs panel (progress, cancel) + trackJob(job) -> Promise<result>
+│   │   │   ├── audio-tools.js       # BPM/key badges; Analyze, Match tempo, Transpose, Split to stems
+│   │   │   └── peaks.js             # Plugs GET .../peaks into peaks-source
 │   │   ├── sidebar.js               # Prompt tools (autocomplete, guide, Options) + clip library
-│   │   ├── features/generate/       # Generate panel: panel.js (form/jobs/history), state.js, audition.js
-│   │   ├── features/region-ai.js    # Timeline AI actions (context menu) -> jobs -> placeGeneratedClip
-│   │   ├── features/events.js       # The one shared EventSource: onServerEvent(fn), onServerEventsOpen(fn)
-│   │   ├── features/jobs.js         # Jobs panel (progress, cancel) + trackJob(job) -> Promise<result>
-│   │   ├── features/audio-tools.js  # BPM/key badges; Analyze, Match tempo, Transpose, Split to stems
-│   │   ├── features/peaks.js        # Plugs GET .../peaks into peaks-source
 │   │   ├── minimap.js               # Overview strip with draggable viewport
 │   │   ├── toolbar.js               # Mode buttons, zoom, undo/redo buttons
-│   │   ├── context-menu.js          # Right-click menu (clip items / track-header items)
+│   │   ├── context-menu.js          # Right-click menu (clip / track-header / timeline items)
 │   │   ├── project.js               # Save/load/new/export UI around model/project.js
 │   │   ├── toast.js                 # Toast notifications + dialog system
 │   │   ├── api.js                   # Fetch wrappers for all backend endpoints
 │   │   └── style.css                # Dark theme CSS
+│   ├── scripts/check-node.mjs       # Node.js 22.12+ check (start.bat)
 │   ├── test/                        # Vitest unit tests for src/model (+ fixtures/)
-│   ├── e2e/                         # Playwright smoke tests (API mocked, no backend needed)
+│   ├── tests/                       # pytest suite for the backend (+ fixtures/: real Gradio schema)
+│   ├── e2e/                         # Playwright tests (API mocked, no backend needed)
 │   ├── index.html                   # App shell
 │   ├── vite.config.js               # Vite build config with API proxy + Vitest config
-│   ├── playwright.config.js         # Chromium, starts its own Vite on :4173
-│   ├── package.json                 # npm scripts; dev dependencies only
+│   ├── playwright.config.js         # Chromium, starts its own Vite on :4173 (E2E_PORT)
+│   ├── package.json                 # npm scripts; dev dependencies only; engines node >=22.12
+│   ├── start.sh                     # Linux/macOS: build if needed, start the Composer backend
 │   └── dist/                        # Built frontend (served by FastAPI)
 ├── models/                          # Downloaded AI models
 ├── generations/                     # Generated WAV files (shared between both apps)
 ├── projects/                        # Saved composer projects (JSON)
-├── config.json                      # Shared config (models_directory, generations_directory)
+├── config.json                      # Shared config (see "config.json keys" below)
 ├── pyproject.toml / uv.lock         # Python deps (uv); setup.py is upstream's, kept for merges
-├── start.bat                        # Windows launcher for both services
+├── setup.bat / setup_musica1.py     # First-time setup: checks Python, uv, Node 22.12+, git, models
+├── start.bat                        # Windows launcher (Gradio + Composer, optional ACE-Step)
+├── start_ace_step.bat               # Starts the optional ACE-Step API if installed
+├── CHANGELOG.md                     # Upstream versions + the "Musica1" section
 └── docs/superpowers/                # Design specs and implementation plans
-    ├── specs/                       # Feature design documents
+    ├── specs/                       # Feature design documents (incl. SA3 feasibility)
     └── plans/                       # Step-by-step implementation plans
 ```
+
+**config.json keys:** `models_directory`, `generations_directory`, `hffs` (upstream model downloader), `projects_directory`, `gradio_url`, `gradio_auth` (`["user", "pass"]`), `cache_directory`, `separator_models_directory`, `audio_ml_device` (`auto|cuda|cpu`, Demucs only), `auto_analyze`, `audio_separator_cmd`, `ace_step_url`, `ace_step_dir`, `ace_step_autostart`, `ace_step_api_key`, `ace_step_base_model`. Only the first few are in the shipped file; the rest have defaults.
 
 ## Key Technical Decisions
 
@@ -216,7 +231,7 @@ Musica1/
   - **Licences:** beat-this MIT; python-stretch / Signalsmith Stretch MIT; demucs MIT, but check the Demucs model weights' own terms before commercial use; pyloudnorm MIT; audio-separator MIT, but the BS-RoFormer weights carry their own licences. All heavy imports are lazy. Without `audio-ml`, analysis uses librosa beat tracking and stretch uses librosa (`default_engine()`); Demucs stems, or `engine: "signalsmith"` requested explicitly, return HTTP 501 with `uv sync --extra audio-ml`.
 - **Generation errors** are HTTP errors: 502 (Gradio down or failed) or 422 (bad or unsupported value), never 200 with `status:"error"`.
 - **Windows compatibility** — time-stretch uses Signalsmith Stretch (`python-stretch`, wheels for Windows) with `librosa.effects.time_stretch` as fallback, NOT `torchaudio.sox_effects` which requires SoX
-- **Gradio 6.x** — uses `js=` parameter, not `_js=` for JavaScript callbacks on buttons
+- **Gradio 6.x / Send to Composer** — JavaScript callbacks use `js=` (not `_js=`). Our "Send to Composer" button in `gradio.py` is a JS-only click event (`fn=None`) that POSTs to `/api/clips/notify`; keep it when resolving upstream merges.
 - **Static file mount must be last** in `app.py` so API routes take precedence
 
 ## Development Workflow
@@ -260,7 +275,7 @@ cd composer && npm test                   # Vitest unit tests (src/model/*), nod
 cd composer && npm run e2e                # Playwright smoke tests (Chromium; mocked /api, starts its own Vite)
 ```
 
-First-time e2e setup: `cd composer && npx playwright install chromium`. `E2E_PORT=4183 npm run e2e` runs a second checkout's suite alongside (default port 4173). In dev builds the app exposes a read-only `window.__musica = { getState, getHistory, getTransport }` hook for tests and the console. Stop any `npx vite` you started from `composer/` before `npm ci` on Windows, because a running Vite locks the rolldown binary (EPERM).
+First-time e2e setup: `cd composer && npx playwright install chromium`. The "autosave resumes after a failed restore" e2e test injects the failure (a throwing select setter), because no stored document makes the sanitising loader throw. `E2E_PORT=4183 npm run e2e` runs a second checkout's suite alongside (default port 4173). In dev builds the app exposes a read-only `window.__musica = { getState, getHistory, getTransport }` hook for tests and the console. Stop any `npx vite` you started from `composer/` before `npm ci` on Windows, because a running Vite locks the rolldown binary (EPERM).
 
 ### Python dependencies (uv)
 
@@ -279,59 +294,39 @@ git pull upstream main   # sync with upstream
 git push origin main     # push to our repo
 ```
 
-## Current State (March 2026)
+## Current State (October 2026)
 
 ### Completed
-- FastAPI backend with all APIs (clips, BPM, generate proxy, project, export, stretch, loop)
-- Canvas-based DAW timeline engine with multi-clip tracks
-- Drag-and-drop clips from library to timeline
-- Clip move, delete, duplicate via context menu
-- Loop-extend by dragging right edge of clips
-- BPM snap toggle
-- Minimap with draggable viewport
-- Zoom (Ctrl+scroll, +/- keys)
-- Keyboard shortcuts (Space, 1/2/3, H, Delete, +/-)
-- Help dialog
-- Advanced generation options modal with all sampler parameters
-- Prompt guide with Foundation-1 tag reference
-- Random prompt generator
-- Auto-save to localStorage
-- Send to Composer button in Gradio UI
-- Project save/load
-- Mix export
+- **Backend:** clips (recursive library, Send to Composer), SSE events, jobs, generators (RC Gradio, ACE-Step), analysis, stretch/transpose, stems, peaks, project save/load, export with loudness target; path safety and Host checks
+- **Timeline:** canvas engine with multi-clip tracks, drag from the library (new track below), move between tracks, loop-extend by the right edge, BPM snap, minimap, vertical/horizontal scroll and zoom, waveform bitmaps, missing-clip placeholders, BPM/key badges
+- **Editing:** undo/redo for every document edit, duplicate/delete, Loop x2/x4/Loop to Fill, per-clip mute, track rename/reorder/delete, volume automation lanes
+- **Mixer and transport:** volume, pan, mute/solo, master (all live), loop region, metronome with count-in, time signature, auto-stop
+- **Generation:** Generate panel (generator/mode selectors, schema form, jobs with progress/cancel, history, variations with Audition, match tempo for unsupported BPMs, sampler Options dialog, prompt guide, random prompt, autocomplete), timeline AI actions (Regenerate Region, Extend Clip, Add Part, Extract Instrument, Full Song Draft)
+- **Audio tools:** Analyze, Match Project Tempo, Transpose, Split to Stems
+- **Project:** format v2 with migration, autosave to localStorage, New/Save/Load, export WAV/MP3 with optional LUFS target
+- **Tests:** pytest (backend), Vitest (src/model), Playwright (mocked API)
+- History of each phase: `CHANGELOG.md` ("Musica1" section)
 
-### Upstream sync (October 2026)
-- Merged RC-stable-audio-tools v1.4 (plus the missing `keybed_exporter/__init__.py`). Our "Send to Composer" handler is a JS-only click event (`fn=None`) in `gradio.py`; keep it when resolving future merges.
-- Path-traversal fix, recursive clip library, SSE events, name-based Gradio proxy, numpy export, uv lock and robust `start.bat` (see CHANGELOG "Musica1").
-
-### Composer core (October 2026, Session 2)
-- Project format v2 with save/load that actually stores the timeline, migration of old files/autosaves, and missing-clip placeholders
-- Undo/redo for every document edit (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, toolbar buttons with action labels)
-- Live mixer: per-track volume, pan (header slider, double-click = centre), mute/solo, master. Changes apply during playback. Track delete (header ×, or right-click header) with confirmation, track rename/reorder from the header menu
-- Transport: loop region (drag in Select mode, drag edges on the ruler, double-click the band to clear, `L`), auto-stop at the end, metronome (`M`) with accented downbeat and optional one-bar count-in, time signature selector, latency-compensated playhead
-- Vertical scrolling of tracks (wheel; Shift+wheel = horizontal; Ctrl+wheel = zoom), minimap shows the vertical viewport, Loop to Fill asks for the target length
-- Performance: LRU audio cache, cached waveform bitmaps, playhead on its own canvas layer
-- Vitest unit tests and a Playwright e2e smoke suite. Dead `timeline.js`/`transport.js` and the `tone`/`waveform-playlist` deps were removed
-
-### Generation hub (October 2026, Session 4)
-- Generator registry and `GET /api/generators`. `POST /api/generate` runs as a job, with progress and cancel over SSE, and is re-attached after a page reload.
-- Generate panel:
-  - Generator and mode selectors; unavailable generators are disabled and show the reason.
-  - Schema-driven form, a progress bar with queue position and ETA, Cancel, and a list of recent generations.
-  - Variations ×N land as a group in the library, with "Audition" to play the takes in sequence.
-  - Library drags carry clip meta (MIDI path, prompt, seed).
-- RC Gradio modes: Loop, One-shot (note/octave), Variations, MIDI, and style transfer from a selected clip. Foundation-1.2 Samples was verified live.
-- ACE-Step 1.5 generator and the timeline AI actions (see Key Technical Decisions).
-- Stable Audio 3: feasibility study only, blocked on gated weights (`docs/superpowers/specs/2026-10-09-sa3-feasibility.md`).
-
-### Audio intelligence (October 2026, Session 3)
-- Shared job runner (`/api/jobs`, jobs panel, one shared EventSource)
-- Clip analysis (BPM, beats/downbeats, key, LUFS) with a cache, background analysis of new clips, and `/api/analyze`; `/api/bpm` now wraps it
-- BPM/key badges with tempo/key warning tints; context menu Analyze, Match Project Tempo, Transpose..., Split to Stems...
-- Signalsmith time-stretch/transpose, Demucs stems, server-side waveform peaks, and a loudness target with a true-peak limiter on export
+### Keyboard and mouse (the Help dialog, `H`, shows the same)
+| Input | Action |
+|---|---|
+| `Space` | Play / stop |
+| `Home` | Seek to the start |
+| `1` / `2` / `3` | Cursor / Move / Select mode |
+| `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y` | Undo, redo |
+| `Delete` / `Backspace` | Delete the selected automation point, else the selected clip |
+| `D` | Duplicate the selected clip |
+| `L` | Loop on/off |
+| `M` | Metronome on/off |
+| `+` / `=`, `-` | Zoom in / out |
+| `Escape` | Clear the automation selection, close menus and dialogs |
+| `Ctrl+S` | Save project |
+| `H` | Help |
+| Wheel / `Shift`+wheel / `Ctrl`+wheel | Scroll tracks / scroll the timeline / zoom |
+| Right-click | Clip menu, track-header menu, or timeline menu (AI actions) |
 
 ### Known Limitations
-- Select mode now only sets the loop region. There is no multi-clip selection, and no copy/paste
+- Select mode only sets the loop region. There is no multi-clip selection, and no copy/paste
 - Clip `offset` (trim start) is stored, played and exported, but there's no UI to trim yet
 - Undo doesn't cover key/scale, song length or generation options (deliberately not document edits)
 - Edits to clips while playing reschedule from the current position, which can cause a tiny audible seam at the edit
@@ -340,21 +335,18 @@ git push origin main     # push to our repo
 - Key detection is a chroma/profile estimate: it often names the relative major/minor or the dorian neighbour, and has no notion of modulation. BPM for non-loop audio relies on the beat tracker alone
 - Stems: the BS-RoFormer preset (audio-separator CLI) is only tested with a fake CLI. The Demucs presets were verified on real clips, but separation quality was not measured
 - Background analysis covers every listed clip once (about 1 s CPU each); a very large library takes a while to fill in
-- Every export now measures loudness and true peak (about 2 s per 3-minute mix)
+- Every export measures loudness and true peak (about 2 s per 3-minute mix)
 - The minimap only scrolls horizontally when clicked or dragged; vertical scrolling is via wheel or scrollbar
-- Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the Generate panel offers "Generate at <nearest> BPM and match tempo", which stretches the takes (a stretched take is no longer bit-exact with the model's output; its MIDI stays at the generated tempo, `meta.sourceMidi`). One-shots ignore the tempo
-- Cancelling a generation can't abort a Gradio take that already started or an ACE-Step task: the job holds the GPU until the backend finished (at most 5 min), then ends as cancelled.
-- RC Gradio progress during sampling is an estimate (upstream reports no step progress). The queue position is exact.
-- ACE-Step turbo + base + Gradio don't all fit fully resident on one 24 GB GPU when other apps also use VRAM.
-  - `start_ace_step.bat` therefore defaults to `ACESTEP_OFFLOAD_TO_CPU=true`. Without it, extract crawled until ACE's 600 s timeout.
-  - `ACE_STEP_NO_BASE=1` skips the base model, which disables Add part and Extract.
-- ACE-Step lego/extract output quality, and how well repaint/extend seams fit musically, have only been checked by ear, not measured. Regenerated regions are placed with hard edges (no crossfade).
-- Generation meta (prompt, seed) is attached to library drags only for clips generated in this browser; the history lives in `localStorage.composer_gen_history`. The MIDI path comes from the backend, so everyone gets it.
+- Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the panel's "match tempo" option stretches the takes (no longer bit-exact with the model's output; the MIDI stays at the generated tempo, `meta.sourceMidi`). One-shots ignore the tempo
+- RC Gradio Variations default to 4 takes (`count`, 2..8)
+- Cancelling a generation can't abort a Gradio take that already started or an ACE-Step task: the job holds the GPU until the backend finished (at most 5 min), then ends as cancelled
+- RC Gradio progress during sampling is an estimate (upstream reports no step progress). The queue position is exact
+- ACE-Step turbo + base + Gradio don't all fit fully resident on one 24 GB GPU when other apps also use VRAM: `start_ace_step.bat` defaults to `ACESTEP_OFFLOAD_TO_CPU=true`; `ACE_STEP_NO_BASE=1` skips the base model (no Add Part / Extract)
+- ACE-Step lego/extract output quality, and how well repaint/extend seams fit musically, have only been checked by ear. Regenerated regions are placed with hard edges (no crossfade)
+- Generation meta (prompt, seed, match-tempo source) is attached to library drags only for clips generated in this browser (`localStorage.composer_gen_history`). The MIDI path comes from the backend, so everyone gets it
 - Projects and autosaves saved before the key became optional usually store `keyNote: "C"`, so they keep C minor (and its tints) until the key is set to "–"
-- Export approximates the browser's mixed mono/stereo up-mix by clip spans; the browser decides per 128-frame render quantum, so the first/last few milliseconds of an overlap can differ slightly
-- The Playwright test for "autosave resumes after a failed restore" injects the failure (a throwing select setter): no stored document makes the sanitising loader throw on its own
-- (Fixed in the review hardening pass: stored XSS via generation options, the audio-separator pipe deadlock, stale stretch cache, AI results landing in another project, hard-clipped exports, jobs stuck after a backend restart, focus loss every 20 s, CPU jobs starved by queued GPU jobs, right-click seeking/dragging, frozen automation gain, louder mono clips in export, autosave staying paused, whole-track mute on Regenerate Region)
-- (Fixed: loop-extend is free-form; clips can be dragged between tracks; loop playback, undo/redo, missing-clip restore and the playback/export gain mismatch)
+- Export approximates the browser's mixed mono/stereo up-mix by clip spans; the browser decides per 128-frame render quantum, so the first/last milliseconds of an overlap can differ slightly
+- Stable Audio 3 isn't wired in (gated weights; see `docs/superpowers/specs/2026-10-09-sa3-feasibility.md`)
 
 ## Coding Conventions
 
