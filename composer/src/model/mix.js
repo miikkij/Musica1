@@ -1,0 +1,41 @@
+/**
+ * Mix rules (contract 2): effective gain = master × trackVolume × automation(t),
+ * with mute/solo applied; pan is equal-power like Web Audio's StereoPannerNode.
+ * Pure functions, shared by live playback and tests.
+ */
+import { valueAt } from './automation.js';
+
+/** A track is heard unless muted, or unless another track is soloed and this one isn't. */
+export function isAudible(track, tracks) {
+  if (track.mute) return false;
+  const anySolo = tracks.some(t => t.solo);
+  return !anySolo || !!track.solo;
+}
+
+/** Static part of a track's gain (no automation, no master). */
+export function trackGain(track, tracks) {
+  return isAudible(track, tracks) ? track.volume : 0;
+}
+
+/** Full gain of a track at timeline time t. */
+export function effectiveGain(masterVolume, track, tracks, t) {
+  return masterVolume * trackGain(track, tracks) * valueAt(track.automation, t);
+}
+
+/**
+ * Equal-power pan gains for a mono source, as StereoPannerNode computes them:
+ * x = (pan + 1) / 2, L = cos(x·π/2), R = sin(x·π/2).
+ * @returns {[number, number]} [left, right]
+ */
+export function equalPowerPan(pan) {
+  const p = Math.max(-1, Math.min(1, pan || 0));
+  const x = (p + 1) / 2;
+  return [Math.cos((x * Math.PI) / 2), Math.sin((x * Math.PI) / 2)];
+}
+
+/** Short label for a pan value: C, L25, R100. */
+export function panLabel(pan) {
+  const v = Math.round((pan || 0) * 100);
+  if (v === 0) return 'C';
+  return v < 0 ? `L${-v}` : `R${v}`;
+}

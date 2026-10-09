@@ -3,13 +3,15 @@
  * The document lives in store.js (every edit commits there); playback in audio/player.js.
  */
 
-import { toast, dialogPrompt } from './toast.js';
+import { toast, dialogPrompt, showDialog } from './toast.js';
 import { snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration } from './model/timebase.js';
 import { clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
 import { computePeaks as computeChannelPeaks } from './model/peaks.js';
+import { panLabel } from './model/mix.js';
 import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
+  removeTrack, setTrackPan, setTrackVolume,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -37,6 +39,17 @@ const RULER_HEIGHT = 28;
 const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
 const AUTOMATION_LANE_HEIGHT = 40;
+
+// Track header layout (y offsets relative to the track top)
+const HDR_BAR_X = 10;
+const HDR_BAR_W = TRACK_HEADER_WIDTH - 50;
+const HDR = {
+  muteSolo: { top: 24, bottom: 36, baseline: 32 },
+  volume: { top: 36, bottom: 47, y: 40 },
+  pan: { top: 48, bottom: 60, y: 54 },
+  auto: { top: 64, bottom: 84, baseline: 76 },
+  del: { x: TRACK_HEADER_WIDTH - 20, top: 2, bottom: 20 },
+};
 
 // DOM elements
 let container = null;
@@ -323,31 +336,56 @@ function drawTrack(track, index, displayW) {
   const displayName = track.name.length > 16 ? track.name.slice(0, 14) + '...' : track.name;
   ctx.fillText(displayName, 10, y + 16);
 
+  // Delete button
+  ctx.fillStyle = '#666';
+  ctx.font = '13px sans-serif';
+  ctx.fillText('\u00d7', HDR.del.x + 4, y + 15);
+
   // Mute/Solo indicators
   ctx.font = '9px sans-serif';
   ctx.fillStyle = track.mute ? '#e94560' : '#555';
-  ctx.fillText('M', 10, y + 32);
+  ctx.fillText('M', 10, y + HDR.muteSolo.baseline);
   ctx.fillStyle = track.solo ? '#4caf82' : '#555';
-  ctx.fillText('S', 24, y + 32);
+  ctx.fillText('S', 24, y + HDR.muteSolo.baseline);
 
   // Volume bar
   ctx.fillStyle = '#333';
-  ctx.fillRect(10, y + 38, TRACK_HEADER_WIDTH - 20, 4);
+  ctx.fillRect(HDR_BAR_X, y + HDR.volume.y, HDR_BAR_W, 4);
   ctx.fillStyle = track.color;
-  ctx.fillRect(10, y + 38, (TRACK_HEADER_WIDTH - 20) * track.volume, 4);
+  ctx.fillRect(HDR_BAR_X, y + HDR.volume.y, HDR_BAR_W * track.volume, 4);
+  ctx.fillStyle = '#777';
+  ctx.font = '8px sans-serif';
+  ctx.fillText(`${Math.round(track.volume * 100)}%`, HDR_BAR_X + HDR_BAR_W + 6, y + HDR.volume.y + 5);
+
+  // Pan bar: center tick + knob
+  const pan = track.pan || 0;
+  const panY = y + HDR.pan.y;
+  const centerX = HDR_BAR_X + HDR_BAR_W / 2;
+  const knobX = HDR_BAR_X + ((pan + 1) / 2) * HDR_BAR_W;
+  ctx.fillStyle = '#333';
+  ctx.fillRect(HDR_BAR_X, panY, HDR_BAR_W, 4);
+  ctx.fillStyle = track.color;
+  ctx.fillRect(Math.min(centerX, knobX), panY, Math.abs(knobX - centerX), 4);
+  ctx.fillStyle = '#888';
+  ctx.fillRect(centerX - 0.5, panY - 2, 1, 8);
+  ctx.fillStyle = '#ddd';
+  ctx.fillRect(knobX - 2, panY - 2, 4, 8);
+  ctx.fillStyle = '#777';
+  ctx.font = '8px sans-serif';
+  ctx.fillText(panLabel(pan), HDR_BAR_X + HDR_BAR_W + 6, panY + 5);
 
   // Automation toggle
-  const autoToggle = track.automationVisible ? '▼' : '▸';
+  const autoToggle = track.automationVisible ? '\u25BC' : '\u25B8';
   ctx.fillStyle = '#666';
   ctx.font = '10px sans-serif';
-  ctx.fillText(autoToggle, 10, y + 58);
+  ctx.fillText(autoToggle, 10, y + HDR.auto.baseline);
   ctx.fillStyle = '#555';
   ctx.font = '8px sans-serif';
-  ctx.fillText('Auto', 22, y + 58);
+  ctx.fillText('Auto', 22, y + HDR.auto.baseline);
   if (track.automation.length > 0) {
     ctx.fillStyle = '#4caf82';
     ctx.beginPath();
-    ctx.arc(55, y + 55, 3, 0, Math.PI * 2);
+    ctx.arc(55, y + HDR.auto.baseline - 3, 3, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -625,7 +663,62 @@ function getCanvasPos(e) {
 }
 
 function headerVolumeAt(x) {
-  return Math.max(0, Math.min(1, (x - 10) / (TRACK_HEADER_WIDTH - 20)));
+  return Math.max(0, Math.min(1, (x - HDR_BAR_X) / HDR_BAR_W));
+}
+
+function headerPanAt(x) {
+  const p = ((x - HDR_BAR_X) / HDR_BAR_W) * 2 - 1;
+  const clamped = Math.max(-1, Math.min(1, p));
+  return Math.abs(clamped) < 0.04 ? 0 : clamped; // detent at center
+}
+
+/** Which header control is at (x, relY)? */
+function headerControlAt(x, relY) {
+  if (relY >= HDR.del.top && relY <= HDR.del.bottom && x >= HDR.del.x) return 'delete';
+  if (relY >= HDR.muteSolo.top && relY <= HDR.muteSolo.bottom && x >= 10 && x < 20) return 'mute';
+  if (relY >= HDR.muteSolo.top && relY <= HDR.muteSolo.bottom && x >= 24 && x < 40) return 'solo';
+  if (relY >= HDR.volume.top && relY < HDR.volume.bottom) return 'volume';
+  if (relY >= HDR.pan.top && relY <= HDR.pan.bottom) return 'pan';
+  if (relY >= HDR.auto.top && relY <= HDR.auto.bottom && x < 60) return 'auto';
+  if (relY < TRACK_HEIGHT) return 'name';
+  return null;
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+/** Ask, then delete a track (undoable). */
+export function confirmDeleteTrack(track) {
+  const n = track.clips.length;
+  showDialog('Delete track', `Delete <b>${escapeHtml(track.name)}</b>${n ? ` and its ${n} clip(s)` : ''}? You can undo this with Ctrl+Z.`, [
+    { label: 'Cancel', action: () => {} },
+    {
+      label: 'Delete', primary: true, action: () => {
+        if (selectedTrack?.id === track.id) selectedTrack = null;
+        if (selectedClip && track.clips.includes(selectedClip)) selectedClip = null;
+        removeTrack(track.id);
+      },
+    },
+  ]);
+}
+
+/**
+ * What is under a client (page) position? For context menus.
+ * @returns {{area: 'header'|'clip'|'track'|'ruler'|'empty'|null, track?: object, clip?: object}}
+ */
+export function hitTest(clientX, clientY) {
+  if (!canvas) return { area: null };
+  const r = canvas.getBoundingClientRect();
+  const x = clientX - r.left;
+  const y = clientY - r.top;
+  if (x < 0 || y < 0 || x > r.width || y > r.height) return { area: null };
+  if (y < RULER_HEIGHT) return { area: 'ruler' };
+  const { track } = trackAtY(y);
+  if (x < TRACK_HEADER_WIDTH) return track ? { area: 'header', track } : { area: 'empty' };
+  const clip = clipAtPos(x, y);
+  if (clip) return { area: 'clip', track, clip };
+  return track ? { area: 'track', track } : { area: 'empty' };
 }
 
 function onMouseDown(e) {
@@ -634,19 +727,29 @@ function onMouseDown(e) {
   // Track header clicks (mute/solo/volume/automation lane)
   if (pos.x < TRACK_HEADER_WIDTH) {
     const { track, relY } = trackAtY(pos.y);
-    if (track) {
+    if (track && e.button === 0) {
       selectedTrack = track;
-      if (relY >= 24 && relY <= 36 && pos.x >= 10 && pos.x < 20) {
+      const control = headerControlAt(pos.x, relY);
+      if (control === 'delete') {
+        confirmDeleteTrack(track);
+      } else if (control === 'mute') {
         setTrackMute(track.id, !track.mute);
-      } else if (relY >= 24 && relY <= 36 && pos.x >= 24 && pos.x < 40) {
+      } else if (control === 'solo') {
         setTrackSolo(track.id, !track.solo);
-      } else if (relY >= 36 && relY <= 44) {
+      } else if (control === 'volume') {
         track.volume = headerVolumeAt(pos.x);
         dragState = { type: 'volume', track };
         touch();
-      } else if (relY >= 48 && relY <= 65 && pos.x < 60) {
+      } else if (control === 'pan') {
+        track.pan = headerPanAt(pos.x);
+        dragState = { type: 'pan', track };
+        touch();
+      } else if (control === 'auto') {
         toggleAutomationLane(track.id);
       }
+      requestDraw();
+    } else if (track) {
+      selectedTrack = track;
       requestDraw();
     }
     return;
@@ -752,6 +855,9 @@ function onDragMove(e) {
     } else if (dragState.type === 'volume') {
       dragState.track.volume = headerVolumeAt(pos.x);
       touch();
+    } else if (dragState.type === 'pan') {
+      dragState.track.pan = headerPanAt(pos.x);
+      touch();
     }
   } else if (selectRegion && mode === 'select' && e.buttons & 1) {
     selectRegion.end = xToTime(pos.x);
@@ -806,7 +912,9 @@ function onMouseUp() {
     } else if (d.type === 'loop') {
       commit('Resize clip');
     } else if (d.type === 'volume') {
-      commit('Track volume');
+      commit('Track volume', { coalesceKey: `vol:${d.track.id}` });
+    } else if (d.type === 'pan') {
+      commit('Track pan', { coalesceKey: `pan:${d.track.id}` });
     }
     requestDraw();
   }
@@ -823,13 +931,23 @@ function onMouseUp() {
 function onDblClick(e) {
   const pos = getCanvasPos(e);
   if (pos.x < TRACK_HEADER_WIDTH) {
-    const { track } = trackAtY(pos.y);
-    if (track) {
-      dialogPrompt('Track name:', track.name).then(name => {
-        if (name) renameTrack(track.id, name);
-      });
+    const { track, relY } = trackAtY(pos.y);
+    if (!track) return;
+    const control = headerControlAt(pos.x, relY);
+    if (control === 'pan') {
+      setTrackPan(track.id, 0);
+    } else if (control === 'volume') {
+      setTrackVolume(track.id, 1);
+    } else if (control === 'name') {
+      promptRenameTrack(track);
     }
   }
+}
+
+export function promptRenameTrack(track) {
+  dialogPrompt('Track name:', track.name).then(name => {
+    if (name && name.trim()) renameTrack(track.id, name.trim());
+  });
 }
 
 function onWheel(e) {

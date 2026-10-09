@@ -94,12 +94,17 @@
   </div>
   <script type="module" src="/src/main.js"></script>
   <div id="context-menu">
-    <div class="ctx-item" data-action="duplicate">Duplicate Clip</div>
-    <div class="ctx-item" data-action="loop2">Loop x2</div>
-    <div class="ctx-item" data-action="loop4">Loop x4</div>
-    <div class="ctx-item" data-action="loopfill">Loop to Fill...</div>
-    <div class="ctx-separator"></div>
-    <div class="ctx-item danger" data-action="delete">Delete Clip</div>
+    <div class="ctx-item" data-kind="clip" data-action="duplicate">Duplicate Clip</div>
+    <div class="ctx-item" data-kind="clip" data-action="loop2">Loop x2</div>
+    <div class="ctx-item" data-kind="clip" data-action="loop4">Loop x4</div>
+    <div class="ctx-item" data-kind="clip" data-action="loopfill">Loop to Fill...</div>
+    <div class="ctx-separator" data-kind="clip"></div>
+    <div class="ctx-item danger" data-kind="clip" data-action="delete">Delete Clip</div>
+    <div class="ctx-item" data-kind="track" data-action="track-rename">Rename Track...</div>
+    <div class="ctx-item" data-kind="track" data-action="track-up">Move Track Up</div>
+    <div class="ctx-item" data-kind="track" data-action="track-down">Move Track Down</div>
+    <div class="ctx-separator" data-kind="track"></div>
+    <div class="ctx-item danger" data-kind="track" data-action="track-delete">Delete Track...</div>
   </div>
 </body>
 </html>

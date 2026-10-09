@@ -1,6 +1,6 @@
 /**
- * Right-click context menu for clips on the timeline.
- * Active in any mode (not just Move) for usability.
+ * Right-click context menu for clips and track headers on the timeline.
+ * Active in any mode (not just Move) for usability. Items carry data-kind="clip|track".
  */
 
 const menu = document.getElementById('context-menu');
@@ -27,7 +27,10 @@ export function initContextMenu(onAction) {
   });
 }
 
-export function showContextMenu(x, y) {
+export function showContextMenu(x, y, kind = 'clip') {
+  menu.querySelectorAll('[data-kind]').forEach(el => {
+    el.style.display = el.dataset.kind === kind ? '' : 'none';
+  });
   const posX = Math.min(x, window.innerWidth - 170);
   const posY = Math.min(y, window.innerHeight - 210);
 

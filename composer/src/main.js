@@ -25,10 +25,13 @@ import {
   setPixelsPerSecond,
   deleteSelectedAutomationPoint,
   clearAutomationSelection,
+  hitTest,
+  confirmDeleteTrack,
+  promptRenameTrack,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, getState, undo, redo, historyInfo, resetHistory,
-  removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume,
+  removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume, moveTrack, findTrack,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -108,8 +111,7 @@ document.getElementById('select-key-scale').addEventListener('change', (e) => {
 // ── Master volume sync ────────────────────────────────────────────────────────
 document.getElementById('input-master-vol').addEventListener('input', (e) => {
   projectState.masterVolume = parseFloat(e.target.value);
-  setMasterVolume(projectState.masterVolume);
-  player.setMasterGain(projectState.masterVolume);
+  setMasterVolume(projectState.masterVolume); // live: the mixer follows store changes
 });
 
 // ── Song length sync ─────────────────────────────────────────────────────────
@@ -217,18 +219,36 @@ function doRedo() {
 }
 
 // ── Context menu ──────────────────────────────────────────────────────────────
+let menuTrackId = null;
 playlistContainer.addEventListener('contextmenu', (e) => {
   e.preventDefault();
-  const clip = getSelectedClip();
-  if (clip) {
-    showContextMenu(e.clientX, e.clientY);
+  const hit = hitTest(e.clientX, e.clientY);
+  if (hit.area === 'header') {
+    menuTrackId = hit.track.id;
+    showContextMenu(e.clientX, e.clientY, 'track');
+  } else if (getSelectedClip()) {
+    showContextMenu(e.clientX, e.clientY, 'clip');
   }
 });
 
 initContextMenu(async (action) => {
   const clip = getSelectedClip();
+  const menuTrack = menuTrackId ? findTrack(menuTrackId) : null;
 
   switch (action) {
+    case 'track-rename':
+      if (menuTrack) promptRenameTrack(menuTrack);
+      break;
+    case 'track-up':
+      if (menuTrack) moveTrack(menuTrack.id, -1);
+      break;
+    case 'track-down':
+      if (menuTrack) moveTrack(menuTrack.id, 1);
+      break;
+    case 'track-delete':
+      if (menuTrack) confirmDeleteTrack(menuTrack);
+      break;
+
     case 'delete':
       if (clip) removeClip(clip.id);
       break;
@@ -375,7 +395,11 @@ function showHelp() {
     <table>
       <tr><td><kbd>M</kbd> on header</td><td>Mute/unmute track</td></tr>
       <tr><td><kbd>S</kbd> on header</td><td>Solo/unsolo track</td></tr>
-      <tr><td>Volume bar</td><td>Click or drag to set track volume</td></tr>
+      <tr><td>Volume bar</td><td>Click or drag to set track volume (double-click: 100%)</td></tr>
+      <tr><td>Pan bar</td><td>Drag to pan left/right (double-click: center)</td></tr>
+      <tr><td>&times; on header</td><td>Delete track (asks first, undoable)</td></tr>
+      <tr><td>Right-click header</td><td>Rename, reorder or delete track</td></tr>
+      <tr><td>Master slider</td><td>Master volume; all mixer changes apply live during playback</td></tr>
     </table>
 
     <h4>Project</h4>

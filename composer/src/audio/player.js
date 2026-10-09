@@ -1,8 +1,9 @@
 /**
- * Playback of the store document through Web Audio.
+ * Playback of the store document through the live mixer (audio/mixer.js).
  */
 import { audioCtx } from './context.js';
-import { doc } from '../store.js';
+import { Mixer } from './mixer.js';
+import { doc, subscribe } from '../store.js';
 import { clipEnd } from '../model/loop.js';
 import { valueAt } from '../model/automation.js';
 
@@ -11,7 +12,7 @@ let playheadTime = 0;
 let playStartWallTime = 0;
 let playStartOffset = 0;
 let scheduledSources = [];
-let masterGain = null;
+let mixer = null;
 let animFrameId = null;
 let onTick = null;
 
@@ -19,41 +20,36 @@ export function isPlaying() { return playing; }
 export function getPlayhead() { return playheadTime; }
 export function setOnTick(fn) { onTick = fn; }
 
-export function setMasterGain(v) {
-  if (masterGain) masterGain.gain.value = v;
+/** Mixer changes (volume, pan, mute, solo, master) apply immediately while playing. */
+subscribe('change', () => {
+  if (playing && mixer) mixer.sync(doc);
+});
+
+function scheduleAutomation(track, startFrom, ctxStart) {
+  const param = mixer.automationParam(track.id);
+  const points = track.automation;
+  param.cancelScheduledValues(0);
+  param.setValueAtTime(valueAt(points, startFrom), ctxStart);
+  for (const point of points) {
+    if (point.time > startFrom) {
+      param.linearRampToValueAtTime(point.value, ctxStart + (point.time - startFrom));
+    }
+  }
 }
 
 export function play(fromTime) {
   if (playing) stop();
   audioCtx.resume();
 
-  masterGain = audioCtx.createGain();
-  masterGain.gain.value = doc.masterVolume;
-  masterGain.connect(audioCtx.destination);
+  mixer = new Mixer(audioCtx);
+  mixer.sync(doc, { immediate: true });
 
-  const tracks = doc.tracks;
-  const anySolo = tracks.some(t => t.solo);
   const startFrom = fromTime ?? playheadTime;
+  const ctxStart = audioCtx.currentTime + 0.02;
 
-  for (const track of tracks) {
-    if (track.mute) continue;
-    if (anySolo && !track.solo) continue;
-
-    const trackGain = audioCtx.createGain();
-    const autoPoints = track.automation;
-    if (autoPoints.length > 0) {
-      const startValue = valueAt(autoPoints, startFrom);
-      trackGain.gain.setValueAtTime(startValue, audioCtx.currentTime);
-      for (const point of autoPoints) {
-        if (point.time > startFrom) {
-          const when = audioCtx.currentTime + (point.time - startFrom);
-          trackGain.gain.linearRampToValueAtTime(point.value, when);
-        }
-      }
-    } else {
-      trackGain.gain.setValueAtTime(track.volume, audioCtx.currentTime);
-    }
-    trackGain.connect(masterGain);
+  for (const track of doc.tracks) {
+    const input = mixer.input(track, doc.tracks);
+    scheduleAutomation(track, startFrom, ctxStart);
 
     for (const clip of track.clips) {
       if (clip.missing || !clip.buffer) continue;
@@ -69,25 +65,28 @@ export function play(fromTime) {
 
         const source = audioCtx.createBufferSource();
         source.buffer = clip.buffer;
-        source.connect(trackGain);
+        const clipGain = audioCtx.createGain();
+        source.connect(clipGain);
+        clipGain.connect(input);
 
         const offset = Math.max(0, startFrom - loopStart);
         const when = Math.max(0, loopStart - startFrom);
-        source.start(audioCtx.currentTime + when, (clip.offset || 0) + offset, loopDur - offset);
+        source.start(ctxStart + when, (clip.offset || 0) + offset, loopDur - offset);
         scheduledSources.push(source);
       }
     }
   }
+  mixer.sync(doc, { immediate: true });
 
   playing = true;
-  playStartWallTime = audioCtx.currentTime;
+  playStartWallTime = ctxStart;
   playStartOffset = startFrom;
   animFrameId = requestAnimationFrame(tick);
 }
 
 function tick() {
   if (!playing) return;
-  playheadTime = playStartOffset + (audioCtx.currentTime - playStartWallTime);
+  playheadTime = playStartOffset + Math.max(0, audioCtx.currentTime - playStartWallTime);
   if (onTick) onTick();
   animFrameId = requestAnimationFrame(tick);
 }
@@ -95,11 +94,12 @@ function tick() {
 export function stop() {
   playing = false;
   if (animFrameId) cancelAnimationFrame(animFrameId);
+  const at = audioCtx.currentTime + 0.012;
   for (const src of scheduledSources) {
-    try { src.stop(); } catch { /* already stopped */ }
+    try { src.stop(at); } catch { /* already stopped */ }
   }
   scheduledSources = [];
-  if (masterGain) { masterGain.disconnect(); masterGain = null; }
+  if (mixer) { mixer.dispose(); mixer = null; }
   if (onTick) onTick();
 }
 
