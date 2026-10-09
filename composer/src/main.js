@@ -25,6 +25,7 @@ import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track
 import { initMeters, meterState } from './features/meters.js';
 import { initPositionDisplay, getPositionPrimary } from './features/position.js';
 import { openMidiViewer, midiPathOf } from './features/midi-viewer.js';
+import { initOnboarding, setOnboardingReady } from './features/onboarding.js';
 import {
   promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
 } from './features/markers.js';
@@ -304,6 +305,14 @@ const playlistContainer = document.getElementById('playlist-container');
 initEngine(playlistContainer);
 resetHistory('Open');
 
+// Empty-state card (no tracks yet); waits for the startup restore below.
+initOnboarding({
+  container: playlistContainer,
+  isLoading: () => isApplyingProject(),
+  onGenerate: () => focusGeneratePrompt(),
+  onHelp: () => showHelp(),
+});
+
 // Drawing a region in Select mode sets the loop region (engine); turn looping on with it.
 setOnSelect(() => {
   if (!player.isLoopEnabled()) setLoop(true);
@@ -318,16 +327,19 @@ if (saved) {
       if (n) toast(`Restored ${n} track(s)`, 'info', 3000);
       autosaveReady = true;
       restoreSaveState({ hasContent: doc.tracks.length > 0 || doc.markers.length > 0 });
+      setOnboardingReady();
     })
     .catch(err => {
       // Keep autosave off: the stored project is left untouched for the next attempt.
       console.warn('Restore failed:', err);
       toast(`Autosave restore failed: ${err.message}. Autosave paused to protect it.`, 'error', 10000);
       markClean(); // the empty document in memory has nothing to lose
+      setOnboardingReady();
     });
 } else {
   autosaveReady = true;
   markClean();
+  setOnboardingReady();
 }
 
 initMinimap(playlistContainer);
