@@ -20,6 +20,15 @@ import {
   initEngine,
   requestDraw,
   getSelectedClip,
+  getSelectedClips,
+  selectAllClips,
+  clearSelection,
+  deleteSelection,
+  duplicateSelection,
+  copySelection,
+  cutSelection,
+  pasteClipboard,
+  hasClipboard,
   getIsPlaying,
   setMode,
   setSnapDivision,
@@ -41,8 +50,8 @@ import {
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
-  removeClip, duplicateClip, setClipLoopCount, setClipMute, setBpm, setMasterVolume, moveTrack, findTrack, findClip,
-  setTimeSignature, loopClipUntil, splitClips,
+  setBpm, setMasterVolume, moveTrack, findTrack, findClip,
+  setTimeSignature, splitClips, setClipsMute, setClipsLoopCount, loopClipsUntil,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -282,19 +291,29 @@ function doRedo() {
 // ── Context menu ──────────────────────────────────────────────────────────────
 let menuTrackId = null;
 let menuClipId = null;
-let menuTime = null; // snapped timeline time under the right-click (Split Here)
+let menuClipIds = [];  // the clips the clip menu acts on (the selection when the clicked clip is in it)
+let menuTime = null;   // snapped timeline time under the right-click (Split Here)
 playlistContainer.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const hit = hitTest(e.clientX, e.clientY);
   menuClipId = null;
+  menuClipIds = [];
   menuTime = hit.time != null ? getSnap()(hit.time, e.altKey) : null;
   refreshRegionMenu();
   if (hit.area === 'header') {
     menuTrackId = hit.track.id;
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
-    menuClipId = getSelectedClip().id;
-    setItemText('clip-mute', getSelectedClip().mute ? 'Unmute Clip' : 'Mute Clip');
+    // The right mousedown already made the clicked clip part of the selection (engine.js).
+    const clips = getSelectedClips();
+    menuClipId = (hit.clip || getSelectedClip()).id;
+    menuClipIds = clips.map(c => c.id);
+    const n = clips.length;
+    const many = (one, verb) => (n > 1 ? `${verb} ${n} Clips` : one);
+    setItemText('clip-mute', clips.every(c => c.mute) ? many('Unmute Clip', 'Unmute') : many('Mute Clip', 'Mute'));
+    setItemText('delete', many('Delete Clip', 'Delete'));
+    setItemText('duplicate', many('Duplicate Clip', 'Duplicate'));
+    setItemText('split', n > 1 ? `Split ${n} Clips Here` : 'Split Here');
     showContextMenu(e.clientX, e.clientY, 'clip');
   } else {
     showContextMenu(e.clientX, e.clientY, 'timeline');
@@ -303,6 +322,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
 
 initContextMenu(async (action) => {
   const clip = getSelectedClip();
+  const ids = menuClipIds.filter(id => findClip(id));
   const menuTrack = menuTrackId ? findTrack(menuTrackId) : null;
 
   if (isRegionAction(action)) {
@@ -326,47 +346,54 @@ initContextMenu(async (action) => {
       break;
 
     case 'delete':
-      if (clip) removeClip(clip.id);
+      if (ids.length) deleteSelection();
       break;
 
     case 'duplicate':
-      if (clip) duplicateClip(clip.id);
+      if (ids.length) duplicateSelection();
       break;
 
     case 'split':
-      if (clip && menuTime != null && !splitClips([clip.id], menuTime).length) {
+      if (ids.length && menuTime != null && !splitClips(ids, menuTime).length) {
         toast('Split point is at the clip edge (try a finer Snap or hold Alt)', 'warning');
       }
       break;
 
-    case 'clip-mute':
-      if (clip) setClipMute(clip.id, !clip.mute);
+    case 'clip-mute': {
+      const clips = ids.map(findClip);
+      if (clips.length) setClipsMute(ids, !clips.every(c => c.mute));
       break;
+    }
 
     case 'loop2':
     case 'loop4': {
-      if (!clip) {
+      if (!ids.length) {
         toast('Click a clip first', 'warning');
         break;
       }
       const count = action === 'loop2' ? 2 : 4;
-      setClipLoopCount(clip.id, count, `Loop x${count}`);
+      setClipsLoopCount(ids, count, `Loop x${count}`);
       toast(`Loop set to x${count}`, 'success', 2000);
       break;
     }
 
     case 'loopfill':
-      if (!clip) {
+      if (!ids.length) {
         toast('Click a clip first', 'warning');
         break;
       }
-      await loopToFill(clip);
+      await loopToFill(ids.map(findClip));
       break;
   }
 });
 
-/** Ask how far to loop a clip, then extend it to end exactly there (one undo entry). */
-async function loopToFill(clip) {
+/**
+ * Ask how far to loop the clips, then extend each to end exactly there (one undo entry).
+ * Targets are measured from the earliest clip.
+ */
+async function loopToFill(clips) {
+  const clip = clips.reduce((a, b) => (b.startTime < a.startTime ? b : a));
+  const ids = clips.map(c => c.id);
   const bar = barDuration(doc.bpm, doc.timeSignature);
   const targets = [];
   if (projectState.targetLength && projectState.targetLength > clip.startTime) {
@@ -392,7 +419,7 @@ async function loopToFill(clip) {
     if (!(bars > 0)) return;
     end = clip.startTime + bars * bar;
   }
-  loopClipUntil(clip.id, end);
+  loopClipsUntil(ids, end);
   toast(`Looped to ${formatTime(end)}`, 'success', 2000);
 }
 
@@ -417,6 +444,33 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Clip selection and clipboard: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V
+  if (mod && !e.shiftKey && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'a') {
+      e.preventDefault();
+      selectAllClips();
+      return;
+    }
+    if (k === 'c') {
+      const n = copySelection();
+      if (n) toast(`Copied ${n} clip${n === 1 ? '' : 's'}`, 'info', 1500);
+      return;
+    }
+    if (k === 'x') {
+      e.preventDefault();
+      const n = cutSelection();
+      if (n) toast(`Cut ${n} clip${n === 1 ? '' : 's'}`, 'info', 1500);
+      return;
+    }
+    if (k === 'v') {
+      e.preventDefault();
+      if (!hasClipboard()) toast('Nothing to paste: select clips and press Ctrl+C first', 'info', 2500);
+      else pasteClipboard(player.getPlayhead());
+      return;
+    }
+  }
+
   switch (e.key) {
     // Space = play/stop toggle
     case ' ':
@@ -429,10 +483,7 @@ document.addEventListener('keydown', (e) => {
     case 'Delete':
     case 'Backspace':
       e.preventDefault();
-      if (!deleteSelectedAutomationPoint()) {
-        const clip = getSelectedClip();
-        if (clip) removeClip(clip.id);
-      }
+      if (!deleteSelectedAutomationPoint()) deleteSelection();
       break;
 
     // 1/2/3 = switch mode
@@ -447,18 +498,16 @@ document.addEventListener('keydown', (e) => {
     case '-':
       zoomOut(); break;
 
-    // D = duplicate selected clip
+    // D = duplicate the selected clip(s), placed right after the group
     case 'd':
     case 'D':
-      if (!mod) {
-        const sel = getSelectedClip();
-        if (sel) duplicateClip(sel.id);
-      }
+      if (!mod) duplicateSelection();
       break;
 
-    // Escape = clear automation selection
+    // Escape = clear the clip and automation selection (menus and dialogs close themselves)
     case 'Escape':
       clearAutomationSelection();
+      clearSelection();
       break;
 
     // Home = seek to start
@@ -496,13 +545,13 @@ document.addEventListener('keydown', (e) => {
 
 /** Split the selected clip(s) under the playhead (one undo step). */
 function splitAtPlayhead() {
-  const sel = getSelectedClip();
-  if (!sel) {
+  const sel = getSelectedClips();
+  if (!sel.length) {
     toast('Select a clip, place the playhead over it, then press S', 'info', 3000);
     return;
   }
-  if (!splitClips([sel.id], player.getPlayhead()).length) {
-    toast('The playhead is not over the selected clip', 'info', 2500);
+  if (!splitClips(sel.map(c => c.id), player.getPlayhead()).length) {
+    toast('The playhead is not over a selected clip', 'info', 2500);
   }
 }
 

@@ -11,6 +11,8 @@ import {
 import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
 import { trimStartFields } from './model/clipedit.js';
 import { effectiveFades, fadeGainAt } from './model/fades.js';
+import { planGroupMove, clipsInRect } from './model/selection.js';
+import { copyClips, pastePlan } from './model/clipboard.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
@@ -18,6 +20,7 @@ import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
   removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades,
+  removeClips, duplicateClips, pasteClips, trackOfClip,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -29,8 +32,12 @@ let snapDivision = DEFAULT_SNAP; // 'bar' | '1/2' | '1/4' | '1/8' | '1/16' | 'of
 
 // Interaction state
 let mode = 'cursor';  // 'cursor' | 'move' | 'select'
-let selectedClip = null;
+// Clip selection is view state (never in the document or undo history).
+let selection = new Set();   // selected clip ids
+let primaryClipId = null;    // last clicked clip: what single-clip features act on
 let selectedTrack = null;
+let headerSelected = false;  // the last click was on a track header (paste goes there)
+let clipboard = null;        // model/clipboard.js copyClips() result
 let dragState = null;
 let selectRegion = null; // { start, end }
 let selectedAutomationPoint = null; // { trackId, pointIndex } or null
@@ -114,8 +121,114 @@ function snap(time, bypass = false) {
 
 // ── Getters / Setters ────────────────────────────────────────────────────────
 export function getTracks() { return doc.tracks; }
-export function getSelectedClip() { return selectedClip; }
+/** The clip single-clip features act on: the last clicked selected clip. */
+export function getSelectedClip() {
+  if (primaryClipId && selection.has(primaryClipId)) return findClip(primaryClipId);
+  const last = [...selection].pop();
+  return last ? findClip(last) : null;
+}
+/** Every selected clip, in track order then by start time. */
+export function getSelectedClips() {
+  const out = [];
+  for (const t of doc.tracks) {
+    for (const c of [...t.clips].sort((a, b) => a.startTime - b.startTime)) if (selection.has(c.id)) out.push(c);
+  }
+  return out;
+}
 export function getSelectedTrack() { return selectedTrack; }
+
+function selectOnly(clip) {
+  selection = new Set(clip ? [clip.id] : []);
+  primaryClipId = clip ? clip.id : null;
+}
+
+function toggleSelected(clip) {
+  if (selection.has(clip.id)) {
+    selection.delete(clip.id);
+    if (primaryClipId === clip.id) primaryClipId = [...selection].pop() ?? null;
+  } else {
+    selection.add(clip.id);
+    primaryClipId = clip.id;
+  }
+}
+
+/** Drop ids of clips that no longer exist (after undo, delete, ...). */
+function pruneSelection() {
+  selection = new Set([...selection].filter(id => findClip(id)));
+  if (!selection.has(primaryClipId)) primaryClipId = [...selection].pop() ?? null;
+}
+
+export function selectAllClips() {
+  selection = new Set(doc.tracks.flatMap(t => t.clips.map(c => c.id)));
+  requestDraw();
+  return selection.size;
+}
+
+export function clearSelection() {
+  selectOnly(null);
+  requestDraw();
+}
+
+/** Delete the selected clips (one undo step). */
+export function deleteSelection() {
+  const ids = [...selection];
+  const n = ids.length ? removeClips(ids) : 0;
+  pruneSelection();
+  return n;
+}
+
+/** Duplicate the selection right after the group; the copies become the selection. */
+export function duplicateSelection() {
+  const copies = duplicateClips(getSelectedClips().map(c => c.id));
+  if (copies.length) {
+    selection = new Set(copies.map(c => c.id));
+    primaryClipId = copies[copies.length - 1].id;
+    requestDraw();
+  }
+  return copies.length;
+}
+
+/** Copy the selection to the clip clipboard. Returns how many clips were copied. */
+export function copySelection() {
+  const cb = copyClips(doc.tracks, [...selection]);
+  if (cb) clipboard = cb;
+  return cb ? cb.items.length : 0;
+}
+
+/** Copy, then delete the selection (one undo step). */
+export function cutSelection() {
+  const n = copySelection();
+  if (n) {
+    removeClips([...selection], n === 1 ? 'Cut clip' : `Cut ${n} clips`);
+    pruneSelection();
+  }
+  return n;
+}
+
+export function hasClipboard() { return !!clipboard; }
+
+/**
+ * Paste the clipboard at timeline time `time` (snapped), keeping the copied layout:
+ * onto the clicked track when a track header was selected last, else onto the tracks
+ * the clips came from. Missing tracks are created. One undo step; selects the paste.
+ */
+export function pasteClipboard(time) {
+  if (!clipboard) return 0;
+  const list = tracks();
+  let base = -1;
+  if (headerSelected && selectedTrack) base = list.indexOf(selectedTrack);
+  if (base < 0) base = list.findIndex(t => t.id === clipboard.sourceTrackId);
+  if (base < 0 && selectedTrack) base = list.indexOf(selectedTrack);
+  if (base < 0) base = 0;
+  const plan = pastePlan(clipboard, { time: snap(time), baseTrackIndex: base, trackCount: list.length });
+  const created = pasteClips(plan);
+  if (created.length) {
+    selection = new Set(created.map(c => c.id));
+    primaryClipId = created[created.length - 1].id;
+    requestDraw();
+  }
+  return created.length;
+}
 
 export function setMode(m) { mode = m; selectedAutomationPoint = null; hoveredAutomationPoint = null; requestDraw(); }
 export function setSnapDivision(division) { snapDivision = isSnapDivision(division) ? division : DEFAULT_SNAP; }
@@ -175,8 +288,9 @@ export function getTotalDuration() {
 
 /** Reset view state for a new/loaded project. */
 export function resetView() {
-  selectedClip = null;
+  selectOnly(null);
   selectedTrack = null;
+  headerSelected = false;
   selectedAutomationPoint = null;
   hoveredAutomationPoint = null;
   selectRegion = null;
@@ -194,10 +308,10 @@ subscribe('applied', ({ reason }) => {
   selectedAutomationPoint = null;
   hoveredAutomationPoint = null;
   if (reason === 'history') {
-    selectedClip = selectedClip ? findClip(selectedClip.id) : null;
+    pruneSelection();
     selectedTrack = selectedTrack ? findTrack(selectedTrack.id) : null;
   } else {
-    selectedClip = null;
+    selectOnly(null);
     selectedTrack = null;
     selectRegion = null;
   }
@@ -381,6 +495,22 @@ function draw() {
   drawRuler(displayW);
   drawLoopRegion(displayW, displayH);
   drawVScrollbar(displayW, displayH);
+
+  // Rubber band (Move mode on empty timeline)
+  if (dragState?.type === 'rubber') {
+    const d = dragState;
+    const x1 = timeToX(Math.min(d.t0, d.t1));
+    const x2 = timeToX(Math.max(d.t0, d.t1));
+    const y1 = Math.max(RULER_HEIGHT, Math.min(d.y0, d.y1) - scrollY);
+    const y2 = Math.max(RULER_HEIGHT, Math.max(d.y0, d.y1) - scrollY);
+    ctx.fillStyle = 'rgba(77, 171, 247, 0.12)';
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.strokeStyle = '#4dabf7';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1, y2 - y1);
+    ctx.setLineDash([]);
+  }
 
   // Select region being dragged (becomes the loop region on release)
   if (selectRegion && selectRegion.end !== selectRegion.start) {
@@ -622,7 +752,7 @@ function drawClip(clip, track, trackY) {
   const clipW = x2 - x1;
   if (clipW < 1) return;
 
-  const isSelected = selectedClip?.id === clip.id;
+  const isSelected = selection.has(clip.id);
   const clipY = trackY + CLIP_PADDING;
   const clipH = TRACK_HEIGHT - CLIP_PADDING * 2;
 
@@ -639,6 +769,11 @@ function drawClip(clip, track, trackY) {
   ctx.strokeStyle = isSelected ? '#4dabf7' : track.color;
   ctx.lineWidth = isSelected ? 2 : 1;
   ctx.strokeRect(x1, clipY, clipW, clipH);
+  if (isSelected) {
+    // Selected: bright top bar on top of the blue outline (reads at any zoom, with many clips).
+    ctx.fillStyle = 'rgba(77, 171, 247, 0.85)';
+    ctx.fillRect(x1, clipY, clipW, 3);
+  }
 
   // Waveform (cached bitmap per pass and zoom) + loop pass dividers
   const dpr = window.devicePixelRatio || 1;
@@ -966,8 +1101,8 @@ export function confirmDeleteTrack(track) {
     {
       label: 'Delete', primary: true, action: () => {
         if (selectedTrack?.id === track.id) selectedTrack = null;
-        if (selectedClip && track.clips.includes(selectedClip)) selectedClip = null;
         removeTrack(track.id);
+        pruneSelection();
       },
     },
   ]);
@@ -1016,6 +1151,7 @@ function onMouseDown(e) {
   // Track header clicks (mute/solo/volume/automation lane)
   if (pos.x < TRACK_HEADER_WIDTH) {
     const { track, relY } = trackAtY(pos.y);
+    headerSelected = !!track;
     if (track && e.button === 0) {
       selectedTrack = track;
       const control = headerControlAt(pos.x, relY);
@@ -1043,6 +1179,8 @@ function onMouseDown(e) {
     }
     return;
   }
+
+  headerSelected = false;
 
   // Ruler: drag a loop edge, otherwise seek (and start a region in Select mode)
   if (pos.y < RULER_HEIGHT) {
@@ -1072,7 +1210,7 @@ function onMouseDown(e) {
         return;
       }
       selectedAutomationPoint = { trackId: autoHit.track.id, pointIndex: autoHit.pointIndex };
-      selectedClip = null;
+      selectOnly(null);
       dragState = { type: 'automation', trackId: autoHit.track.id, pointIndex: autoHit.pointIndex, moved: false };
       requestDraw();
       return;
@@ -1083,7 +1221,7 @@ function onMouseDown(e) {
       const time = snap(xToTime(pos.x), e.altKey);
       const newIdx = addAutomationPoint(clickTrack.id, time, automationValueAtY(clickIndex, pos.y));
       selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
-      selectedClip = null;
+      selectOnly(null);
       requestDraw();
       return;
     }
@@ -1099,7 +1237,17 @@ function onMouseDown(e) {
   const { track } = trackAtY(pos.y);
 
   if (!left) {
-    selectedClip = clip;
+    // Right-click: the menu acts on the whole selection if the clip is part of it.
+    if (clip && selection.has(clip.id)) primaryClipId = clip.id;
+    else selectOnly(clip);
+    selectedTrack = track;
+    requestDraw();
+    return;
+  }
+
+  // Shift/Ctrl-click toggles a clip in the selection (any mode), nothing else.
+  if (clip && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+    toggleSelected(clip);
     selectedTrack = track;
     requestDraw();
     return;
@@ -1107,18 +1255,20 @@ function onMouseDown(e) {
 
   if (mode === 'cursor') {
     seek(xToTime(pos.x));
-    selectedClip = clip;
+    selectOnly(clip);
     selectedTrack = track;
   } else if (mode === 'move') {
     selectedTrack = track;
-    selectedClip = clip;
     const fade = fadeHandleAt(pos.x, pos.y);
     if (fade) {
-      selectedClip = fade.clip;
+      if (!selection.has(fade.clip.id)) selectOnly(fade.clip);
       dragState = {
         type: 'fade', clip: fade.clip, which: fade.which, before: { in: fade.clip.fadeIn || 0, out: fade.clip.fadeOut || 0 },
       };
     } else if (clip) {
+      const wasSelected = selection.has(clip.id);
+      if (wasSelected) primaryClipId = clip.id;
+      else selectOnly(clip);
       const edge = clipEdgeAt(clip, pos.x);
       if (edge === 'end') {
         dragState = { type: 'loop', clip, originalLoopCount: clip.loopCount, startX: pos.x };
@@ -1127,12 +1277,29 @@ function onMouseDown(e) {
           type: 'trimStart', clip, orig: clipPlacement(clip), grabDX: pos.x - timeToX(clip.startTime), startX: pos.x,
         };
       } else {
-        dragState = { type: 'move', clip, offsetX: pos.x - timeToX(clip.startTime) };
+        // Drag the whole selection; a click without moving selects just this clip.
+        const list = tracks();
+        const items = getSelectedClips().map(c => ({
+          clip: c, startTime: c.startTime, trackIndex: list.indexOf(trackOfClip(c.id)),
+        }));
+        dragState = {
+          type: 'move', clip, items, offsetX: pos.x - timeToX(clip.startTime), anchorStart: clip.startTime,
+          anchorTrack: list.indexOf(track), trackDelta: 0, startX: pos.x, startY: pos.y, moved: false,
+          collapseOnClick: wasSelected && selection.size > 1,
+        };
       }
+    } else {
+      // Empty timeline in Move mode: rubber-band selection (Shift/Ctrl adds to it).
+      const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+      if (!additive) selectOnly(null);
+      const t = Math.max(0, xToTime(pos.x));
+      dragState = {
+        type: 'rubber', base: new Set(selection), t0: t, t1: t, y0: pos.y + scrollY, y1: pos.y + scrollY,
+      };
     }
   } else if (mode === 'select') {
     selectRegion = { start: xToTime(pos.x), end: xToTime(pos.x) };
-    selectedClip = clip;
+    selectOnly(clip);
     selectedTrack = track;
   }
   requestDraw();
@@ -1144,13 +1311,38 @@ function onDragMove(e) {
 
   if (dragState) {
     if (dragState.type === 'move') {
-      dragState.clip.startTime = snap(xToTime(pos.x - dragState.offsetX), e.altKey);
-      const { track: hoverTrack } = trackAtY(pos.y);
-      if (hoverTrack && hoverTrack.id !== dragState.clip.trackId) {
-        moveClipToTrack(dragState.clip.id, hoverTrack.id);
-        selectedTrack = hoverTrack;
+      const d = dragState;
+      if (!d.moved && Math.abs(pos.x - d.startX) < 3 && Math.abs(pos.y - d.startY) < 3) return;
+      d.moved = true;
+      // The group's leftmost clip snaps (Alt: free); tracks change only if all targets exist.
+      const { track: hoverTrack, index: hoverIndex } = trackAtY(pos.y);
+      const list = tracks();
+      const plan = planGroupMove(d.items, {
+        rawTimeDelta: xToTime(pos.x - d.offsetX) - d.anchorStart,
+        rawTrackDelta: hoverTrack ? hoverIndex - d.anchorTrack : d.trackDelta,
+        trackCount: list.length,
+        snap: (t) => snap(t, e.altKey),
+        lastTrackDelta: d.trackDelta,
+      });
+      d.trackDelta = plan.trackDelta;
+      for (const it of d.items) {
+        it.clip.startTime = it.startTime + plan.timeDelta;
+        const target = list[it.trackIndex + plan.trackDelta];
+        if (target && target.id !== it.clip.trackId) moveClipToTrack(it.clip.id, target.id);
       }
+      selectedTrack = list[d.anchorTrack + plan.trackDelta] || selectedTrack;
       touch();
+    } else if (dragState.type === 'rubber') {
+      const d = dragState;
+      d.t1 = Math.max(0, xToTime(pos.x));
+      d.y1 = pos.y + scrollY;
+      const rowAt = (contentY) => {
+        const { index } = trackAtY(Math.max(RULER_HEIGHT, contentY - scrollY));
+        return Math.max(0, Math.min(tracks().length - 1, index));
+      };
+      selection = new Set([...d.base, ...clipsInRect(tracks(), { t0: d.t0, t1: d.t1, trackFrom: rowAt(d.y0), trackTo: rowAt(d.y1) })]);
+      primaryClipId = [...selection].pop() ?? null;
+      requestDraw();
     } else if (dragState.type === 'loop') {
       // The end snaps to the grid (Alt: free). Minimum 0.5 s, no maximum: audio loops to fill.
       const c = dragState.clip;
@@ -1286,7 +1478,8 @@ function onMouseUp(e) {
       }
       if (d.moved) commit('Move automation point');
     } else if (d.type === 'move') {
-      commit('Move clip');
+      if (d.moved) commit(d.items.length === 1 ? 'Move clip' : `Move ${d.items.length} clips`);
+      else if (d.collapseOnClick) selectOnly(d.clip);
     } else if (d.type === 'loop') {
       commit('Resize clip');
     } else if (d.type === 'trimStart') {

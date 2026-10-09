@@ -18,6 +18,7 @@ import { clipEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
 import { splitClipFields } from './model/clipedit.js';
 import { AI_SEAM_FADE } from './model/fades.js';
+import { groupSpan } from './model/selection.js';
 import { newId } from './model/ids.js';
 import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
 
@@ -373,6 +374,91 @@ export function removeClip(clipId) {
     }
   }
   return false;
+}
+
+const plural = (n, one, many = `${one}s`) => (n === 1 ? one : `${n} ${many}`);
+
+/** Delete several clips. One undo entry. Returns how many were removed. */
+export function removeClips(clipIds, label = null) {
+  const ids = new Set(clipIds);
+  let n = 0;
+  for (const track of doc.tracks) {
+    const before = track.clips.length;
+    track.clips = track.clips.filter(c => !ids.has(c.id));
+    n += before - track.clips.length;
+  }
+  if (n) commit(label || `Delete ${plural(n, 'clip')}`);
+  return n;
+}
+
+function copyOfClip(clip, startTime) {
+  return {
+    ...clip,
+    meta: structuredClone(clip.meta || {}),
+    extra: structuredClone(clip.extra || {}),
+    id: newId(),
+    startTime,
+  };
+}
+
+/**
+ * Duplicate several clips as a group, placed right after the group's end on the same
+ * tracks (relative positions kept). One undo entry. Returns the copies.
+ */
+export function duplicateClips(clipIds) {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  const span = groupSpan(clips);
+  if (!span) return [];
+  const shift = span.end - span.start;
+  const copies = clips.map((clip) => {
+    const copy = copyOfClip(clip, clip.startTime + shift);
+    trackOfClip(clip.id).clips.push(copy);
+    return copy;
+  });
+  commit(copies.length === 1 ? 'Duplicate clip' : `Duplicate ${copies.length} clips`);
+  return copies;
+}
+
+/**
+ * Paste planned clips (model/clipboard.js pastePlan): appends `newTracks` tracks first,
+ * then adds each clip on its track. One undo entry. Returns the new clips.
+ */
+export function pasteClips({ placements, newTracks }, label = 'Paste') {
+  if (!placements?.length) return [];
+  for (let i = 0; i < newTracks; i++) createTrack();
+  const created = placements.map(({ trackIndex, startTime, clip }) => {
+    const track = doc.tracks[trackIndex];
+    const c = { ...clip, id: newId(), trackId: track.id, startTime };
+    attachAudio(c);
+    track.clips.push(c);
+    return c;
+  });
+  commit(created.length === 1 ? `${label} clip` : `${label} ${created.length} clips`);
+  return created;
+}
+
+/** Mute or unmute several clips. One undo entry. */
+export function setClipsMute(clipIds, mute) {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  if (!clips.length) return;
+  for (const c of clips) c.mute = !!mute;
+  commit(`${mute ? 'Mute' : 'Unmute'} ${plural(clips.length, 'clip')}`);
+}
+
+/** Set the loop count of several clips. One undo entry. */
+export function setClipsLoopCount(clipIds, loopCount, label = 'Loop clip') {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  if (!clips.length) return;
+  for (const c of clips) c.loopCount = loopCount;
+  commit(label);
+}
+
+/** Loop several clips so each ends at timeline time `end` (clips starting after it are left alone). */
+export function loopClipsUntil(clipIds, end) {
+  const clips = clipIds.map(findClip).filter(c => c && end > c.startTime);
+  if (!clips.length) return;
+  for (const c of clips) c.loopCount = loopCountForLength(end - c.startTime, c.duration);
+  commit('Loop to fill');
 }
 
 export function duplicateClip(clipId, startTime = null) {
