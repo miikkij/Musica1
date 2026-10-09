@@ -35,13 +35,14 @@ import {
   deleteSelectedAutomationPoint,
   clearAutomationSelection,
   hitTest,
+  getSnap,
   confirmDeleteTrack,
   promptRenameTrack,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
   removeClip, duplicateClip, setClipLoopCount, setClipMute, setBpm, setMasterVolume, moveTrack, findTrack, findClip,
-  setTimeSignature, loopClipUntil,
+  setTimeSignature, loopClipUntil, splitClips,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -281,10 +282,12 @@ function doRedo() {
 // ── Context menu ──────────────────────────────────────────────────────────────
 let menuTrackId = null;
 let menuClipId = null;
+let menuTime = null; // snapped timeline time under the right-click (Split Here)
 playlistContainer.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const hit = hitTest(e.clientX, e.clientY);
   menuClipId = null;
+  menuTime = hit.time != null ? getSnap()(hit.time, e.altKey) : null;
   refreshRegionMenu();
   if (hit.area === 'header') {
     menuTrackId = hit.track.id;
@@ -328,6 +331,12 @@ initContextMenu(async (action) => {
 
     case 'duplicate':
       if (clip) duplicateClip(clip.id);
+      break;
+
+    case 'split':
+      if (clip && menuTime != null && !splitClips([clip.id], menuTime).length) {
+        toast('Split point is at the clip edge (try a finer Snap or hold Alt)', 'warning');
+      }
       break;
 
     case 'clip-mute':
@@ -466,12 +475,14 @@ document.addEventListener('keydown', (e) => {
       if (!mod) setMetronome(!player.isMetronomeOn());
       break;
 
-    // Ctrl+S = save project
+    // Ctrl+S = save project; S = split the selected clip(s) at the playhead
     case 's':
     case 'S':
       if (mod) {
         e.preventDefault();
         document.getElementById('btn-save').click();
+      } else {
+        splitAtPlayhead();
       }
       break;
 
@@ -482,6 +493,18 @@ document.addEventListener('keydown', (e) => {
       break;
   }
 });
+
+/** Split the selected clip(s) under the playhead (one undo step). */
+function splitAtPlayhead() {
+  const sel = getSelectedClip();
+  if (!sel) {
+    toast('Select a clip, place the playhead over it, then press S', 'info', 3000);
+    return;
+  }
+  if (!splitClips([sel.id], player.getPlayhead()).length) {
+    toast('The playhead is not over the selected clip', 'info', 2500);
+  }
+}
 
 function isTextEntry(el) {
   if (!el) return false;

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   isLooped, sourcePositionAt, normalizePlacement, trimStartFields, MIN_TRIM_LENGTH,
+  canSplitAt, splitClipFields,
 } from '../src/model/clipedit.js';
 import { clipEnd, passesInWindow } from '../src/model/loop.js';
 
@@ -121,5 +122,70 @@ describe('trimStartFields', () => {
     expect(t.loopCount).toBeCloseTo(1);
     expect(isLooped({ ...c, ...t })).toBe(false);
     expectSameMapping(mapping(c, 7, 10), mapping({ ...c, ...t }, 7, 10));
+  });
+});
+
+describe('splitClipFields', () => {
+  /** Mapping of the two halves played one after the other over the original span. */
+  function halvesMapping(c, t) {
+    const { left, right } = splitClipFields(c, t);
+    const a = { ...c, ...left };
+    const b = { ...c, ...right };
+    expect(clipEnd(a)).toBeCloseTo(t, 9);
+    expect(b.startTime).toBe(t);
+    expect(clipEnd(b)).toBeCloseTo(clipEnd(c), 9);
+    const L = clipEnd(c);
+    const out = [];
+    for (let i = Math.round(c.startTime * SR); i < Math.round(L * SR); i++) {
+      const time = (i + 0.5) / SR;
+      out.push(time < t ? sourcePositionAt(a, time) : sourcePositionAt(b, time));
+    }
+    return out;
+  }
+
+  const cases = {
+    'single pass': clip(),
+    'single pass with offset': clip({ offset: 1.25, duration: 2.5 }),
+    'right-shortened': clip({ loopCount: 0.6 }),
+    'looped': clip({ loopCount: 3 }),
+    'looped with offset and fraction': clip({ offset: 0.5, duration: 1.5, loopCount: 4.3 }),
+    'looped with phase': clip({ offset: 0.2, duration: 2, loopCount: 2.75, phase: 1.3 }),
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    for (const frac of [0.13, 0.5, 0.77]) {
+      it(`plays like the original: ${name}, split at ${frac}`, () => {
+        const t = c.startTime + (clipEnd(c) - c.startTime) * frac;
+        expectSameMapping(mapping(c, c.startTime, clipEnd(c)), halvesMapping(c, t));
+      });
+    }
+  }
+
+  it('splits exactly on a pass boundary into plain loops', () => {
+    const c = clip({ loopCount: 3 }); // passes at 2, 6, 10
+    const { left, right } = splitClipFields(c, 6);
+    expect(left).toMatchObject({ startTime: 2, duration: 4, loopCount: 1, phase: 0 });
+    expect(right).toMatchObject({ startTime: 6, duration: 4, loopCount: 2, phase: 0 });
+  });
+
+  it('gives a single-pass clip two segments of its own', () => {
+    const { left, right } = splitClipFields(clip({ offset: 1 }), 3);
+    expect(left).toMatchObject({ startTime: 2, offset: 1, duration: 1, loopCount: 1, phase: 0 });
+    expect(right).toMatchObject({ startTime: 3, offset: 2, duration: 3, loopCount: 1, phase: 0 });
+  });
+
+  it('keeps the fade-in on the left half and the fade-out on the right', () => {
+    const { left, right } = splitClipFields(clip({ fadeIn: 0.5, fadeOut: 3 }), 3.5);
+    expect(left.fadeIn).toBe(0.5);
+    expect(left.fadeOut).toBe(0);
+    expect(right.fadeIn).toBe(0);
+    expect(right.fadeOut).toBeCloseTo(2.5); // clamped to the right half
+  });
+
+  it('refuses split points at or outside the edges', () => {
+    expect(splitClipFields(clip(), 2)).toBeNull();
+    expect(splitClipFields(clip(), 6)).toBeNull();
+    expect(splitClipFields(clip(), 1)).toBeNull();
+    expect(canSplitAt(clip(), 4)).toBe(true);
+    expect(canSplitAt(clip({ duration: 0 }), 4)).toBe(false);
   });
 });

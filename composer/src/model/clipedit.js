@@ -78,3 +78,45 @@ export function trimStartFields(clip, newStart, { minLength = MIN_TRIM_LENGTH } 
     startTime: start, offset, duration: dur, loopCount: (end - start) / dur, phase: (clip.phase || 0) + d,
   });
 }
+
+/** Shortest piece a split may leave on either side (seconds). */
+export const MIN_SPLIT_LENGTH = 0.01;
+
+/** Whether `t` is far enough inside the clip to split it there. */
+export function canSplitAt(clip, t, minLength = MIN_SPLIT_LENGTH) {
+  return clip.duration > 0 && t - clip.startTime >= minLength && clipEnd(clip) - t >= minLength;
+}
+
+/**
+ * Split a clip at timeline time `t`. Returns the fields of the left and right halves
+ * (placement + fades), or null when `t` isn't inside the clip. Played one after the other,
+ * the halves map every sample to the same source position as the original
+ * (sourcePositionAt). The left half keeps the fade-in, the right half the fade-out; the
+ * new inner edges get no explicit fade (playback and export add a de-click ramp).
+ * @returns {{left: object, right: object} | null}
+ */
+export function splitClipFields(clip, t, { minLength = MIN_SPLIT_LENGTH } = {}) {
+  if (!canSplitAt(clip, t, minLength)) return null;
+  const start = clip.startTime;
+  const end = clipEnd(clip);
+  const d = t - start;
+  const dur = clip.duration;
+  const offset = clip.offset || 0;
+  const phase = clip.phase || 0;
+  let left;
+  let right;
+  if (!isLooped(clip)) {
+    // Single pass: each half gets its own part of the segment.
+    left = normalizePlacement({ startTime: start, offset, duration: d, loopCount: 1, phase: 0 });
+    right = normalizePlacement({ startTime: t, offset: offset + d, duration: dur - d, loopCount: (end - t) / (dur - d), phase: 0 });
+  } else {
+    // Looped: both halves keep the loop segment; the right one starts mid-loop.
+    left = normalizePlacement({ startTime: start, offset, duration: dur, loopCount: d / dur, phase });
+    right = normalizePlacement({ startTime: t, offset, duration: dur, loopCount: (end - t) / dur, phase: phase + d });
+  }
+  left.fadeIn = Math.min(clip.fadeIn || 0, d);
+  left.fadeOut = 0;
+  right.fadeIn = 0;
+  right.fadeOut = Math.min(clip.fadeOut || 0, end - t);
+  return { left, right };
+}

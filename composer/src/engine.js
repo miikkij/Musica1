@@ -872,7 +872,7 @@ export function confirmDeleteTrack(track) {
 
 /**
  * What is under a client (page) position? For context menus.
- * @returns {{area: 'header'|'clip'|'track'|'ruler'|'empty'|null, track?: object, clip?: object}}
+ * @returns {{area: 'header'|'clip'|'track'|'ruler'|'empty'|null, track?: object, clip?: object, time?: number}}
  */
 export function hitTest(clientX, clientY) {
   if (!canvas) return { area: null };
@@ -883,9 +883,10 @@ export function hitTest(clientX, clientY) {
   if (y < RULER_HEIGHT) return { area: 'ruler' };
   const { track } = trackAtY(y);
   if (x < TRACK_HEADER_WIDTH) return track ? { area: 'header', track } : { area: 'empty' };
+  const time = Math.max(0, xToTime(x));
   const clip = clipAtPos(x, y);
-  if (clip) return { area: 'clip', track, clip };
-  return track ? { area: 'track', track } : { area: 'empty' };
+  if (clip) return { area: 'clip', track, clip, time };
+  return track ? { area: 'track', track, time } : { area: 'empty', time };
 }
 
 function onMouseDown(e) {

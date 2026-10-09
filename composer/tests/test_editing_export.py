@@ -66,3 +66,25 @@ def test_left_trim_of_a_single_pass_clip_moves_the_offset(tmp_generations):
     b = render(tmp_generations, [trimmed])
     s = int(1.5 * SR)
     np.testing.assert_allclose(b[s:], a[s:], atol=1e-6)
+
+
+def test_split_halves_export_like_the_original_loop(tmp_generations):
+    src = ramp(2.0)
+    write_wav(tmp_generations / "r.wav", src)
+    original = {"filename": "r.wav", "startTime": 0.5, "offset": 0.25, "duration": 1.0, "loopCount": 2.5}
+    # splitClipFields(original, 1.75)
+    left = {**original, "loopCount": 1.25}
+    right = {**original, "startTime": 1.75, "loopCount": 1.25, "phase": 0.25}
+    a = render(tmp_generations, [original])
+    b = render(tmp_generations, [left, right])
+    assert len(a) == len(b)
+    np.testing.assert_allclose(b, a, atol=1e-6)
+
+
+def test_split_halves_export_like_the_original_single_pass(tmp_generations):
+    src = ramp(2.0)
+    write_wav(tmp_generations / "r.wav", src)
+    original = {"filename": "r.wav", "startTime": 0, "offset": 0.5, "duration": 1.5, "loopCount": 1}
+    left = {**original, "duration": 0.6}
+    right = {**original, "startTime": 0.6, "offset": 1.1, "duration": 0.9}
+    np.testing.assert_allclose(render(tmp_generations, [left, right]), render(tmp_generations, [original]), atol=1e-6)

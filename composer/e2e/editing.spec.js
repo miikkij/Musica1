@@ -47,3 +47,29 @@ test('left-edge trim moves start and offset together, one undo step', async ({ p
   expect(c.startTime).toBe(2);
   expect(c.offset).toBe(0);
 });
+
+test('S splits the selected clip at the playhead, one undo step; Split Here from the menu', async ({ page, pageErrors }) => {
+  const box = await setup(page);
+  // Cursor mode: clicking the clip at 3 s selects it and puts the playhead there.
+  await page.mouse.click(box.x + timeX(3), box.y + trackY(0));
+  await page.keyboard.press('s');
+  let cs = (await clips(page)).sort((a, b) => a.startTime - b.startTime);
+  expect(cs).toHaveLength(2);
+  expect(cs[0]).toMatchObject({ startTime: 2, offset: 0, loopCount: 1 });
+  expect(cs[0].duration).toBeCloseTo(1, 6);
+  expect(cs[1].startTime).toBeCloseTo(3, 6);
+  expect(cs[1].offset).toBeCloseTo(1, 6);
+  expect(cs[1].startTime + cs[1].duration * cs[1].loopCount).toBeCloseTo(4, 2);
+  expect((await getHistory(page)).labels.slice(-1)).toEqual(['Split clip']);
+
+  await page.keyboard.press('Control+z');
+  expect(await clips(page)).toHaveLength(1);
+
+  // Context menu: Split Here at the (snapped) right-click position.
+  await page.selectOption('#select-snap', '1/4');
+  await page.mouse.click(box.x + timeX(3.6), box.y + trackY(0), { button: 'right' });
+  await page.click('#context-menu .ctx-item[data-action="split"]');
+  cs = (await clips(page)).sort((a, b) => a.startTime - b.startTime);
+  expect(cs).toHaveLength(2);
+  expect(cs[1].startTime).toBeCloseTo(3.5, 6);
+});

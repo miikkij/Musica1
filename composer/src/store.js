@@ -16,6 +16,7 @@ import { serializeProject, deserializeProject, TRACK_COLORS, FALLBACK_CLIP_BARS 
 import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
 import { clipEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
+import { splitClipFields } from './model/clipedit.js';
 import { newId } from './model/ids.js';
 import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
 
@@ -384,6 +385,29 @@ export function duplicateClip(clipId, startTime = null) {
   track.clips.push(copy);
   commit('Duplicate clip');
   return copy;
+}
+
+/**
+ * Split every clip in `clipIds` that timeline time `t` falls inside. The original keeps
+ * its id as the left half; the right half is a new clip. One undo entry.
+ * @returns {object[]} the new right halves
+ */
+export function splitClips(clipIds, t) {
+  const created = [];
+  for (const id of clipIds) {
+    const track = trackOfClip(id);
+    const clip = track?.clips.find(c => c.id === id);
+    const parts = clip ? splitClipFields(clip, t) : null;
+    if (!parts) continue;
+    const right = {
+      ...clip, ...parts.right, id: newId(), meta: structuredClone(clip.meta || {}), extra: structuredClone(clip.extra || {}),
+    };
+    Object.assign(clip, parts.left);
+    track.clips.push(right);
+    created.push(right);
+  }
+  if (created.length) commit(created.length === 1 ? 'Split clip' : `Split ${created.length} clips`);
+  return created;
 }
 
 /** Move a clip (live, uncommitted) to another track, keeping its object identity. */
