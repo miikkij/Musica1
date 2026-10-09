@@ -27,7 +27,7 @@ cd Musica1
 | **Linux** | `chmod +x setup.sh && ./setup.sh` |
 
 The setup script checks your system and installs everything automatically:
-- **Python 3.10+** — the programming language everything runs on
+- **Python** — any Python 3 runs the setup script; uv installs Python 3.10 for Musica1 itself
 - **uv** — a fast package manager that sets up the Python environment
 - **Node.js** — needed to build the Composer's browser interface
 - **GPU/CUDA** — detects your graphics card for fast audio generation (works without one too, just slower)
@@ -136,41 +136,16 @@ cd Musica1
 
 ### 🔧 Setup the Environment
 
-#### 🌐 Create a Virtual Environment
-
-It's recommended to use a virtual environment to manage dependencies:
-
-- **Windows:**
-
-  ```bash
-  python -m venv venv
-  venv\Scripts\activate
-  ```
-
-- **macOS and Linux:**
-
-  ```bash
-  python3 -m venv venv
-  source venv/bin/activate
-  ```
-
-#### 📦 Install the Required Packages
-
-This fork is currently tested with **Python 3.10**. The required runtime dependencies are defined and pinned in this repository's `setup.py`.
+Musica1 runs on **Python 3.10**. Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`, and are installed with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-python -m pip install --upgrade pip
-pip install .
+uv venv --python 3.10 .venv   # uv downloads Python 3.10 if needed
+uv sync                       # installs exactly what uv.lock pins
 ```
 
-### 🪟 Additional Step for Windows Users
+On Windows and Linux the lock uses the **CUDA 12.1** builds of `torch 2.5.1`, `torchaudio` and `torchvision` from the PyTorch index, so no separate CUDA reinstall step is needed. macOS gets the regular PyPI builds (MPS/CPU).
 
-To ensure Gradio uses GPU/CUDA and not default to CPU, uninstall and reinstall `torch`, `torchvision`, and `torchaudio` with the correct CUDA version:
-
-```bash
-pip uninstall -y torch torchvision torchaudio
-pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121
-```
+Optional extras: `uv sync --extra audio-ml` (stem separation, beat tracking, high-quality stretch) and `uv sync --extra gen-extra` (additional generation backends). Dev tools such as pytest are in the default `dev` group.
 
 ### 🧪 Optional (Windows / Linux): INT4 / Low-VRAM Mode (TorchAO)
 
@@ -181,17 +156,19 @@ To enable the INT4 toggle in the UI:
 
 **Windows (recommended, pinned):**
 ```bash
-pip install torchao==0.12.0
+uv pip install torchao==0.12.0
 ```
 
 **Linux:**
 ```bash
-pip install torchao
+uv pip install torchao
 ```
 
 ⚠️ On Linux, using the unpinned version may require some tweaking depending on your CUDA, PyTorch, and driver versions. 
 
 If TorchAO isn’t installed or compatible with your environment, the INT4 toggle will remain hidden/disabled.
+
+Note: a plain `uv sync` removes packages that aren't in `uv.lock`. After installing TorchAO this way, use `uv sync --inexact` to keep it.
 
 ## ⚙️ Configuration
 
@@ -293,11 +270,7 @@ npm install
 npm run build
 ```
 
-Dependencies (FastAPI, uvicorn) should already be installed. If not:
-
-```bash
-uv pip install fastapi uvicorn
-```
+The backend dependencies (FastAPI, uvicorn, …) are part of `uv sync`.
 
 ### How it works
 

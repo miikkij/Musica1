@@ -13,6 +13,7 @@ import sys
 import os
 import platform
 import json
+import shutil
 
 # ANSI colors (works on Windows 10+ and Unix)
 GREEN = "\033[92m"
@@ -42,11 +43,16 @@ def header(msg):
     print(f"\n  {BOLD}{msg}{RESET}")
     print(f"  {'─' * 50}")
 
-def run(cmd, capture=True, cwd=None):
+def run(cmd, capture=True, cwd=None, timeout=300):
     """Run a command and return (success, output)."""
+    if isinstance(cmd, list) and cmd:
+        # Windows can't launch .cmd shims (npm, npx) by bare name; resolve them.
+        resolved = shutil.which(cmd[0])
+        if resolved:
+            cmd = [resolved, *cmd[1:]]
     try:
         result = subprocess.run(
-            cmd, capture_output=capture, text=True, timeout=300,
+            cmd, capture_output=capture, text=True, timeout=timeout,
             shell=isinstance(cmd, str), cwd=cwd
         )
         return result.returncode == 0, result.stdout.strip() if capture else ""
@@ -58,6 +64,7 @@ def run(cmd, capture=True, cwd=None):
         return False, str(e)
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
+MIN_NODE = (22, 12)
 
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -66,16 +73,17 @@ def check_python():
     v = sys.version_info
     ver_str = f"{v.major}.{v.minor}.{v.micro}"
 
-    if v.major < 3 or (v.major == 3 and v.minor < 10):
-        fail(f"Python {ver_str} — need 3.10 or higher")
-        info("Python 3.10.x is recommended for best compatibility.")
+    if v.major < 3 or (v.major == 3 and v.minor < 8):
+        fail(f"Python {ver_str} — too old to run this setup script")
         info("")
         tip("Download: https://www.python.org/downloads/")
         if platform.system() == "Windows":
             tip("Or:       winget install Python.Python.3.10")
         return False
 
-    ok(f"Python {ver_str}")
+    ok(f"Python {ver_str} (runs this script)")
+    if (v.major, v.minor) != (3, 10):
+        info("Musica1 itself runs on Python 3.10; uv downloads it into .venv automatically.")
     return True
 
 
@@ -127,6 +135,13 @@ def check_node():
         return False
 
     ok(f"Node.js {version}")
+    try:
+        parts = [int(x) for x in version.lstrip("v").split(".")[:2]]
+    except ValueError:
+        parts = [0, 0]
+    if tuple(parts) < MIN_NODE:
+        warn(f"Node.js {MIN_NODE[0]}.{MIN_NODE[1]}+ is recommended (frontend tests need it)")
+        tip("Update: https://nodejs.org/ (LTS)")
 
     found, npm_ver = run(["npm", "--version"])
     if found:
@@ -222,32 +237,26 @@ def setup_python_env():
     header("7/9  Python packages")
     venv_dir = os.path.join(PROJECT_DIR, ".venv")
 
-    # Create venv if missing
+    # Create a Python 3.10 venv (uv downloads 3.10 if the system lacks it)
     if not os.path.exists(venv_dir):
-        info("Creating virtual environment (.venv/)...")
-        success, _ = run(["uv", "venv", ".venv"], cwd=PROJECT_DIR, capture=False)
+        info("Creating virtual environment (.venv/, Python 3.10)...")
+        success, _ = run(["uv", "venv", "--python", "3.10", ".venv"], cwd=PROJECT_DIR, capture=False)
         if not success:
             fail("Failed to create virtual environment")
-            tip("Try manually: cd Musica1 && uv venv .venv")
+            tip("Try manually: cd Musica1 && uv venv --python 3.10 .venv")
             return False
 
     ok("Virtual environment (.venv/)")
 
-    # Install project dependencies
-    info("Installing Python packages (first time may take 2-5 minutes)...")
-    success, _ = run(["uv", "pip", "install", "-e", "."], cwd=PROJECT_DIR, capture=False)
+    # Install everything from uv.lock. On Windows/Linux the lock pins the CUDA 12.1
+    # PyTorch wheels (they also run on CPU); macOS gets the regular MPS/CPU build.
+    info("Installing Python packages from uv.lock (first time may take 5-10 minutes)...")
+    success, _ = run(["uv", "sync"], cwd=PROJECT_DIR, capture=False, timeout=None)
     if not success:
         fail("Failed to install Python packages")
-        tip("Try manually: cd Musica1 && uv pip install -e .")
+        tip("Try manually: cd Musica1 && uv sync")
         return False
-    ok("Project packages installed")
-
-    # FastAPI + uvicorn for composer
-    success, _ = run(["uv", "run", "python", "-c", "import fastapi; import uvicorn"], cwd=PROJECT_DIR)
-    if not success:
-        info("Installing FastAPI + uvicorn (Composer backend)...")
-        run(["uv", "pip", "install", "fastapi", "uvicorn"], cwd=PROJECT_DIR, capture=False)
-    ok("FastAPI + uvicorn")
+    ok("Python packages installed (uv sync)")
 
     # Check PyTorch + CUDA/MPS
     success, output = run(["uv", "run", "python", "-c", "\n".join([
@@ -265,10 +274,9 @@ def setup_python_env():
         for line in output.strip().split("\n"):
             if "CPU only" in line:
                 warn(line)
-                if platform.system() == "Windows":
-                    info("To enable CUDA, reinstall PyTorch:")
-                    tip("uv pip uninstall -y torch torchvision torchaudio")
-                    tip("uv pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121")
+                if platform.system() != "Darwin":
+                    info("PyTorch has CUDA support but found no usable NVIDIA GPU/driver.")
+                    tip("NVIDIA drivers: https://www.nvidia.com/drivers  (then: uv sync)")
             else:
                 ok(line)
     else:
@@ -289,10 +297,11 @@ def setup_composer_frontend():
     node_modules = os.path.join(composer_dir, "node_modules")
     dist_dir = os.path.join(composer_dir, "dist")
 
-    # npm install
+    # npm ci (exact lockfile install) when package-lock.json exists
     if not os.path.exists(node_modules):
         info("Installing npm packages...")
-        success, _ = run(["npm", "install"], cwd=composer_dir, capture=False)
+        npm_cmd = "ci" if os.path.exists(os.path.join(composer_dir, "package-lock.json")) else "install"
+        success, _ = run(["npm", npm_cmd], cwd=composer_dir, capture=False, timeout=None)
         if not success:
             fail("npm install failed")
             tip(f"Try manually: cd {composer_dir} && npm install")
@@ -303,7 +312,7 @@ def setup_composer_frontend():
     # Build frontend
     if not os.path.exists(dist_dir):
         info("Building the Composer frontend...")
-        success, _ = run(["npm", "run", "build"], cwd=composer_dir, capture=False)
+        success, _ = run(["npm", "run", "build"], cwd=composer_dir, capture=False, timeout=None)
         if not success:
             fail("Frontend build failed")
             tip(f"Try manually: cd {composer_dir} && npm run build")
