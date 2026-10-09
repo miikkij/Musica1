@@ -2,7 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 // E2E smoke tests: Chromium against the Vite dev server with /api mocked in each test,
 // so no backend, models or GPU are needed. Run with `npm run e2e`.
-const PORT = 4173;
+// E2E_PORT lets two checkouts (e.g. parallel worktrees) run the suite at the same time.
+const PORT = Number(process.env.E2E_PORT) || 4173;
 
 export default defineConfig({
   testDir: './e2e',

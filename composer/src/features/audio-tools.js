@@ -6,12 +6,13 @@
  * cached analysis for the same file, which is display-only (no document edit).
  * Every document change made here is one undoable store commit.
  */
-import { analyzeClip, stretchClip } from '../api.js';
+import { analyzeClip, stretchClip, splitStems, fetchStemPresets } from '../api.js';
 import { trackJob } from './jobs.js';
 import { addContextMenuItems } from '../context-menu.js';
 import { setClipDecorator, requestDraw, getSelectedClip } from '../engine.js';
 import { setClipRowDecorator } from '../sidebar.js';
-import { doc, commit, subscribe, findClip } from '../store.js';
+import { doc, commit, subscribe, findClip, trackOfClip, createTrack } from '../store.js';
+import { newId } from '../model/ids.js';
 import { loadAudioBuffer } from '../audio/buffers.js';
 import { toast, dialogSelect } from '../toast.js';
 import { clipBadge, shortKey, formatBpm, transposeKey, bpmMismatch } from '../model/musickey.js';
@@ -137,7 +138,7 @@ async function analyzeSelected() {
     if (analysis.lufs != null) summary.push(`${analysis.lufs} LUFS`);
     toast(`${clipName(clip.filename)}: ${summary.join(' · ')}`, 'success', 5000);
   } catch (err) {
-    if (!err.cancelled) toast(`Analysis failed: ${err.message}`, 'error');
+    if (!err.cancelled && !err.jobFailed) toast(`Analysis failed: ${err.message}`, 'error');
   }
 }
 
@@ -217,6 +218,77 @@ async function transpose() {
   }
 }
 
+// ── Stems ───────────────────────────────────────────────────────────────────
+
+/**
+ * One new track per stem right below the source track, each clip at the source clip's
+ * start/offset/duration/loopCount (meta.stemOf = source file); the source track is muted.
+ * One commit.
+ */
+async function placeStems(clipId, result) {
+  const buffers = await Promise.all(result.stems.map((s) => loadAudioBuffer(s.filename)));
+  const src = findClip(clipId);
+  const srcTrack = trackOfClip(clipId);
+  if (!src || !srcTrack) return toast('The source clip was removed meanwhile', 'warning');
+  const base = clipName(src.filename).slice(0, 24);
+  const { bpm, key, keyConfidence } = effectiveMeta(src);
+  const created = result.stems.map((stem, i) => {
+    const track = createTrack(`${base} – ${stem.name}`);
+    track.clips.push({
+      id: newId(),
+      trackId: track.id,
+      filename: stem.filename,
+      startTime: src.startTime,
+      offset: src.offset || 0,
+      duration: src.duration,
+      loopCount: src.loopCount,
+      meta: {
+        ...(bpm ? { bpm } : {}),
+        ...(key && stem.name !== 'drums' ? { key, keyConfidence } : {}),
+        stemOf: src.filename,
+        stem: stem.name,
+      },
+      extra: {},
+      buffer: buffers[i],
+      missing: false,
+    });
+    return track;
+  });
+  // createTrack appends; move the new tracks right below the source.
+  doc.tracks.splice(doc.tracks.length - created.length, created.length);
+  doc.tracks.splice(doc.tracks.indexOf(srcTrack) + 1, 0, ...created);
+  srcTrack.mute = true;
+  commit('Split to stems');
+  toast(`${created.length} stem tracks added; "${srcTrack.name}" muted`, 'success', 4000);
+}
+
+async function splitToStems() {
+  const clip = getSelectedClip();
+  if (!clip) return toast('Click a clip first', 'warning');
+  let presets;
+  try {
+    presets = await fetchStemPresets();
+  } catch (err) {
+    return toast(`Stem presets unavailable: ${err.message}`, 'error');
+  }
+  const available = presets.filter((p) => p.available);
+  if (available.length === 0) {
+    return toast('Stem separation is not installed. Run: uv sync --extra audio-ml', 'error', 8000);
+  }
+  const name = clipName(clip.filename);
+  const choice = await dialogSelect(`Split "${name}" to stems`, available.map((p) => p.label));
+  const preset = available.find((p) => p.label === choice);
+  if (!preset) return;
+  try {
+    const res = await splitStems(clip.filename, preset.id);
+    const result = res.status === 'done' ? res.result : await trackJob(res.job, { label: `Stems: ${name}` });
+    await placeStems(clip.id, result);
+  } catch (err) {
+    // Job failures are already shown by the jobs panel.
+    if (!err.cancelled && !err.jobFailed) toast(`Stem separation failed: ${err.message}`, 'error');
+  }
+}
+
 /**
  * @param {{getProjectKey: () => string|null}} opts  Project key, e.g. "C minor"
  */
@@ -229,6 +301,7 @@ export function initAudioTools({ getProjectKey }) {
     { action: 'analyze', label: 'Analyze (BPM / key)', onClick: analyzeSelected },
     { action: 'match-tempo', label: 'Match Project Tempo', onClick: matchTempo },
     { action: 'transpose', label: 'Transpose...', onClick: transpose },
+    { action: 'stems', label: 'Split to Stems...', onClick: splitToStems },
   ]);
 
   // Warning tints follow the project tempo and key.

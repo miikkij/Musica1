@@ -92,7 +92,9 @@ function settle(job) {
     tracker?.reject(err);
   } else {
     toast(`${tracker?.label || job.kind || 'Job'} failed: ${job.error || 'unknown error'}`, 'error', 8000);
-    tracker?.reject(new Error(job.error || 'Job failed'));
+    const err = new Error(job.error || 'Job failed');
+    err.jobFailed = true;
+    tracker?.reject(err);
   }
 }
 

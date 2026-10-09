@@ -161,6 +161,11 @@ export async function analyzeClip(filename, force = false) {
   return handleResponse(res);
 }
 
+/** GET /api/stems/presets — [{id, label, stems, engine, available}] */
+export async function fetchStemPresets() {
+  return handleResponse(await fetch(`${BASE}/stems/presets`));
+}
+
 /**
  * POST /api/stems — separate a clip into stems (a GPU job unless already cached)
  * @param {'vocals'|'4stem'|'6stem'} preset
