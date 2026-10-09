@@ -1,5 +1,30 @@
 # Changelog
 
+# Musica1
+
+Changes in this fork, on top of the upstream releases listed further down.
+
+## [0.2.0] - 2026-10-09 — upstream v1.4 sync and backend hardening
+### Added
+- Upstream RC-stable-audio-tools v1.4 merged: One Shot mode, Keybeds with DecentSampler/SFZ export, Layered Keybeds, Batch Generation, MIDI/spectrogram output, and per-model prompt builders.
+- Composer clip library lists `generations/` recursively (`Loops/`, `One_Shots/`, `Batch_Generation/…`). Clips are identified by POSIX relative path and include `.mid` siblings.
+- `GET /api/events` server-sent events (`clip_added`, `clips_changed`, ready for job events). The library refreshes live, including for clips generated directly in Gradio.
+- `/api/generate` accepts the new v1.4 options (one-shot, wet/dry, MIDI, spectrogram) and returns the clip path plus its MIDI.
+- Export: equal-power track pan, master volume, optional peak normalisation (`?normalize=true`), and peak/clipping info in response headers.
+- Real `uv` project: `[project]` dependencies, `uv.lock`, CUDA 12.1 PyTorch index, and setup via `uv sync`.
+- Config overrides: `MUSICA1_GENERATIONS_DIR`, `MUSICA1_PROJECTS_DIR`, `MUSICA1_GRADIO_URL`, `MUSICA1_GRADIO_AUTH`, plus `gradio_url`/`gradio_auth` in `config.json`.
+
+### Fixed
+- **Security:** path traversal in clips, project, BPM, stretch, loop and export (e.g. `GET /api/clips/..%5Cconfig.json`). Project names are validated, and project bodies are limited to JSON objects of 5 MB.
+- Generation failures now return HTTP 502/422 with a message instead of 200 with `status:"error"`, which the UI showed as success.
+- Gradio proxy maps the 25 v1.4 parameters by name/label instead of a hard-coded 17-item position list, which would have misaligned against v1.4.
+- Missing `keybed_exporter/__init__.py` from upstream, which stopped the UI from importing.
+- "Send to Composer" works: JSON body, works from `127.0.0.1` as well as `localhost`, and real file paths.
+- Export is about 30× faster (numpy gain curves instead of 50 ms chunk concatenation). Missing clip files give a 422 listing them; MP3 without FFmpeg gives a clear 501.
+- `start.bat` reinstalls/rebuilds the frontend when stale and waits for ports instead of sleeping a fixed 5 s.
+
+# Upstream (RC Stable Audio Tools)
+
 ## [1.4] - 2026-09-08
 ### Added
 - Improved prompt management and model-specific prompt builders.
