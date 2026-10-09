@@ -1,5 +1,6 @@
 from unittest.mock import patch
-import pytest
+
+from gradio_client.exceptions import AppError
 
 
 def test_generate_returns_audio_path(client):
@@ -28,7 +29,13 @@ def test_generate_handles_connection_error(client):
             "bpm": 120,
             "key": "C minor"
         })
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["status"] == "error"
-    assert "7860" in data["error"]
+    assert resp.status_code == 502
+    assert "7860" in resp.json()["detail"]
+
+
+def test_generate_app_error_is_502(client):
+    with patch("composer.server.services.gradio_proxy.Client") as MockClient:
+        MockClient.return_value.predict.side_effect = AppError("CUDA out of memory")
+        resp = client.post("/api/generate", json={"prompt": "test"})
+    assert resp.status_code == 502
+    assert "CUDA out of memory" in resp.json()["detail"]

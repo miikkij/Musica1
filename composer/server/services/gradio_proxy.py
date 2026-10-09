@@ -1,4 +1,13 @@
 from gradio_client import Client
+from gradio_client.exceptions import AppError
+
+
+class GenerationError(Exception):
+    """Generation failed. ``unavailable`` is True when Gradio could not be reached."""
+
+    def __init__(self, message: str, unavailable: bool = False):
+        super().__init__(message)
+        self.unavailable = unavailable
 
 
 def generate_audio(
@@ -18,9 +27,12 @@ def generate_audio(
     gradio_url: str = "http://localhost:7860",
     auth: tuple | None = None,
 ) -> dict:
-    """Call the Gradio generation API and return result info."""
+    """Call the Gradio generation API and return result info. Raises GenerationError."""
     try:
         client = Client(gradio_url, auth=auth)
+    except Exception as e:
+        raise GenerationError(f"Cannot connect to Gradio at {gradio_url}: {e}", unavailable=True) from e
+    try:
         result = client.predict(
             prompt,           # prompt
             negative_prompt,  # negative_prompt
@@ -41,7 +53,11 @@ def generate_audio(
             0.9,              # init_noise_level
             api_name="/generate"
         )
-        audio_path = result[0] if isinstance(result, (list, tuple)) else result
-        return {"status": "ok", "audio_path": str(audio_path)}
+    except AppError as e:
+        raise GenerationError(f"Gradio generation failed: {e}") from e
+    except (ConnectionError, OSError) as e:
+        raise GenerationError(f"Lost connection to Gradio at {gradio_url}: {e}", unavailable=True) from e
     except Exception as e:
-        return {"status": "error", "error": str(e)}
+        raise GenerationError(f"Generation failed: {e}") from e
+    audio_path = result[0] if isinstance(result, (list, tuple)) else result
+    return {"status": "ok", "audio_path": str(audio_path)}
