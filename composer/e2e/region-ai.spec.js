@@ -23,15 +23,17 @@ async function setup(page, { available = true } = {}) {
     }
   }, project);
   const api = await mockApi(page);
-  const gen = { posts: [] };
-  const ace = available ? ACE : { ...ACE, available: false, reason: 'ACE-Step API not running at http://127.0.0.1:8011' };
-  await page.route('**/api/generators*', (route) => route.fulfill({ json: [ace] }));
+  const gen = { posts: [], done: true, available };
+  const down = { ...ACE, available: false, reason: 'ACE-Step API not running at http://127.0.0.1:8011' };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [gen.available ? ACE : down] }));
   await page.route('**/api/generate', (route) => {
     gen.posts.push(JSON.parse(route.request().postData()));
     api.clips.push('ACE/Repaint/r.wav');
     return route.fulfill({ status: 202, json: { id: 'job1', job_id: 'job1', kind: 'generate', state: 'queued', progress: 0 } });
   });
-  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: {
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: !gen.done
+    ? { id: 'job1', kind: 'generate', state: 'running', progress: 0.5, message: 'Generating' }
+    : {
     id: 'job1', kind: 'generate', state: 'done', progress: 1, message: 'Done',
     result: { files: ['ACE/Repaint/r.wav'], items: [{ filename: 'ACE/Repaint/r.wav', midi: null,
       meta: { generator: 'ace_step', mode: 'repaint', region: [0.5, 1.5] } }], meta: {} },
@@ -92,3 +94,33 @@ async function canvasPoint(page, t, trackIndex) {
   const box = await page.locator('#timeline-canvas').boundingBox();
   return [box.x + timeX(t), box.y + trackY(trackIndex)];
 }
+
+test('a result that finishes after New Project is not placed into the new project', async ({ page, pageErrors }) => {
+  const gen = await setup(page);
+  gen.done = false;
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await page.click('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
+  await page.fill('.dialog-input', 'brighter');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => gen.posts.length).toBe(1);
+
+  // Start a new project while the job runs, then let the job finish.
+  await page.click('#btn-new');
+  await page.click('.dialog-list-item:has-text("Yes")');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(0);
+  gen.done = true;
+
+  await expect(page.locator('.toast', { hasText: 'project changed' })).toBeVisible({ timeout: 10000 });
+  expect((await getState(page)).tracks).toHaveLength(0);
+});
+
+test('a generator that went away during the dialog is reported, not a crash', async ({ page, pageErrors }) => {
+  const gen = await setup(page);
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await page.click('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
+  gen.available = false;                       // ACE-Step stopped while the prompt dialog is open
+  await page.fill('.dialog-input', 'brighter');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.toast', { hasText: 'not running' })).toBeVisible({ timeout: 5000 });
+  expect(gen.posts).toHaveLength(0);
+});

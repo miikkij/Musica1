@@ -8,7 +8,7 @@
 import { startGeneration } from '../api.js';
 import { trackJob } from './jobs.js';
 import { toast, dialogPrompt, dialogSelect, showDialog } from '../toast.js';
-import { doc, trackOfClip, placeGeneratedClip } from '../store.js';
+import { doc, trackOfClip, placeGeneratedClip, documentGeneration } from '../store.js';
 import { setItemState } from '../context-menu.js';
 import {
   ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams,
@@ -65,8 +65,19 @@ function trackNames(generator) {
       'backing_vocals', 'fx'];
 }
 
-async function run(action, mode, params, label, place) {
-  const generator = states[action].generator;
+async function run(action, mode, params, label, place, docGeneration) {
+  // The dialogs took time: the generator may have stopped meanwhile.
+  await refreshGenerators({ fresh: true });
+  updateMenu();
+  const generator = states[action]?.generator;
+  if (!generator) {
+    toast(`${LABELS[action]}: ${states[action]?.title || 'no generator available'}`, 'warning', 6000);
+    return;
+  }
+  if (docGeneration !== documentGeneration()) {
+    toast(`${LABELS[action]}: the project changed, nothing was generated`, 'warning', 5000);
+    return;
+  }
   const body = { generator: generator.id, mode, params: { ...projectParams(project()), ...params } };
   let job;
   try {
@@ -93,10 +104,17 @@ async function run(action, mode, params, label, place) {
     return;
   }
   try {
-    const { track } = await placeGeneratedClip({ ...place(item), filename: item.filename, meta: item.meta || {}, label });
+    const { track } = await placeGeneratedClip({
+      ...place(item), filename: item.filename, meta: item.meta || {}, label, expectGeneration: docGeneration,
+    });
     toast(`${label}: placed on ${track.name}`, 'success', 3000);
   } catch (err) {
-    toast(`${label}: couldn't load ${item.filename}: ${err.message}`, 'error', 8000);
+    if (err.stale) {
+      toast(`${label}: ${err.message.toLowerCase()}, so the result was not placed. `
+        + `It is in the clip library: ${item.filename}`, 'warning', 10000);
+    } else {
+      toast(`${label}: couldn't load ${item.filename}: ${err.message}`, 'error', 8000);
+    }
   }
 }
 
@@ -118,6 +136,7 @@ export async function runRegionAction(action, { clip = null } = {}) {
     return;
   }
   const track = clip ? trackOfClip(clip.id) : null;
+  const docGeneration = documentGeneration();
   if (clip?.missing) {
     toast('This clip\'s audio is missing', 'warning');
     return;
@@ -136,7 +155,7 @@ export async function runRegionAction(action, { clip = null } = {}) {
       const trackName = `${track?.name || 'Track'} (regen)`.slice(0, 32);
       await run(action, 'repaint', { prompt, ...plan.params }, 'AI: Regenerate region', () => ({
         newTrackName: trackName, muteTrackId: track?.id, ...plan.place,
-      }));
+      }), docGeneration);
       return;
     }
     case 'ai-extend': {
@@ -147,8 +166,8 @@ export async function runRegionAction(action, { clip = null } = {}) {
       if (prompt === null) return;
       const plan = extendPlan(clip, bars, doc.bpm, doc.timeSignature);
       await run(action, 'extend', { prompt, ...plan.params }, 'AI: Extend clip', () => ({
-        trackId: track?.id, newTrackName: 'Extended', ...plan.place,
-      }));
+        trackId: track?.id, ...plan.place,
+      }), docGeneration);
       return;
     }
     case 'ai-add-part': {
@@ -164,7 +183,7 @@ export async function runRegionAction(action, { clip = null } = {}) {
       if (prompt === null) return;
       const plan = addPartPlan(doc, region);
       await run(action, 'add_part', { prompt: prompt || part, track: part, ...plan.params }, `AI: Add ${part}`,
-        () => ({ newTrackName: `AI ${part}`, ...plan.place }));
+        () => ({ newTrackName: `AI ${part}`, ...plan.place }), docGeneration);
       return;
     }
     case 'ai-extract': {
@@ -173,14 +192,14 @@ export async function runRegionAction(action, { clip = null } = {}) {
       const plan = extractPlan(clip);
       await run(action, 'extract_stem', { track: part, ...plan.params }, `AI: Extract ${part}`, () => ({
         newTrackName: `${track?.name || 'Clip'} – ${part}`.slice(0, 32), ...plan.place,
-      }));
+      }), docGeneration);
       return;
     }
     case 'ai-song': {
       const form = await songDialog();
       if (!form) return;
       const start = doc.loopRegion?.start ?? 0;
-      await run(action, 'song', form, 'AI: Full song draft', () => ({ newTrackName: 'AI song', startTime: start }));
+      await run(action, 'song', form, 'AI: Full song draft', () => ({ newTrackName: 'AI song', startTime: start }), docGeneration);
       return;
     }
     default:

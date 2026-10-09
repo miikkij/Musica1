@@ -34,6 +34,9 @@ export const doc = {
 const history = new History();
 const missingFiles = new Set();
 let restoring = false;
+// Bumped whenever the whole document is replaced (load, new). Async work started
+// against one document (AI generations) checks it before writing into the document.
+let generation = 0;
 
 const subs = { change: new Set(), history: new Set(), applied: new Set() };
 
@@ -50,6 +53,8 @@ function emit(event, arg) {
 
 // ── Queries ──────────────────────────────────────────────────────────────────
 export function isRestoring() { return restoring; }
+/** Identity of the open document: changes on load and New, not on edits or undo. */
+export function documentGeneration() { return generation; }
 export function findTrack(id) { return doc.tracks.find(t => t.id === id) || null; }
 export function findClip(id) {
   for (const t of doc.tracks) {
@@ -175,6 +180,7 @@ function applySnapshot(snap) {
  * @returns {Promise<{missing: string[]}>}
  */
 export async function loadDocument(model) {
+  generation += 1;
   restoring = true;
   try {
     const tracks = (model.tracks || []).map(t => ({
@@ -227,6 +233,7 @@ export async function loadDocument(model) {
 
 /** Empty document, cold buffer cache, fresh history. */
 export function clearDocument() {
+  generation += 1;
   doc.bpm = 120;
   doc.timeSignature = [...DEFAULT_TIME_SIGNATURE];
   doc.masterVolume = 1;
@@ -297,18 +304,37 @@ export async function addClipFromLibrary({ trackId = null, newTrackName = null, 
   return { track, clip };
 }
 
+/** The document changed under an async action; its result must not be placed. */
+export class StaleDocumentError extends Error {
+  constructor(message) {
+    super(message);
+    this.stale = true;
+  }
+}
+
 /**
  * Place a generated file (timeline AI actions): on `trackId`, or on a new track named
  * `newTrackName`, playing `duration` s of the file from `offset`. `muteTrackId`
  * mutes that track in the same step (the original stays for A/B). One undo entry.
- * Throws when the audio can't be loaded.
+ *
+ * `expectGeneration` (from documentGeneration() when the action started): if another
+ * project was loaded or New was used since, or `trackId` no longer exists, nothing is
+ * placed and a StaleDocumentError is thrown. Throws when the audio can't be loaded.
  */
 export async function placeGeneratedClip({
   trackId = null, newTrackName = null, filename, startTime, offset = 0, duration = null,
-  meta = {}, muteTrackId = null, label = 'AI clip',
+  meta = {}, muteTrackId = null, label = 'AI clip', expectGeneration = null,
 }) {
+  const checkStale = () => {
+    if (expectGeneration !== null && expectGeneration !== generation) {
+      throw new StaleDocumentError('The project changed while generating');
+    }
+    if (trackId && !findTrack(trackId)) throw new StaleDocumentError('The target track was deleted');
+  };
+  checkStale();
   const buffer = await loadAudioBuffer(filename);
   missingFiles.delete(filename);
+  checkStale(); // loading is async: check again right before writing
   const track = (trackId && findTrack(trackId)) || createTrack(newTrackName);
   const off = Math.max(0, Math.min(offset, buffer.duration - 0.05));
   const available = buffer.duration - off;
