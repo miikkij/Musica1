@@ -57,3 +57,13 @@ describe('missingJobs (backend restarted)', () => {
     expect(missingJobs(new Map(), [], listed)).toEqual([]);
   });
 });
+
+describe('missingJobs only judges jobs known before the list request', () => {
+  it('ignores jobs that appeared while GET /api/jobs was in flight', async () => {
+    const { missingJobs } = await import('../src/model/jobs.js');
+    const active = new Map([['old', { id: 'old', state: 'running' }], ['new', { id: 'new', state: 'running' }]]);
+    const knownBefore = new Set(['old']);
+    expect(missingJobs(active, ['new'], [], knownBefore)).toEqual(['old']);
+    expect(missingJobs(active, ['new'], []).sort()).toEqual(['new', 'old']);   // no snapshot: old behaviour
+  });
+});

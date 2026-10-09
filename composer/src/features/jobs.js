@@ -114,10 +114,12 @@ function interrupt(id) {
 }
 
 async function resync() {
+  // Snapshot before the request: a job started while it is in flight isn't missing.
+  const knownBefore = new Set([...activeJobs(jobs).map((j) => j.id), ...trackers.keys()]);
   try {
     const list = await fetchJobs();
     if (!Array.isArray(list)) return;
-    for (const id of missingJobs(jobs, [...trackers.keys()], list)) interrupt(id);
+    for (const id of missingJobs(jobs, [...trackers.keys()], list, knownBefore)) interrupt(id);
     for (const job of list) {
       // Only finished jobs we were waiting for matter; others finished long ago.
       if (isFinished(job.state) && !jobs.has(job.id) && !trackers.has(job.id)) continue;

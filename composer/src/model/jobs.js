@@ -55,9 +55,11 @@ export function progressLabel(job) {
 /**
  * Ids the frontend still waits for (active in `jobs`, or in `trackedIds`) that are
  * absent from the backend's job list (GET /api/jobs), e.g. after a backend restart.
+ * With `knownBefore` (the ids known when the list was requested) only those count:
+ * a job submitted while the request was in flight can't be in the list yet.
  */
-export function missingJobs(jobs, trackedIds, listed) {
+export function missingJobs(jobs, trackedIds, listed, knownBefore = null) {
   const known = new Set((listed || []).map((j) => j.id));
   const waiting = new Set([...activeJobs(jobs).map((j) => j.id), ...(trackedIds || [])]);
-  return [...waiting].filter((id) => !known.has(id));
+  return [...waiting].filter((id) => !known.has(id) && (!knownBefore || knownBefore.has(id)));
 }
