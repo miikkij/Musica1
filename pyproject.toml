@@ -68,8 +68,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Heavy ML extras (contract 5): imported lazily; endpoints return 501 when missing.
-# Session 3 fills audio-ml, Session 4 fills gen-extra (ACE-Step client, Stable Audio 3, ...).
+# Heavy ML extras (contract 5), imported lazily. Without them analysis and stretch fall back
+# to librosa; Demucs stems (and an explicitly requested Signalsmith engine) return 501.
+# audio-ml: in-process analysis/stretch/stems. Extra generators (ACE-Step, Stable Audio 3)
+# run as separate services in their own venvs and need nothing here.
 # audio-separator is NOT here: every release with Roformer models needs scipy>=1.13
 # (upstream pins scipy==1.8.1) and onnx needs protobuf>=3.20 (descript-audiotools pins
 # <3.20). Install it isolated instead: `uv tool install "audio-separator[gpu]"`.
@@ -80,7 +82,6 @@ audio-ml = [
     # >=4.0.1 lets Intel macOS (where 4.1 caps torch<2.3) resolve to the old release.
     "demucs>=4.0.1",
 ]
-gen-extra = []
 
 [dependency-groups]
 dev = [

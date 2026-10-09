@@ -145,7 +145,7 @@ uv sync                       # installs exactly what uv.lock pins
 
 On Windows and Linux the lock uses the **CUDA 12.1** builds of `torch 2.5.1`, `torchaudio` and `torchvision` from the PyTorch index, so no separate CUDA reinstall step is needed. macOS gets the regular PyPI builds (MPS/CPU).
 
-Optional extras: `uv sync --extra audio-ml` (stem separation, beat tracking, high-quality stretch) and `uv sync --extra gen-extra` (additional generation backends). Dev tools such as pytest are in the default `dev` group.
+Optional extra: `uv sync --extra audio-ml` adds stem separation (Demucs), neural beat tracking (beat_this) and high-quality stretch (Signalsmith). Without it, BPM/key analysis and stretching fall back to librosa; only stem separation is unavailable. Extra generators such as ACE-Step run as separate services (see *Optional generators*). Dev tools such as pytest are in the default `dev` group.
 
 ### 🧪 Optional (Windows / Linux): INT4 / Low-VRAM Mode (TorchAO)
 

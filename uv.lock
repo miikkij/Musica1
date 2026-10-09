@@ -1942,7 +1942,7 @@ requires-dist = [
     { name = "webdataset", specifier = "<=0.2.48" },
     { name = "x-transformers", specifier = "<1.27.0" },
 ]
-provides-extras = ["audio-ml", "gen-extra"]
+provides-extras = ["audio-ml"]
 
 [package.metadata.requires-dev]
 dev = [

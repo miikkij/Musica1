@@ -63,7 +63,8 @@ PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 # Analysis/peaks caches (gitignored). Models for stem separation live under models/.
 CACHE_DIR = _resolve_dir(os.environ.get("MUSICA1_CACHE_DIR") or config.get("cache_directory", ".musica1_cache"))
 SEPARATOR_MODELS_DIR = _resolve_dir(config.get("separator_models_directory", "models/separator"))
-# auto | cuda | cpu: where beat tracking and stem separation run.
+# auto | cuda | cpu: where Demucs stem separation runs. Beat tracking (beat_this) always
+# runs on the CPU so it never competes with the generator for the GPU.
 AUDIO_ML_DEVICE = (os.environ.get("MUSICA1_AUDIO_ML_DEVICE") or config.get("audio_ml_device") or "auto").lower()
 # Analyse new and listed clips in the background (BPM/key badges).
 AUTO_ANALYZE = str(os.environ.get("MUSICA1_AUTO_ANALYZE", config.get("auto_analyze", "1"))).lower() not in ("0", "false", "no", "off")
