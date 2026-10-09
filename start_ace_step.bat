@@ -48,6 +48,9 @@ if not defined ACE_STEP_NO_BASE if not defined ACESTEP_CONFIG_PATH2 set "ACESTEP
 :: Musica1 sends exact BPM/key/duration and doesn't use LM "thinking".
 if not defined ACESTEP_NO_INIT set "ACESTEP_NO_INIT=false"
 if not defined ACESTEP_INIT_LLM set "ACESTEP_INIT_LLM=false"
+:: Keep idle DiT models in system RAM: two models plus Gradio on one 24 GB GPU otherwise
+:: spill into shared memory and crawl (seen live: 40 s per step, then a 600 s timeout).
+if not defined ACESTEP_OFFLOAD_TO_CPU set "ACESTEP_OFFLOAD_TO_CPU=true"
 
 echo   Starting ACE-Step API on port %ACE_PORT% from %ACE_DIR%
 echo   Models: %ACESTEP_CONFIG_PATH% %ACESTEP_CONFIG_PATH2% (loading takes a minute)
