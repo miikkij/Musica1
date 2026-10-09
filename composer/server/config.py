@@ -50,14 +50,11 @@ GRADIO_URL = os.environ.get("MUSICA1_GRADIO_URL") or config.get("gradio_url") or
 GRADIO_AUTH = _parse_auth(os.environ.get("MUSICA1_GRADIO_AUTH") or config.get("gradio_auth"))
 
 # Optional external generators (Session 4). They run as separate services in
-# their own folders/venvs; Musica1 only talks HTTP to them.
+# their own folders/venvs; Musica1 only talks HTTP to them. Stable Audio 3 is not
+# wired in yet: see docs/superpowers/specs/2026-10-09-sa3-feasibility.md.
 DEFAULT_ACE_STEP_URL = "http://127.0.0.1:8011"
 ACE_STEP_URL = os.environ.get("MUSICA1_ACE_STEP_URL") or config.get("ace_step_url") or DEFAULT_ACE_STEP_URL
 ACE_STEP_API_KEY = os.environ.get("MUSICA1_ACE_STEP_API_KEY") or config.get("ace_step_api_key") or None
 ACE_STEP_BASE_MODEL = config.get("ace_step_base_model") or "acestep-v15-base"
-
-DEFAULT_SA3_URL = "http://127.0.0.1:8012"
-ENABLE_SA3 = str(os.environ.get("MUSICA1_ENABLE_SA3") or config.get("enable_sa3", False)).lower() in ("1", "true", "yes")
-SA3_URL = os.environ.get("MUSICA1_SA3_URL") or config.get("sa3_url") or DEFAULT_SA3_URL
 
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
