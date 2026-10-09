@@ -45,6 +45,18 @@ export function metaForFile(history, filename) {
   return null;
 }
 
+/** Meta keys a generated clip carries onto the timeline. derivedFrom/sourceBpm/sourceMidi
+ * (match-tempo takes) let Match Tempo / Transpose re-render from the original file. */
+export const CLIP_META_KEYS = ['generator', 'mode', 'prompt', 'seed', 'midi', 'group', 'take', 'bpm', 'key', 'source',
+  'derivedFrom', 'sourceBpm', 'sourceMidi'];
+
+/** Clip meta for a library drag: the generation meta of `filename`, known keys only, no nulls. */
+export function clipMetaFor(history, filename) {
+  const meta = metaForFile(history, filename);
+  if (!meta) return null;
+  return Object.fromEntries(Object.entries(meta).filter(([k, v]) => CLIP_META_KEYS.includes(k) && v != null));
+}
+
 /** Parse stored history defensively (localStorage can hold anything). */
 export function parseHistory(raw) {
   let data;

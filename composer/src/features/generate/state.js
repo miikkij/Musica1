@@ -5,7 +5,7 @@
  */
 import { fetchGenerators } from '../../api.js';
 import { generatorsEqual } from '../../model/genform.js';
-import { addEntry, updateEntry, applyResult, parseHistory, variationGroups, metaForFile } from '../../model/genhistory.js';
+import { addEntry, updateEntry, applyResult, parseHistory, variationGroups, clipMetaFor } from '../../model/genhistory.js';
 
 const HISTORY_KEY = 'composer_gen_history';
 const REFRESH_MS = 20000;
@@ -90,8 +90,5 @@ export function getVariationGroups() { return variationGroups(history); }
 
 /** Clip meta from this browser's generation history (prompt, seed, MIDI...). */
 export function generationMeta(filename) {
-  const meta = metaForFile(history, filename);
-  if (!meta) return null;
-  const keep = ['generator', 'mode', 'prompt', 'seed', 'midi', 'group', 'take', 'bpm', 'key', 'source'];
-  return Object.fromEntries(Object.entries(meta).filter(([k, v]) => keep.includes(k) && v != null));
+  return clipMetaFor(history, filename);
 }

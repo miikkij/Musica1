@@ -199,3 +199,17 @@ describe('optional project key', () => {
     expect(clipBadge({ key: 'F# major', keyConfidence: 0.9 }, { projectKey: projectKey('C', 'minor') }).keyWarn).toBe(true);
   });
 });
+
+describe('clip meta from the generation history', () => {
+  it('keeps the match-tempo source so the clip can be re-stretched from the original', async () => {
+    const { addEntry, applyResult, clipMetaFor } = await import('../src/model/genhistory.js');
+    let h = addEntry([], { id: 'j', mode: 'loop' });
+    h = applyResult(h, 'j', { items: [{ filename: 'Stretched/Loops/a_125bpm_from128.wav', midi: null, meta: {
+      generator: 'rc_gradio', prompt: 'pad', seed: 5, bpm: 125, key: null, derivedFrom: 'Loops/a.wav', sourceBpm: 128,
+      sourceMidi: 'Loops/a.mid', internal: 'x' } }] });
+    expect(clipMetaFor(h, 'Stretched/Loops/a_125bpm_from128.wav')).toEqual({
+      generator: 'rc_gradio', prompt: 'pad', seed: 5, bpm: 125, derivedFrom: 'Loops/a.wav', sourceBpm: 128,
+      sourceMidi: 'Loops/a.mid' });
+    expect(clipMetaFor(h, 'nope.wav')).toBeNull();
+  });
+});
