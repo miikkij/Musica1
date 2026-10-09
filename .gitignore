@@ -165,6 +165,7 @@ wandb/*
 *.mid
 *.safetensors
 *.png
+!docs/images/*.png
 *.mp3
 
 # --- keep folder, ignore anything else other than explainers ---
