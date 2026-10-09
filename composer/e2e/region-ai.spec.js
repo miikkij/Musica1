@@ -43,7 +43,7 @@ async function setup(page, { available = true } = {}) {
   return gen;
 }
 
-test('regenerate region: repaint job, result on a new track, original muted, one undo', async ({ page, pageErrors }) => {
+test('regenerate region: repaint job, result on a new track, only the original clip muted, one undo', async ({ page, pageErrors }) => {
   const gen = await setup(page);
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
   const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-repaint"]');
@@ -64,7 +64,8 @@ test('regenerate region: repaint job, result on a new track, original muted, one
 
   await expect.poll(async () => (await getState(page)).tracks.length, { timeout: 10000 }).toBe(2);
   const state = await getState(page);
-  expect(state.tracks[0].mute).toBe(true);
+  expect(state.tracks[0].mute).toBe(false);          // the rest of the track keeps playing
+  expect(state.tracks[0].clips[0]).toMatchObject({ id: 'c1', mute: true });
   expect(state.tracks[1].name).toBe('Keys (regen)');
   expect(state.tracks[1].clips[0]).toMatchObject({ filename: 'ACE/Repaint/r.wav', startTime: 0.5, offset: 0.5, duration: 1 });
   expect((await getHistory(page)).undoLabel).toBe('AI: Regenerate region');
@@ -73,6 +74,7 @@ test('regenerate region: repaint job, result on a new track, original muted, one
   const undone = await getState(page);
   expect(undone.tracks).toHaveLength(1);
   expect(undone.tracks[0].mute).toBe(false);
+  expect(undone.tracks[0].clips[0].mute).toBeUndefined();
 });
 
 test('AI actions are greyed out with the reason when no generator is available', async ({ page, pageErrors }) => {
@@ -123,4 +125,16 @@ test('a generator that went away during the dialog is reported, not a crash', as
   await page.keyboard.press('Enter');
   await expect(page.locator('.toast', { hasText: 'not running' })).toBeVisible({ timeout: 5000 });
   expect(gen.posts).toHaveLength(0);
+});
+
+test('Mute Clip toggles one clip, undoably', async ({ page, pageErrors }) => {
+  await setup(page);
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
+  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBe(true);
+  expect((await getHistory(page)).undoLabel).toBe('Mute clip');
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await expect(page.locator('#context-menu .ctx-item[data-action="clip-mute"]')).toHaveText('Unmute Clip');
+  await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
+  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBeUndefined();
 });

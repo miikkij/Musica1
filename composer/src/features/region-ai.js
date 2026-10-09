@@ -154,7 +154,7 @@ export async function runRegionAction(action, { clip = null } = {}) {
       const plan = repaintPlan(clip, region);
       const trackName = `${track?.name || 'Track'} (regen)`.slice(0, 32);
       await run(action, 'repaint', { prompt, ...plan.params }, 'AI: Regenerate region', () => ({
-        newTrackName: trackName, muteTrackId: track?.id, ...plan.place,
+        newTrackName: trackName, muteClipId: clip.id, ...plan.place,
       }), docGeneration);
       return;
     }

@@ -18,13 +18,14 @@ export const ACTIONS = {
   'ai-song': 'song',
 };
 
-function clipSpec(clip) {
+function clipSpec(clip, { keepMute = false } = {}) {
   return {
     filename: clip.filename,
     startTime: clip.startTime,
     offset: clip.offset || 0,
     duration: clip.duration,
     loopCount: clip.loopCount || 1,
+    ...(keepMute && clip.mute ? { mute: true } : {}),
   };
 }
 
@@ -48,7 +49,7 @@ export function mixSource(doc, start, end) {
         mute: !!t.mute,
         solo: !!t.solo,
         automation: (t.automation || []).map((p) => ({ time: p.time, value: p.value })),
-        clips: t.clips.filter((c) => !c.missing).map(clipSpec),
+        clips: t.clips.filter((c) => !c.missing).map((c) => clipSpec(c, { keepMute: true })),
       })),
     },
     start,

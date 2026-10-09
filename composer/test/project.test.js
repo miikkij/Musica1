@@ -161,3 +161,22 @@ describe('missing clips', () => {
     expect(referencedFiles(doc)).toEqual(['Loops/beat.wav']);
   });
 });
+
+describe('per-clip mute', () => {
+  it('round-trips mute: true and omits it when not muted', () => {
+    const json = {
+      version: 2, bpm: 120, tracks: [{ id: 't', clips: [
+        { id: 'a', filename: 'a.wav', startTime: 0, duration: 1, loopCount: 1, mute: true },
+        { id: 'b', filename: 'b.wav', startTime: 1, duration: 1, loopCount: 1 },
+        { id: 'c', filename: 'c.wav', startTime: 2, duration: 1, loopCount: 1, mute: 'yes' },
+      ] }],
+    };
+    const model = deserializeProject(json);
+    expect(model.tracks[0].clips.map((c) => c.mute)).toEqual([true, false, false]);
+    expect(model.tracks[0].clips[0].extra.mute).toBeUndefined();
+    const out = serializeProject(model);
+    expect(out.tracks[0].clips[0].mute).toBe(true);
+    expect('mute' in out.tracks[0].clips[1]).toBe(false);
+    expect(serializeProject(model, { history: true }).tracks[0].clips[0].mute).toBe(true);
+  });
+});

@@ -314,8 +314,8 @@ export class StaleDocumentError extends Error {
 
 /**
  * Place a generated file (timeline AI actions): on `trackId`, or on a new track named
- * `newTrackName`, playing `duration` s of the file from `offset`. `muteTrackId`
- * mutes that track in the same step (the original stays for A/B). One undo entry.
+ * `newTrackName`, playing `duration` s of the file from `offset`. `muteClipId`
+ * mutes that clip in the same step (the original stays for A/B). One undo entry.
  *
  * `expectGeneration` (from documentGeneration() when the action started): if another
  * project was loaded or New was used since, or `trackId` no longer exists, nothing is
@@ -323,7 +323,7 @@ export class StaleDocumentError extends Error {
  */
 export async function placeGeneratedClip({
   trackId = null, newTrackName = null, filename, startTime, offset = 0, duration = null,
-  meta = {}, muteTrackId = null, label = 'AI clip', expectGeneration = null,
+  meta = {}, muteClipId = null, label = 'AI clip', expectGeneration = null,
 }) {
   const checkStale = () => {
     if (expectGeneration !== null && expectGeneration !== generation) {
@@ -352,8 +352,8 @@ export async function placeGeneratedClip({
     missing: false,
   };
   track.clips.push(clip);
-  const muted = muteTrackId && muteTrackId !== track.id ? findTrack(muteTrackId) : null;
-  if (muted) muted.mute = true;
+  const muted = muteClipId ? findClip(muteClipId) : null;
+  if (muted && muted !== clip) muted.mute = true;
   commit(label);
   return { track, clip };
 }
@@ -395,6 +395,13 @@ export function moveClipToTrack(clipId, newTrackId) {
   const [clip] = from.clips.splice(idx, 1);
   clip.trackId = to.id;
   to.clips.push(clip);
+}
+
+export function setClipMute(clipId, mute) {
+  const clip = findClip(clipId);
+  if (!clip) return;
+  clip.mute = !!mute;
+  commit(mute ? 'Mute clip' : 'Unmute clip');
 }
 
 export function setClipLoopCount(clipId, loopCount, label = 'Loop clip') {

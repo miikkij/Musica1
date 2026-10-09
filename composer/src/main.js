@@ -6,7 +6,7 @@ import {
   syncTransportInputs, isApplyingProject,
 } from './project.js';
 import { legacyView } from './model/project.js';
-import { initContextMenu, showContextMenu } from './context-menu.js';
+import { initContextMenu, showContextMenu, setItemText } from './context-menu.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
@@ -38,7 +38,7 @@ import {
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
-  removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume, moveTrack, findTrack, findClip,
+  removeClip, duplicateClip, setClipLoopCount, setClipMute, setBpm, setMasterVolume, moveTrack, findTrack, findClip,
   setTimeSignature, loopClipUntil,
 } from './store.js';
 import * as player from './audio/player.js';
@@ -286,6 +286,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
     menuClipId = getSelectedClip().id;
+    setItemText('clip-mute', getSelectedClip().mute ? 'Unmute Clip' : 'Mute Clip');
     showContextMenu(e.clientX, e.clientY, 'clip');
   } else {
     showContextMenu(e.clientX, e.clientY, 'timeline');
@@ -322,6 +323,10 @@ initContextMenu(async (action) => {
 
     case 'duplicate':
       if (clip) duplicateClip(clip.id);
+      break;
+
+    case 'clip-mute':
+      if (clip) setClipMute(clip.id, !clip.mute);
       break;
 
     case 'loop2':

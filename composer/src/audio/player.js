@@ -117,7 +117,7 @@ function scheduleWindow(w) {
     }
 
     for (const clip of tr.clips) {
-      if (clip.missing || !clip.buffer) continue;
+      if (clip.missing || clip.mute || !clip.buffer) continue;
       for (const pass of passesInWindow(clip, w.t0, w.t1, { fromStart: w.fromStart, limit: w.limit })) {
         if (pass.length <= 0.0005 || pass.bufferOffset >= clip.buffer.duration) continue;
         const src = audioCtx.createBufferSource();

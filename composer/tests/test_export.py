@@ -323,3 +323,11 @@ def test_empty_range_is_422(client, tmp_generations, query):
     project = {"tracks": [track([{"filename": "q.wav", "startTime": 0}])]}
     resp = client.post(f"/api/export?{query}", json=project)
     assert resp.status_code == 422 and "empty" in resp.json()["detail"]
+
+
+def test_muted_clip_is_not_exported(tmp_generations):
+    write_wav(tmp_generations / "a.wav", dc(0.5, 0.4, channels=2))
+    write_wav(tmp_generations / "b.wav", dc(0.5, 0.2, channels=2))
+    clips = [{"filename": "a.wav", "startTime": 0, "mute": True}, {"filename": "b.wav", "startTime": 0}]
+    mix = mix_down({"tracks": [track(clips)]}, tmp_generations).audio
+    assert mix[0] == pytest.approx([0.2, 0.2], abs=1e-4)

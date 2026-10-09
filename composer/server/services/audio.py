@@ -152,7 +152,7 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     for track in active:
         placed = []
         for clip in track.get("clips") or []:
-            if not clip.get("filename"):
+            if not clip.get("filename") or clip.get("mute") is True:
                 continue
             samples = _clip_samples(clip, sources[clip["filename"]], sr)
             if len(samples) == 0:

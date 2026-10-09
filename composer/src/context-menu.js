@@ -76,6 +76,11 @@ export function showContextMenu(x, y, kind = 'clip') {
   menu.style.top = posY + 'px';
 }
 
+/** Change the label of every item with this action (e.g. Mute / Unmute). */
+export function setItemText(action, text) {
+  menu.querySelectorAll(`.ctx-item[data-action="${action}"]`).forEach((el) => { el.textContent = text; });
+}
+
 /** Grey out (or re-enable) every item with this action; `title` explains why. */
 export function setItemState(action, { disabled = false, title = '' } = {}) {
   menu.querySelectorAll(`.ctx-item[data-action="${action}"]`).forEach((el) => {

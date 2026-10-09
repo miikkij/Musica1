@@ -569,6 +569,8 @@ function drawClip(clip, track, trackY) {
     return;
   }
 
+  ctx.save();
+  if (clip.mute) ctx.globalAlpha = 0.35; // muted clip: dimmed, labelled below
   ctx.fillStyle = isSelected ? '#1e3a5f' : '#141e30';
   ctx.fillRect(x1, clipY, clipW, clipH);
 
@@ -612,11 +614,13 @@ function drawClip(clip, track, trackY) {
     ctx.fillStyle = '#ddd';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
-    const name = clipLabel(clip.filename);
+    const name = (clip.mute ? '[muted] ' : '') + clipLabel(clip.filename);
     const maxChars = Math.floor((clipW - 10) / 6);
     const displayName = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
     ctx.fillText(displayName, x1 + 4, clipY + 12);
   }
+
+  ctx.restore();
 
   if (clipDecorator) {
     ctx.save();

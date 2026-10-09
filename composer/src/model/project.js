@@ -22,7 +22,7 @@ export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'generationOpts', 'tracks'];
 const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'automation', 'clips'];
-const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'meta'];
+const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
 const LEGACY_PROJECT_KEYS = ['engine', 'nextTrackId', 'nextClipId', 'pixelsPerSecond'];
 const LEGACY_TRACK_KEYS = ['muted', 'automationVisible'];
@@ -94,6 +94,7 @@ function migrateClip(c, ctx) {
     duration: duration > 0 ? duration : 0,
     loopCount: num(c.loopCount, 1) > 0 ? c.loopCount : 1,
     meta: isObj(c.meta) ? { ...c.meta } : {},
+    mute: c.mute === true,
     extra: pickExtra(c, CLIP_KEYS, LEGACY_CLIP_KEYS),
   };
 }
@@ -173,6 +174,8 @@ function serializeClip(c) {
     duration: c.duration || 0,
     loopCount: c.loopCount,
     meta: { ...(c.meta || {}) },
+    // Per-clip mute (e.g. the original under a regenerated region); omitted when off.
+    ...(c.mute ? { mute: true } : {}),
   };
 }
 
