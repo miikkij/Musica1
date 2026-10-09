@@ -117,7 +117,7 @@ def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
         dest[:, 1] += left * g_r
 
 
-def mix_down(project: dict, generations_dir: Path, normalize: bool = False) -> MixResult:
+def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limit: bool = True) -> MixResult:
     """Render the project like the browser plays it (contract 2).
 
     gain(t) = masterVolume × track.volume × automation(t), with automation
@@ -129,6 +129,9 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False) -> M
 
     Accepts both the engine.js getState() shape (muted, automation.points) and
     project format v2 (mute, automation list, pan, offset/duration, masterVolume).
+    With ``limit=False`` the float mix is returned unclipped (for loudness mastering,
+    which limits it afterwards).
+
     Raises MissingClipsError listing every clip file that doesn't exist.
     """
     sr = MIX_SAMPLE_RATE
@@ -188,7 +191,7 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False) -> M
     clipped = False
     if normalize and peak > 0:
         mix *= np.float32(10 ** (-1.0 / 20) / peak)
-    elif peak > 1.0:
+    elif peak > 1.0 and limit:
         np.clip(mix, -1.0, 1.0, out=mix)
         clipped = True
     return MixResult(mix, sr, peak_dbfs, clipped, normalize and peak > 0)

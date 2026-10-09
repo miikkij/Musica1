@@ -136,3 +136,25 @@ test('split to stems adds aligned stem tracks and mutes the source', async ({ pa
   expect((await getState(page)).tracks).toHaveLength(1);
   expect((await getState(page)).tracks[0].mute).toBe(false);
 });
+
+test('export asks for a loudness target and shows the measured LUFS', async ({ page, pageErrors }) => {
+  await mockAudioTools(page);
+  let exportUrl = null;
+  await page.route('**/api/export**', (route) => {
+    exportUrl = new URL(route.request().url());
+    return route.fulfill({
+      body: Buffer.from('RIFF'), contentType: 'audio/wav',
+      headers: { 'X-Musica1-LUFS': '-14.1', 'X-Musica1-True-Peak': '-1.0', 'Access-Control-Expose-Headers': 'X-Musica1-LUFS, X-Musica1-True-Peak' },
+    });
+  });
+  await page.goto('/');
+  await dragClipToTimeline(page, 'Loops/beat.wav', timeX(0.2), trackY(0));
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  await page.click('#btn-export');
+  await page.click('.dialog-list-item:has-text("WAV")');
+  await page.click('.dialog-list-item:has-text("-14 LUFS")');
+  await expect(page.locator('.toast-success', { hasText: 'Mix exported as WAV (-14.1 LUFS · -1.0 dBTP)' })).toBeVisible();
+  expect(exportUrl.searchParams.get('target_lufs')).toBe('-14');
+  expect(exportUrl.searchParams.get('true_peak_limit_db')).toBe('-1');
+  expect(exportUrl.searchParams.get('format')).toBe('wav');
+});

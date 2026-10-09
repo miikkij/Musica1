@@ -96,9 +96,16 @@ export async function listProjects() {
  * POST /api/export — mix down all tracks to an audio blob
  * @param {Object} project — full project state
  * @param {string} format — 'wav' or 'mp3'
+ * @param {{targetLufs?: number|null, truePeakLimitDb?: number}} [opts] — loudness target (null = off)
+ * @returns {Promise<Blob>} blob with .warning, .lufs, .truePeak (numbers or null)
  */
-export async function exportMix(project, format = 'wav') {
-  const res = await fetch(`${BASE}/export?format=${encodeURIComponent(format)}`, {
+export async function exportMix(project, format = 'wav', { targetLufs = null, truePeakLimitDb = -1 } = {}) {
+  const params = new URLSearchParams({ format });
+  if (targetLufs != null) {
+    params.set('target_lufs', String(targetLufs));
+    params.set('true_peak_limit_db', String(truePeakLimitDb));
+  }
+  const res = await fetch(`${BASE}/export?${params}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(project),
@@ -114,6 +121,9 @@ export async function exportMix(project, format = 'wav') {
   const blob = await res.blob();
   // Backend clip/peak warning (contract 2 export), e.g. "Mix peaked at +6.0 dBFS..."
   blob.warning = res.headers.get('X-Musica1-Warning') || null;
+  const num = (h) => (res.headers.get(h) != null && !Number.isNaN(parseFloat(res.headers.get(h))) ? parseFloat(res.headers.get(h)) : null);
+  blob.lufs = num('X-Musica1-LUFS');
+  blob.truePeak = num('X-Musica1-True-Peak');
   return blob;
 }
 

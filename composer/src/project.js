@@ -161,13 +161,23 @@ export async function exportMixUI(projectState) {
   if (!format) return;
   const fmt = format.startsWith('MP3') ? 'mp3' : 'wav';
 
+  const LOUDNESS = [
+    { label: 'Off: keep the mix level', target: null },
+    { label: '-14 LUFS: streaming (Spotify, YouTube)', target: -14 },
+    { label: '-16 LUFS: quieter streaming, podcasts', target: -16 },
+    { label: '-9 LUFS: club / loud master', target: -9 },
+  ];
+  const loudChoice = await dialogSelect('Loudness (true peak limited to -1 dBTP):', LOUDNESS.map(l => l.label));
+  if (!loudChoice) return;
+  const targetLufs = LOUDNESS.find(l => l.label === loudChoice)?.target ?? null;
+
   const btn = document.getElementById('btn-export');
   const origText = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Exporting...';
 
   try {
-    const blob = await exportMix(project, fmt);
+    const blob = await exportMix(project, fmt, { targetLufs });
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -177,7 +187,9 @@ export async function exportMixUI(projectState) {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast(`Mix exported as ${fmt.toUpperCase()}!`, 'success');
+    const level = [blob.lufs != null ? `${blob.lufs.toFixed(1)} LUFS` : null,
+      blob.truePeak != null ? `${blob.truePeak.toFixed(1)} dBTP` : null].filter(Boolean).join(' · ');
+    toast(`Mix exported as ${fmt.toUpperCase()}${level ? ` (${level})` : ''}`, 'success', 6000);
     if (blob.warning) toast(blob.warning, 'warning', 10000);
   } catch (err) {
     toast(`Export failed: ${err.message}`, 'error');
