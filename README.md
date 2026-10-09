@@ -59,13 +59,12 @@ Then open in your browser:
 
 ## What's New in Musica1
 
-- **Multi-Track Composer** — browser-based DAW with Canvas timeline, drag-and-drop, loop-extend, zoom, minimap
-- **Advanced Generation Options** — full sampler control (CFG, sigma, steps, seed, negative prompt) from within the composer
-- **Prompt Guide** — built-in help dialog with all instrument/timbre/FX tags and examples
-- **Random Prompt Generator** — one-click tag-based prompt generation
-- **Keyboard Shortcuts** — Space=play/stop, 1/2/3=mode switch, +/-=zoom, H=help
-- **Auto-Save** — project state persists in localStorage automatically
-- **BPM Snap** — clips snap to beat grid when moving
+- **Multi-Track Composer** — browser-based DAW: canvas timeline, multi-clip tracks, undo/redo, live mixer, loop region, metronome
+- **Generation hub** — generate loops, one-shots, variations and (with ACE-Step) full songs from the Composer as background jobs
+- **Timeline AI** — regenerate a region, extend a clip, add a part over a region, extract an instrument
+- **Audio tools** — BPM/key analysis with badges, match tempo, transpose, stem separation
+- **Export** — WAV/MP3 with an optional loudness target (LUFS) and true-peak limiter
+- See [Multi-Track Composer](#multi-track-composer) for the full list and [CHANGELOG.md](CHANGELOG.md) for the history
 
 ## Upstream Features
 
@@ -191,10 +190,8 @@ Start the Gradio interface using a batch file or directly from the command line:
 
 ```batch
 @echo off
-cd /d path-to-your-venv/Scripts
-call activate
-cd /d path-to-your-stable-audio-tools
-python run_gradio.py --model-config models/path-to-config/example_config.json --ckpt-path models/path-to-config/example.ckpt
+cd /d path-to-Musica1
+uv run python run_gradio.py --model-config models/path-to-config/example_config.json --ckpt-path models/path-to-config/example.ckpt
 pause
 ```
 
@@ -203,7 +200,7 @@ pause
 You can launch the web UI by simply calling:
 
 ```bash
-python run_gradio.py
+uv run python run_gradio.py
 ```
 
 This will start the gradio UI. If you're running for the first time, it will launch a model downloader interface, where you can initialize the app by downloading your first model. After downloading, you will need to restart the app to get the full UI.
@@ -216,7 +213,7 @@ When you run the app AFTER downloading a model, the full UI will launch.
 You can also launch the app with custom flags:
 
 ```bash
-python run_gradio.py --model-config models/path-to-config/example_config.json --ckpt-path models/path-to-config/example.ckpt
+uv run python run_gradio.py --model-config models/path-to-config/example_config.json --ckpt-path models/path-to-config/example.ckpt
 ```
 
 ### 🎶 Generating Audio and MIDI
@@ -233,7 +230,7 @@ To switch models simply pick the model you want to load using the drop down and 
 
 ![hffs.gif](hffs.gif)
 
-When you launch with `python run_gradio.py`, it will:
+When you launch with `uv run python run_gradio.py`, it will:
 
 1. First check if the `models` folder contains a downloaded model.
 2. If a model is available, it will launch the full UI with a checkpoint loaded.
@@ -262,11 +259,11 @@ Then open http://localhost:8000 in your browser.
 
 ### Setup (first time only)
 
-The composer frontend needs to be built once:
+The composer frontend needs Node.js 22.12+ and is built once (`start.bat` does this for you and rebuilds when the sources change):
 
 ```bash
 cd composer
-npm install
+npm ci
 npm run build
 ```
 
@@ -274,50 +271,69 @@ The backend dependencies (FastAPI, uvicorn, …) are part of `uv sync`.
 
 ### How it works
 
-1. **Generate clips** in the Gradio UI (port 7860) or directly in the Composer's sidebar
-2. **Drag clips** from the clip library onto the timeline tracks
-3. **Arrange** — move clips with mouse, loop-extend by dragging right edge
-4. **Multiple clips per track** — drop onto existing tracks to build arrangements
-5. **Play/Stop** with transport controls or Space bar — all tracks play in sync
-6. **Right-click** clips for context menu (duplicate, loop x2/x4, delete)
-7. **Zoom** with +/- keys or Ctrl+scroll, navigate with the minimap
-8. **Export** the mix as a single WAV file
-9. **Save/Load** projects — also auto-saves to localStorage
+1. **Generate clips** in the Gradio UI (port 7860, "Send to Composer") or in the Composer's Generate panel
+2. **Drag clips** from the clip library onto the timeline (below the last track = new track)
+3. **Arrange** — move clips (also between tracks), loop-extend by dragging the right edge, mix with volume/pan/mute/solo
+4. **Play** with Space; loop a region drawn in Select mode; metronome with `M`
+5. **Right-click** a clip for loop, duplicate, mute, analysis, tempo/key and AI actions
+6. **Undo** anything with Ctrl+Z
+7. **Export** the mix (WAV/MP3, optional loudness target); **Save/Load** projects (also auto-saved in the browser)
 
 ### Features
 
-- **Canvas Timeline Engine** — custom-built DAW timeline with multi-clip tracks, waveform rendering, bar/beat grid
-- **Clip Looping** — drag right edge to loop-extend, or right-click for loop x2/x4/fill
-- **Minimap** — overview strip showing all clips, draggable viewport for navigation
-- **Three Modes** — Cursor (seek), Move (drag clips), Select (regions) — switch with 1/2/3 keys
-- **BPM Snap** — clips snap to beat boundaries when moving (toggle with toolbar)
-- **Song Length** — auto-extends or set a target duration in mm:ss
-- **Generation hub** — pick a generator and mode (Loop, One-shot, Variations ×N, Full song); generation runs as a background job with progress, queue position and Cancel; variations land as a group in the library with **Audition**
-- **Timeline AI actions** — right-click a clip: Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument; right-click empty space: Full Song Draft (needs ACE-Step, see *Optional generators*)
-- **Advanced Generation** — full sampler options modal (seed, steps, CFG, sampler, sigma, negative prompt)
-- **Prompt Guide** — built-in help with all instrument/timbre/FX/behavior tags
-- **Random Prompt** — generates tag-based prompts from the Foundation-1 vocabulary
-- **Clip Library** — all generated WAVs with duration display, drag-and-drop
-- **BPM Detection** — librosa-based detection for clips
-- **Time Stretching** — stretch clips to match project BPM
-- **Project Persistence** — save/load as JSON + auto-save to localStorage
-- **Mix Export** — mix all tracks with volume, mute/solo, peak normalization
-- **Send to Composer** — button in Gradio UI sends clips to the composer
-- **Keyboard Shortcuts** — Space, 1/2/3, +/-, H (help), Delete, and more
-- **Dark Theme** — consistent with the Gradio UI
+**Timeline and editing**
+- **Canvas timeline** — multi-clip tracks, waveforms (server-side peaks, cached), bar/beat grid, minimap, vertical and horizontal scrolling, zoom
+- **Three modes** — Cursor (seek), Move (drag clips), Select (draw the loop region), keys 1/2/3
+- **Clip looping** — drag the right edge, or Loop x2 / x4 / Loop to Fill from the clip menu
+- **BPM snap** — clips snap to bars when moving (toolbar toggle)
+- **Undo/redo** — every document edit, up to 200 steps (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, toolbar)
+- **Per-clip mute** — mute one clip from its menu; muted clips are dimmed and skipped in playback and export
+- **Volume automation** — per-track lanes with draggable points
+- **Missing audio** — clips whose file is gone stay as red placeholders and are saved unchanged
+
+**Mixer and transport**
+- **Live mixer** — track volume, pan, mute/solo and master, applied during playback
+- **Loop region** — draw it in Select mode, drag its edges on the ruler, `L` toggles looping
+- **Metronome** — `M`, accented downbeat, optional one-bar count-in, any time signature
+- **Auto-stop** at the end of the arrangement
+
+**Generation**
+- **Generate panel** — choose the generator and mode (Loop, One-shot, Variations ×N, Full song); the form follows the generator's parameters; progress with queue position, Cancel and a list of recent generations
+- **Variations** land as a group in the library; **Audition** plays the takes one after another
+- **Match tempo** — Foundation-1 only knows 100/110/120/128/130/140/150 BPM; for other project tempos the panel offers to generate at the nearest one and stretch to yours
+- **Timeline AI actions** (ACE-Step) — Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft
+- **Sampler options, prompt guide, random prompt, tag autocomplete**
+- **Send to Composer** — button in the Gradio UI announces a clip to the open Composer
+
+**Audio tools**
+- **Analysis** — BPM (beat_this, librosa fallback), key and loudness per clip, shown as badges that turn amber when they clash with the project tempo or key (the project key is optional)
+- **Match Project Tempo / Transpose** — high-quality Signalsmith stretch, always re-rendered from the original file
+- **Split to Stems** — Demucs (vocals, 4 or 6 stems) onto new tracks, source muted
+- **Export** — WAV or MP3, optional loudness target (-14/-16/-9 LUFS) with a true-peak limiter; mixes over 0 dBFS are limited, never clipped
+
+**Project**
+- **Save/Load** as JSON (format v2, older files migrate), autosave in the browser, New Project
+- **Dark theme** consistent with the Gradio UI
 
 ### Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
 | Space | Play / Stop |
-| 1 | Cursor mode |
-| 2 | Move mode |
-| 3 | Select mode |
+| Home | Seek to the start |
+| 1 / 2 / 3 | Cursor / Move / Select mode |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+Z / Ctrl+Y | Redo |
+| Delete / Backspace | Delete the selected automation point, else the selected clip |
+| D | Duplicate the selected clip |
+| L | Loop on/off |
+| M | Metronome on/off |
 | + / = | Zoom in |
 | - | Zoom out |
-| Delete | Remove selected clip |
+| Escape | Clear the automation selection, close menus and dialogs |
+| Ctrl+S | Save project |
 | H | Help dialog |
+| Wheel / Shift+wheel / Ctrl+wheel | Scroll tracks / scroll the timeline / zoom |
 
 ### Architecture
 
@@ -325,17 +341,21 @@ The backend dependencies (FastAPI, uvicorn, …) are part of `uv sync`.
 Browser
 ├── Gradio UI (port 7860) ── "Send to Composer" ──┐
 └── Composer App (port 8000)                       │
-    ├── Canvas Timeline Engine (custom JS)         │
-    └── FastAPI Backend ◄──────────────────────────┘
-        ├── /api/generators (available generators + capabilities)
-        ├── /api/generate   (starts a job: Gradio or ACE-Step)
-        ├── /api/jobs       (progress / cancel; events on /api/events)
-        ├── /api/clips      (list/serve WAVs)
-        ├── /api/bpm        (BPM detection)
-        ├── /api/project    (save/load)
-        ├── /api/export     (mix to WAV)
-        ├── /api/stretch    (time-stretch)
-        └── /api/loop       (repeat clips)
+    ├── Canvas timeline + Web Audio player         │
+    └── FastAPI backend ◄──────────────────────────┘
+        ├── /api/events          (server-sent events: clips, job progress)
+        ├── /api/jobs            (background jobs: list, status, cancel)
+        ├── /api/generators      (available generators + capabilities)
+        ├── /api/generate        (start a generation job: Gradio or ACE-Step)
+        ├── /api/clips           (list/serve WAVs, Send to Composer notify)
+        ├── /api/clips/…/peaks   (waveform peaks)
+        ├── /api/analyze         (BPM, beats, key, loudness)
+        ├── /api/bpm             (BPM only, older shape)
+        ├── /api/stretch         (time-stretch / transpose)
+        ├── /api/stems           (stem separation job)
+        ├── /api/loop            (render a clip repeated)
+        ├── /api/project         (save/load)
+        └── /api/export          (mix to WAV/MP3, loudness target)
 ```
 
 ### Syncing with Upstream
