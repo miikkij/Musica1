@@ -235,7 +235,8 @@ def test_ace_down_is_502(client, fake):
     assert resp.status_code == 502 and "not reachable" in resp.json()["detail"]
 
 
-def test_cancel_stops_waiting(client, fake):
+def test_cancel_stops_waiting_after_the_drain_timeout(client, fake, monkeypatch):
+    monkeypatch.setattr(ace, "CANCEL_DRAIN_TIMEOUT", 0.2)   # ACE never finishes: give the GPU slot back anyway
     fake.polls = 10_000
     fake.gen.poll_seconds = 0.01
     job_id = client.post("/api/generate", json={"generator": "ace_step", "mode": "song",
@@ -333,3 +334,20 @@ def test_export_start_end_range(client, loop_clip):
     data, sr = sf.read(io.BytesIO(resp.content))
     assert abs(len(data) / sr - 2.0) < 0.001        # past the end: padded silence
     assert client.post("/api/export?start=3&end=2", json=project).status_code == 422
+
+
+def test_cancel_waits_for_ace_to_finish_the_task(client, fake):
+    fake.polls = 10_000
+    fake.gen.poll_seconds = 0.01
+    job_id = client.post("/api/generate", json={"generator": "ace_step", "mode": "song",
+                                                "params": {"prompt": "x"}}).json()["job_id"]
+    for _ in range(300):
+        if fake.queries:
+            break
+        threading.Event().wait(0.01)
+    client.post(f"/api/jobs/{job_id}/cancel")
+    threading.Event().wait(0.1)
+    assert jobs.get(job_id).state == "running"      # ACE is still busy on the GPU
+    fake.polls = 0                                    # the task finishes
+    jobs.wait(job_id, 5)
+    assert jobs.get(job_id).state == "cancelled"

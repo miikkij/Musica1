@@ -186,3 +186,22 @@ def test_routes_list_get_cancel(client):
 def test_routes_unknown_job_is_404(client):
     assert client.get("/api/jobs/nope").status_code == 404
     assert client.post("/api/jobs/nope/cancel").status_code == 404
+
+
+def test_waiting_gpu_jobs_do_not_starve_cpu_jobs():
+    """GPU jobs queued behind a running one must not occupy the CPU worker threads."""
+    release = threading.Event()
+
+    def gpu_work(ctx):
+        release.wait(10)
+        return {}
+
+    gpu = [jobs.submit("gpu", gpu_work, gpu=True) for _ in range(jobs.MAX_WORKERS + 2)]
+    try:
+        cpu = jobs.submit("cpu", lambda ctx: {"ok": True})
+        assert jobs.wait(cpu.id, 3).state == "done"
+        assert sum(j.state == "running" for j in gpu) == 1
+    finally:
+        release.set()
+        for j in gpu:
+            jobs.wait(j.id, 10)

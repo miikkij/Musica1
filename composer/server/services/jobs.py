@@ -5,9 +5,11 @@ right away. ``fn`` reports progress with ``ctx.progress(p, msg)``, polls
 ``ctx.cancelled()`` (or calls ``ctx.raise_if_cancelled()``) and returns a
 JSON-serialisable dict that becomes ``job.result``.
 
-Jobs submitted with ``gpu=True`` run one at a time through a single lock,
-because the GPU is shared with the Gradio model (about 7 GB). Code that needs the
-GPU outside a job can take the same lock with ``with gpu_lock():``.
+Jobs submitted with ``gpu=True`` run one at a time on their own single-thread
+executor, because the GPU is shared with the Gradio model (about 7 GB). Waiting GPU
+jobs sit in that executor's queue, so they never occupy the CPU workers. A GPU job
+that is cancelled should only return once the GPU is really free again (generators
+wait for the external backend to finish the running take).
 
 Every state change is published on the SSE channel (contract 4):
 
@@ -24,9 +26,8 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Iterator, Literal
+from typing import Callable, Literal
 
 from composer.server.services import events
 
@@ -100,15 +101,19 @@ class JobContext:
 
 
 _lock = threading.Lock()
-_gpu_lock = threading.Lock()
 _jobs: dict[str, Job] = {}
 _done_events: dict[str, threading.Event] = {}
 _executor: ThreadPoolExecutor | None = None
+_gpu_executor: ThreadPoolExecutor | None = None
 
 
-def _get_executor() -> ThreadPoolExecutor:
-    global _executor
+def _get_executor(gpu: bool = False) -> ThreadPoolExecutor:
+    global _executor, _gpu_executor
     with _lock:
+        if gpu:
+            if _gpu_executor is None:
+                _gpu_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="musica1-gpu")
+            return _gpu_executor
         if _executor is None:
             _executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="musica1-job")
         return _executor
@@ -159,23 +164,9 @@ def _prune_locked() -> None:
         _done_events.pop(job.id, None)
 
 
-@contextmanager
-def gpu_lock() -> Iterator[None]:
-    """Serialise GPU work with GPU jobs (use for synchronous GPU calls outside a job)."""
-    with _gpu_lock:
-        yield
-
-
-def _run(job: Job, fn: Callable[[JobContext], dict], gpu: bool) -> None:
+def _run(job: Job, fn: Callable[[JobContext], dict]) -> None:
     ctx = JobContext(job)
-    acquired = False
     try:
-        if gpu:
-            while not _gpu_lock.acquire(timeout=0.2):
-                if job.cancel_requested:
-                    _finish(job, "cancelled", error="Cancelled")
-                    return
-            acquired = True
         with _lock:
             if job.state != "queued":  # cancelled while queued
                 return
@@ -194,9 +185,6 @@ def _run(job: Job, fn: Callable[[JobContext], dict], gpu: bool) -> None:
     except Exception as exc:  # the job's own failure: report it, keep the worker alive
         log.exception("job %s (%s) failed", job.id, job.kind)
         _finish(job, "error", error=str(exc) or type(exc).__name__)
-    finally:
-        if acquired:
-            _gpu_lock.release()
 
 
 def submit(kind: str, fn: Callable[[JobContext], dict], *, gpu: bool = False) -> Job:
@@ -206,7 +194,7 @@ def submit(kind: str, fn: Callable[[JobContext], dict], *, gpu: bool = False) ->
         _jobs[job.id] = job
         _done_events[job.id] = threading.Event()
     _publish(job, "job_progress")
-    _get_executor().submit(_run, job, fn, gpu)
+    _get_executor(gpu).submit(_run, job, fn)
     return job
 
 
@@ -250,6 +238,12 @@ def wait(job_id: str, timeout: float | None = None) -> Job | None:
 
 
 def _reset_for_tests() -> None:
+    """Forget all jobs and start fresh executors (a job a test left hanging can't block the next test)."""
+    global _executor, _gpu_executor
     with _lock:
         _jobs.clear()
         _done_events.clear()
+        old = [e for e in (_executor, _gpu_executor) if e is not None]
+        _executor = _gpu_executor = None
+    for e in old:
+        e.shutdown(wait=False, cancel_futures=True)

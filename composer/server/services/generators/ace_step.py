@@ -67,6 +67,7 @@ OUT_FOLDERS = {"song": "Songs", "repaint": "Repaint", "extend": "Extend", "add_p
 
 POLL_SECONDS = 1.0
 UNKNOWN_TASK_TIMEOUT = 120.0     # status 0 with no record: ACE restarted or lost the task
+CANCEL_DRAIN_TIMEOUT = 5 * 60.0  # after cancel, hold the GPU slot until ACE finished the task
 POLL_ERROR_GRACE = 120.0         # a busy ACE (GPU-bound, VRAM spilling) can miss a few polls
 TASK_TIMEOUT = 45 * 60.0
 
@@ -347,10 +348,14 @@ class AceStepGenerator:
     def _wait(self, task_id: str, report: ProgressReporter) -> dict:
         started = self.clock()
         failing_since = None
+        draining_since = None
         with self._client(30.0) as c:
             while True:
-                if report.ctx.cancelled():
-                    raise GenerationCancelled("Cancelled (ACE-Step finishes the task in the background)")
+                if report.ctx.cancelled() and draining_since is None:
+                    # ACE has no cancel endpoint: keep the GPU slot until its task is over.
+                    draining_since = self.clock()
+                if draining_since is not None and self.clock() - draining_since > CANCEL_DRAIN_TIMEOUT:
+                    raise GenerationCancelled("Cancelled")
                 try:
                     q = self._query(c, task_id)
                     failing_since = None
@@ -364,6 +369,13 @@ class AceStepGenerator:
                     continue
                 items = q["items"]
                 first = items[0] if items and isinstance(items[0], dict) else {}
+                if draining_since is not None:
+                    if q["status"] in (1, 2) or not items:   # finished, failed or unknown: GPU is free
+                        raise GenerationCancelled("Cancelled")
+                    report(report._last[0] if report._last else 0.0,
+                           "Cancelling: waiting for ACE-Step to finish the current task")
+                    time.sleep(self.poll_seconds)
+                    continue
                 if q["status"] == 1:
                     done = [i for i in items if isinstance(i, dict) and i.get("file")]
                     if not done:

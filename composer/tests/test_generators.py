@@ -282,3 +282,62 @@ def test_bpm_applies_to_loop_modes_only(client):
     with patch.object(rc_gradio.httpx, "get", side_effect=httpx.ConnectError("refused")):
         rc = {g["id"]: g for g in client.get("/api/generators?fresh=1").json()}["rc_gradio"]
     assert rc["params_schema"]["properties"]["bpm"]["x-modes"] == ["loop", "variations"]
+
+
+class StubbornGradioJob(FakeGradioJob):
+    """A take Gradio already started: cancel() returns, but sampling goes on for `after_cancel` polls."""
+
+    def __init__(self, after_cancel=6, **kw):
+        super().__init__(hang=True, **kw)
+        self.after_cancel = after_cancel
+
+    def done(self):
+        if self.cancelled:
+            self.after_cancel -= 1
+            return self.after_cancel < 0
+        return False
+
+
+def test_cancel_keeps_the_gpu_until_gradio_finished_the_take(client, generated):
+    mc = mock_client()
+    stubborn = StubbornGradioJob(after_cancel=40)
+    mc.submit.side_effect = lambda *a, **k: (mc.jobs.append(stubborn), stubborn)[1]
+    with patch.object(gp, "Client", return_value=mc):
+        job_id = client.post("/api/generate", json={"prompt": "x"}).json()["job_id"]
+        for _ in range(200):
+            if mc.submit.called and jobs.get(job_id).state == "running":
+                break
+            threading.Event().wait(0.01)
+        client.post(f"/api/jobs/{job_id}/cancel")
+        threading.Event().wait(0.05)
+        # Still holding the GPU while Gradio finishes the started take.
+        assert jobs.get(job_id).state == "running"
+        assert "finish" in jobs.get(job_id).message.lower()
+        jobs.wait(job_id, 10)
+    assert jobs.get(job_id).state == "cancelled"
+    assert stubborn.after_cancel < 0
+
+
+def test_cancel_drain_gives_up_after_a_timeout(client, generated, monkeypatch):
+    monkeypatch.setattr(rc_gradio, "CANCEL_DRAIN_TIMEOUT", 0.2)
+    mc = mock_client()
+    stubborn = StubbornGradioJob(after_cancel=10**9)
+    mc.submit.side_effect = lambda *a, **k: (mc.jobs.append(stubborn), stubborn)[1]
+    with patch.object(gp, "Client", return_value=mc):
+        job_id = client.post("/api/generate", json={"prompt": "x"}).json()["job_id"]
+        for _ in range(200):
+            if mc.submit.called and jobs.get(job_id).state == "running":
+                break
+            threading.Event().wait(0.01)
+        client.post(f"/api/jobs/{job_id}/cancel")
+        jobs.wait(job_id, 5)
+    assert jobs.get(job_id).state == "cancelled"
+
+
+def test_a_take_that_never_finishes_times_out(client, generated, monkeypatch):
+    monkeypatch.setattr(rc_gradio, "TAKE_TIMEOUT", 0.3)
+    with patch.object(gp, "Client", return_value=mock_client(hang=True)):
+        job_id = client.post("/api/generate", json={"prompt": "x"}).json()["job_id"]
+        jobs.wait(job_id, 10)
+    job = jobs.get(job_id)
+    assert job.state == "error" and "timed out" in job.error

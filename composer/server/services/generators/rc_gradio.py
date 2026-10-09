@@ -33,6 +33,8 @@ from composer.server.services.generators.base import (
 from composer.server.services.generators.common import ProgressReporter, publish_clip, resolve_clip
 
 POLL_SECONDS = 0.5
+TAKE_TIMEOUT = 20 * 60.0          # one take (queue + sampling); Gradio never answering = failure
+CANCEL_DRAIN_TIMEOUT = 5 * 60.0   # after cancel, hold the GPU slot until Gradio finished the take
 # Initial guess for the sampling time estimate (an RTX 4090 does ~0.08 s/step for
 # Foundation-1.2); refined from every finished take.
 DEFAULT_SECONDS_PER_STEP = 0.15
@@ -226,6 +228,14 @@ class RCGradioGenerator:
         return make_result(items, generator=self.id, mode=request.mode, group=group,
                            ignored=request.prepared.get("ignored", []))
 
+    def _drain(self, job, report: ProgressReporter) -> None:
+        """job.cancel() only drops queued work: a take Gradio already started keeps the
+        GPU busy. Wait for it (bounded) so the next GPU job doesn't start on a busy GPU."""
+        deadline = time.monotonic() + CANCEL_DRAIN_TIMEOUT
+        while not job.done() and time.monotonic() < deadline:
+            report(report._last[0] if report._last else 0.0, "Cancelling: waiting for Gradio to finish the current take")
+            time.sleep(self.poll_seconds)
+
     def _run_one(self, params: dict, report: ProgressReporter, i: int, count: int, take: str,
                  expected: float) -> tuple[dict, float | None]:
         report.check_cancel()
@@ -234,10 +244,15 @@ class RCGradioGenerator:
         except gp.GenerationError as e:
             raise GenerationFailed(str(e)) from e
         started = None
+        submitted = time.monotonic()
         while not job.done():
             if report.ctx.cancelled():
                 job.cancel()
+                self._drain(job, report)
                 raise GenerationCancelled("Cancelled")
+            if time.monotonic() - submitted > TAKE_TIMEOUT:
+                job.cancel()
+                raise GenerationFailed(f"Gradio didn't finish the take within {TAKE_TIMEOUT / 60:.0f} min (timed out)")
             try:
                 status = job.status()
             except Exception:
