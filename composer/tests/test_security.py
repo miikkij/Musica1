@@ -69,7 +69,9 @@ def test_project_get_rejects_bad_names(client, secret_files, name):
 @pytest.mark.parametrize("name", ["..%5Cpwned", "..%2Fpwned", "C:%5Cpwned", ".pwned", "nul"])
 def test_project_put_rejects_traversal(client, tmp_generations, tmp_projects, name):
     resp = client.put(f"/api/project/{name}", json={"tracks": []})
-    assert resp.status_code in (400, 404)
+    # 405: an encoded "/" no longer matches the API route and falls through to the
+    # static frontend mount (GET-only) when composer/dist exists. Never 2xx.
+    assert resp.status_code in (400, 404, 405)
     assert not (tmp_projects.parent / "pwned.json").exists()
 
 
