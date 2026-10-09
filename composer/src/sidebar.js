@@ -1,4 +1,5 @@
 import { fetchClips } from './api.js';
+import { DEFAULT_GEN_OPTS, SAMPLERS, sanitizeGenOpts } from './model/genopts.js';
 import { showDialog } from './toast.js';
 import { onServerEvent } from './features/events.js';
 import { initGeneratePanelForm } from './features/generate/panel.js';
@@ -37,25 +38,13 @@ const ALL_TAGS = Object.entries(TAG_DICTIONARY).flatMap(
 );
 
 /** Default sampler options */
-const defaultOpts = {
-  seed: -1,
-  steps: 100,
-  cfg_scale: 7.0,
-  sampler_type: 'dpmpp-3m-sde',
-  sigma_min: 0.03,
-  sigma_max: 500.0,
-  cfg_rescale: 0.0,
-  negative_prompt: '',
-  summaryMode: 'simple',
-  lockKey: true,
-  lockBpm: true,
-};
+const defaultOpts = DEFAULT_GEN_OPTS;
 
-/** Current advanced options (persisted in localStorage) */
+/** Current advanced options (persisted in localStorage; always validated, see model/genopts.js) */
 let advancedOpts = { ...defaultOpts };
 try {
   const saved = localStorage.getItem('composer_gen_opts');
-  if (saved) Object.assign(advancedOpts, JSON.parse(saved));
+  if (saved) advancedOpts = sanitizeGenOpts(JSON.parse(saved));
 } catch { /* ignore */ }
 
 function saveOpts() {
@@ -370,11 +359,11 @@ export function cycleClipSort() {
 
 /** Show the advanced options modal */
 function showOptionsModal() {
-  const S = (id, val) => `
+  const S = (id) => `
     <div class="opt-row">
       <div class="opt-slider-row">
-        <input type="range" id="${id}" min="${id === 'opt-steps' ? 10 : 0}" max="${id === 'opt-steps' ? 500 : id === 'opt-cfg' ? 25 : 1}" step="${id === 'opt-steps' ? 1 : 0.1}" value="${val}">
-        <input type="number" id="${id}-num" value="${val}" step="${id === 'opt-steps' ? 1 : 0.1}" class="opt-num-input">
+        <input type="range" id="${id}" min="${id === 'opt-steps' ? 10 : 0}" max="${id === 'opt-steps' ? 500 : id === 'opt-cfg' ? 25 : 1}" step="${id === 'opt-steps' ? 1 : 0.1}">
+        <input type="number" id="${id}-num" step="${id === 'opt-steps' ? 1 : 0.1}" class="opt-num-input">
       </div>
     </div>`;
 
@@ -384,27 +373,26 @@ function showOptionsModal() {
       <div class="opt-section">
         <div class="opt-section-title">Seed</div>
         <p class="opt-desc">Controls reproducibility. Set to <b>-1</b> for a new random result each time. Use a specific number to get the exact same output again.</p>
-        <input type="number" id="opt-seed" value="${advancedOpts.seed}" class="opt-full-input">
+        <input type="number" id="opt-seed" class="opt-full-input">
       </div>
 
       <div class="opt-section">
         <div class="opt-section-title">Diffusion Steps</div>
         <p class="opt-desc">How many denoising steps the model runs. <b>More steps = better quality but slower.</b> 75-150 is the sweet spot. Below 50 can sound rough.</p>
-        ${S('opt-steps', advancedOpts.steps)}
+        ${S('opt-steps')}
       </div>
 
       <div class="opt-section">
         <div class="opt-section-title">CFG Scale (Classifier-Free Guidance)</div>
         <p class="opt-desc">How closely the model follows your prompt. <b>Higher = more literal</b>, lower = more creative/loose. 5-9 works well. Above 15 can cause artifacts.</p>
-        ${S('opt-cfg', advancedOpts.cfg_scale)}
+        ${S('opt-cfg')}
       </div>
 
       <div class="opt-section">
         <div class="opt-section-title">Sampler Algorithm</div>
         <p class="opt-desc">The diffusion sampling method. <b>dpmpp-3m-sde</b> is the default and works great. Others may produce different textures or converge faster.</p>
         <select id="opt-sampler" class="opt-full-input">
-          ${['dpmpp-2m-sde', 'dpmpp-3m-sde', 'k-heun', 'k-lms', 'k-dpmpp-2s-ancestral', 'k-dpm-2', 'k-dpm-fast']
-            .map(s => `<option value="${s}" ${s === advancedOpts.sampler_type ? 'selected' : ''}>${s}</option>`).join('')}
+          ${SAMPLERS.map(s => `<option value="${s}">${s}</option>`).join('')}
         </select>
       </div>
 
@@ -414,11 +402,11 @@ function showOptionsModal() {
         <div style="display:flex;gap:16px;">
           <label style="flex:1">
             <span class="opt-label-sm">Min</span>
-            <input type="number" id="opt-smin" value="${advancedOpts.sigma_min}" step="0.01" min="0" max="2" class="opt-full-input">
+            <input type="number" id="opt-smin" step="0.01" min="0" max="2" class="opt-full-input">
           </label>
           <label style="flex:1">
             <span class="opt-label-sm">Max</span>
-            <input type="number" id="opt-smax" value="${advancedOpts.sigma_max}" step="0.1" min="0" max="1000" class="opt-full-input">
+            <input type="number" id="opt-smax" step="0.1" min="0" max="1000" class="opt-full-input">
           </label>
         </div>
       </div>
@@ -426,13 +414,13 @@ function showOptionsModal() {
       <div class="opt-section">
         <div class="opt-section-title">CFG Rescale</div>
         <p class="opt-desc">Reduces over-saturation from high CFG values. <b>0 = off</b>, higher values dampen the guidance. Try 0.3-0.5 if your outputs sound harsh at high CFG.</p>
-        ${S('opt-cfgr', advancedOpts.cfg_rescale)}
+        ${S('opt-cfgr')}
       </div>
 
       <div class="opt-section opt-section-full">
         <div class="opt-section-title">Negative Prompt</div>
         <p class="opt-desc">Tags to <b>avoid</b> in the output. For example "noise, distortion" to get cleaner results. Leave empty for default behavior.</p>
-        <textarea id="opt-neg" rows="3" class="opt-full-input" style="resize:vertical">${advancedOpts.negative_prompt}</textarea>
+        <textarea id="opt-neg" rows="3" class="opt-full-input" style="resize:vertical"></textarea>
       </div>
 
     </div>
@@ -440,25 +428,38 @@ function showOptionsModal() {
 
   showDialog('Generation Options', html, [
     { label: 'Reset Defaults', action: () => {
-      const mode = advancedOpts.summaryMode;
-      Object.assign(advancedOpts, defaultOpts);
-      advancedOpts.summaryMode = mode;
+      advancedOpts = { ...defaultOpts, summaryMode: advancedOpts.summaryMode };
       saveOpts();
       updateSummary();
     }},
     { label: 'Apply', primary: true, action: () => {
-      advancedOpts.seed = parseInt(document.getElementById('opt-seed').value) || -1;
-      advancedOpts.steps = parseInt(document.getElementById('opt-steps').value) || 100;
-      advancedOpts.cfg_scale = parseFloat(document.getElementById('opt-cfg').value) || 7.0;
-      advancedOpts.sampler_type = document.getElementById('opt-sampler').value;
-      advancedOpts.sigma_min = parseFloat(document.getElementById('opt-smin').value) || 0.03;
-      advancedOpts.sigma_max = parseFloat(document.getElementById('opt-smax').value) || 500;
-      advancedOpts.cfg_rescale = parseFloat(document.getElementById('opt-cfgr').value) || 0;
-      advancedOpts.negative_prompt = document.getElementById('opt-neg').value.trim();
+      const num = (id) => parseFloat(document.getElementById(id).value);
+      advancedOpts = sanitizeGenOpts({
+        seed: num('opt-seed'),
+        steps: num('opt-steps'),
+        cfg_scale: num('opt-cfg'),
+        sampler_type: document.getElementById('opt-sampler').value,
+        sigma_min: num('opt-smin'),
+        sigma_max: num('opt-smax'),
+        cfg_rescale: num('opt-cfgr'),
+        negative_prompt: document.getElementById('opt-neg').value.trim(),
+      }, advancedOpts);
       saveOpts();
       updateSummary();
     }},
   ]);
+
+  // Values go in as DOM properties, never as HTML.
+  const o = advancedOpts;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+  set('opt-seed', o.seed);
+  set('opt-steps', o.steps); set('opt-steps-num', o.steps);
+  set('opt-cfg', o.cfg_scale); set('opt-cfg-num', o.cfg_scale);
+  set('opt-cfgr', o.cfg_rescale); set('opt-cfgr-num', o.cfg_rescale);
+  set('opt-sampler', o.sampler_type);
+  set('opt-smin', o.sigma_min);
+  set('opt-smax', o.sigma_max);
+  set('opt-neg', o.negative_prompt);
 
   // Sync sliders <-> number inputs
   setTimeout(() => {
@@ -543,12 +544,12 @@ function updateSummary() {
 
   if (mode === 'simple') {
     const parts = [];
-    if (o.steps !== d.steps) parts.push(`Steps: <span class="info-val">${o.steps}</span>`);
-    if (o.cfg_scale !== d.cfg_scale) parts.push(`CFG: <span class="info-val">${o.cfg_scale}</span>`);
-    if (o.sampler_type !== d.sampler_type) parts.push(`<span class="info-val">${o.sampler_type}</span>`);
-    if (o.seed !== d.seed) parts.push(`Seed: <span class="info-val">${o.seed}</span>`);
-    if (o.cfg_rescale !== d.cfg_rescale) parts.push(`Rescale: <span class="info-val">${o.cfg_rescale}</span>`);
-    if (o.sigma_min !== d.sigma_min || o.sigma_max !== d.sigma_max) parts.push(`Sigma: <span class="info-val">${o.sigma_min}–${o.sigma_max}</span>`);
+    if (o.steps !== d.steps) parts.push(`Steps: <span class="info-val">${escHtml(o.steps)}</span>`);
+    if (o.cfg_scale !== d.cfg_scale) parts.push(`CFG: <span class="info-val">${escHtml(o.cfg_scale)}</span>`);
+    if (o.sampler_type !== d.sampler_type) parts.push(`<span class="info-val">${escHtml(o.sampler_type)}</span>`);
+    if (o.seed !== d.seed) parts.push(`Seed: <span class="info-val">${escHtml(o.seed)}</span>`);
+    if (o.cfg_rescale !== d.cfg_rescale) parts.push(`Rescale: <span class="info-val">${escHtml(o.cfg_rescale)}</span>`);
+    if (o.sigma_min !== d.sigma_min || o.sigma_max !== d.sigma_max) parts.push(`Sigma: <span class="info-val">${escHtml(o.sigma_min)}–${escHtml(o.sigma_max)}</span>`);
     if (o.negative_prompt) {
       const neg = o.negative_prompt.length > 30 ? o.negative_prompt.substring(0, 30) + '...' : o.negative_prompt;
       parts.push(`Neg: <span class="info-val">${escHtml(neg)}</span>`);
@@ -582,12 +583,12 @@ function updateSummary() {
         <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
       </div>
       <div class="info-grid">
-        <span>Steps: <span class="info-val ${cls('steps', o.steps)}">${o.steps}</span></span>
-        <span>CFG: <span class="info-val ${cls('cfg_scale', o.cfg_scale)}">${o.cfg_scale}</span></span>
-        <span>Sampler: <span class="info-val ${cls('sampler_type', o.sampler_type)}">${o.sampler_type}</span></span>
-        <span>Seed: <span class="info-val ${cls('seed', o.seed)}">${seedStr}</span></span>
-        <span>Sigma: <span class="info-val ${cls('sigma', null)}">${o.sigma_min}–${o.sigma_max}</span></span>
-        <span>Rescale: <span class="info-val ${cls('cfg_rescale', o.cfg_rescale)}">${o.cfg_rescale}</span></span>
+        <span>Steps: <span class="info-val ${cls('steps', o.steps)}">${escHtml(o.steps)}</span></span>
+        <span>CFG: <span class="info-val ${cls('cfg_scale', o.cfg_scale)}">${escHtml(o.cfg_scale)}</span></span>
+        <span>Sampler: <span class="info-val ${cls('sampler_type', o.sampler_type)}">${escHtml(o.sampler_type)}</span></span>
+        <span>Seed: <span class="info-val ${cls('seed', o.seed)}">${escHtml(seedStr)}</span></span>
+        <span>Sigma: <span class="info-val ${cls('sigma', null)}">${escHtml(o.sigma_min)}–${escHtml(o.sigma_max)}</span></span>
+        <span>Rescale: <span class="info-val ${cls('cfg_rescale', o.cfg_rescale)}">${escHtml(o.cfg_rescale)}</span></span>
         <span class="info-neg">Neg: <span class="info-val ${cls('negative_prompt', o.negative_prompt)}">${negStr}</span></span>
       </div>`;
   }
@@ -605,17 +606,26 @@ function updateSummary() {
 
 // ── Cross-Module API ────────────────────────────────────────────────────────
 
-/** Get current generation options (shallow copy, excludes lockKey/lockBpm/summaryMode) */
+/** Get current generation options (shallow copy, without the summary view mode) */
 export function getGenOpts() {
-  const { lockKey, lockBpm, summaryMode, ...opts } = advancedOpts;
+  const { summaryMode, ...opts } = advancedOpts;
   return { ...opts };
 }
 
-/** Set generation options from external source (project load, autosave restore) */
+/**
+ * Set generation options from an external source (project load, autosave restore).
+ * Untrusted: every value is validated; invalid ones keep the current value.
+ */
 export function setGenOpts(opts) {
   if (!opts || typeof opts !== 'object') return;
-  const { lockKey, lockBpm, ...safeOpts } = opts;
-  Object.assign(advancedOpts, safeOpts);
+  advancedOpts = sanitizeGenOpts(opts, advancedOpts);
+  saveOpts();
+  updateSummary();
+}
+
+/** Back to the default generation options (New Project). Keeps the summary view mode. */
+export function resetGenOpts() {
+  advancedOpts = { ...defaultOpts, summaryMode: advancedOpts.summaryMode };
   saveOpts();
   updateSummary();
 }
