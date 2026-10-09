@@ -1,6 +1,7 @@
 /**
  * Clip library: GET /api/clips rendered as draggable rows with short display names,
- * variation groups from this browser's generation history, sorting and live updates.
+ * search + filter chips (model/libraryfilter.js), variation groups from this browser's
+ * generation history, sorting and live updates.
  *
  * Row decorations (BPM/key badges) are added by features/audio-tools.js through
  * setClipRowDecorator(). Server/file text only ever goes in via textContent / title.
@@ -10,24 +11,38 @@ import { onServerEvent } from '../events.js';
 import { getVariationGroups, onHistoryChange, generationMeta } from '../generate/state.js';
 import { toggleAudition, isAuditioning } from '../generate/audition.js';
 import { displayName, fullName } from '../../model/clipname.js';
-import { formatBpm, shortKey } from '../../model/musickey.js';
+import { formatBpm, shortKey, projectKey } from '../../model/musickey.js';
+import {
+  FOLDER_CHIPS, DEFAULT_FILTER, filterClips, isFiltering, parseLibraryFilter,
+} from '../../model/libraryfilter.js';
+import { doc } from '../../store.js';
 import { clipPayload, attachClipDrag } from './drag.js';
 
 const SORT_KEY = 'composer_clip_sort';
+const FILTER_KEY = 'composer_library_filter';
 const SORT_LABELS = { newest: 'Newest', oldest: 'Oldest', alpha: 'A–Z' };
 
 let sortMode = 'newest';
 try { sortMode = SORT_LABELS[localStorage.getItem(SORT_KEY)] ? localStorage.getItem(SORT_KEY) : 'newest'; } catch { /* default */ }
 
+/** Search text + chips (persisted per browser). */
+let filter = { ...DEFAULT_FILTER };
+try { filter = parseLibraryFilter(localStorage.getItem(FILTER_KEY)); } catch { /* defaults */ }
+
 /** Last fetched clips (GET /api/clips items), for re-rendering without a fetch. */
 let lastClips = [];
 let loaded = false;
 let rowDecorator = null;
+let projectState = null;
 const els = {};
 
 function el(id) {
   if (!els[id]) els[id] = document.getElementById(id);
   return els[id];
+}
+
+function saveFilter() {
+  try { localStorage.setItem(FILTER_KEY, JSON.stringify(filter)); } catch { /* storage blocked */ }
 }
 
 // ── Lookups for other sidebar features ──────────────────────────────────────
@@ -99,6 +114,85 @@ export function cycleClipSort() {
   renderClipList();
 }
 
+// ── Search + filter chips ───────────────────────────────────────────────────
+
+function filterContext() {
+  return {
+    projectBpm: doc.bpm,
+    projectKey: projectState ? projectKey(projectState.keyNote, projectState.keyScale) : null,
+    nameOf: (clip) => clipDisplayName(clip.filename),
+    promptOf: (clip) => generationMeta(clip.filename)?.prompt || '',
+  };
+}
+
+function chip(id, label, pressed, { title = '', disabled = false } = {}) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'lib-chip';
+  b.dataset.chip = id;
+  b.textContent = label;
+  b.setAttribute('aria-pressed', String(pressed));
+  b.disabled = disabled;
+  if (title) b.title = title;
+  return b;
+}
+
+/** (Re)build the chip row from the filter state; "Fits key" needs a project key. */
+function renderChips() {
+  const box = el('clip-chips');
+  if (!box) return;
+  const ctx = filterContext();
+  const folders = FOLDER_CHIPS.map((c) => chip(`folder:${c.id}`, c.label, filter.folder === c.id,
+    { title: c.id === 'all' ? 'Show every folder' : `Show only ${c.label} clips` }));
+  const tempo = chip('tempo', 'Fits tempo', filter.fitsTempo, {
+    title: `Analysed tempo within ±0.5 BPM of ${formatBpm(ctx.projectBpm)} BPM (or half/double time)`,
+  });
+  const hasKey = !!ctx.projectKey;
+  const key = chip('key', 'Fits key', filter.fitsKey && hasKey, {
+    title: hasKey ? `Key shares the pitch set of ${shortKey(ctx.projectKey)} (same or relative key)` : 'Set a project key first',
+    disabled: !hasKey,
+  });
+  const sep = document.createElement('span');
+  sep.className = 'lib-chip-sep';
+  // Keep keyboard focus on the chip that was just toggled.
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.chip : null;
+  box.replaceChildren(...folders, sep, tempo, key);
+  if (focused) box.querySelector(`[data-chip="${focused}"]`)?.focus();
+}
+
+function onChipClick(e) {
+  const b = e.target.closest('.lib-chip');
+  if (!b || b.disabled) return;
+  const id = b.dataset.chip;
+  if (id.startsWith('folder:')) filter.folder = id.slice('folder:'.length);
+  else if (id === 'tempo') filter.fitsTempo = !filter.fitsTempo;
+  else if (id === 'key') filter.fitsKey = !filter.fitsKey;
+  saveFilter();
+  renderClipList();
+}
+
+function setQuery(q) {
+  filter.query = q;
+  saveFilter();
+  renderClipList();
+}
+
+/** Back to all clips (the empty-result hint's button). */
+export function clearLibraryFilter() {
+  filter = { ...DEFAULT_FILTER };
+  const search = el('clip-search');
+  if (search) search.value = '';
+  saveFilter();
+  renderClipList();
+}
+
+function updateCount(shown, total, filtering) {
+  const box = el('clip-count');
+  if (!box) return;
+  box.textContent = filtering ? `${shown} / ${total}` : `${total} clip${total === 1 ? '' : 's'}`;
+  box.classList.toggle('filtering', filtering);
+}
+
 // ── Rows ────────────────────────────────────────────────────────────────────
 
 /** One draggable, focusable library row. */
@@ -128,8 +222,7 @@ function clipRow(clip, prefix = '') {
   body.append(name, meta);
   li.append(body);
 
-  const payload = clipPayload(clip);
-  li.dataset.clip = JSON.stringify(payload);
+  li.dataset.clip = JSON.stringify(clipPayload(clip));
   attachClipDrag(li, () => clipPayload(clip));
 
   if (rowDecorator) {
@@ -178,17 +271,32 @@ function message(text, kind = '') {
   return li;
 }
 
-/** Render the current clips (after fetch, sort, history or decorator changes). */
+/** Render the current clips (after fetch, sort, filter, history or decorator changes). */
 export function renderClipList() {
+  renderChips();
   const list = el('clip-list');
   if (!list || !loaded) return;
+  const ctx = filterContext();
+  const filtering = isFiltering(filter, ctx);
+  const visible = filtering ? filterClips(lastClips, filter, ctx) : lastClips;
+  updateCount(visible.length, lastClips.length, filtering);
   list.replaceChildren();
   if (!lastClips.length) {
     list.append(message('No clips found.'));
     return;
   }
-  const grouped = renderVariationGroups(list, lastClips);
-  for (const clip of sortClips(lastClips)) {
+  if (!visible.length) {
+    const li = message('No clips match the search or filters. ');
+    const clear = document.createElement('button');
+    clear.className = 'btn-sm lib-clear-filters';
+    clear.textContent = 'Clear filters';
+    clear.addEventListener('click', clearLibraryFilter);
+    li.append(clear);
+    list.append(li);
+    return;
+  }
+  const grouped = renderVariationGroups(list, visible);
+  for (const clip of sortClips(visible)) {
     if (!grouped.has(clip.filename)) list.appendChild(clipRow(clip));
   }
 }
@@ -235,8 +343,34 @@ export function setClipRowDecorator(fn) {
   renderClipList();
 }
 
-/** Wire the library header (sort label) and history-driven re-renders. */
-export function initLibrary() {
+/**
+ * Wire the library header (sort label, search, chips) and history-driven re-renders.
+ * @param {{projectState?: {keyNote: string, keyScale: string}}} opts  project key for "Fits key"
+ */
+export function initLibrary(opts = {}) {
+  projectState = opts.projectState || null;
   updateSortLabel();
+  const search = el('clip-search');
+  if (search) {
+    search.value = filter.query;
+    let timer = null;
+    search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setQuery(search.value), 120);
+    });
+    search.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      clearTimeout(timer);
+      if (search.value) {
+        search.value = '';
+        setQuery('');
+      } else {
+        search.blur();
+      }
+    });
+  }
+  el('clip-chips')?.addEventListener('click', onChipClick);
+  renderChips();
   onHistoryChange(() => renderClipList());
 }

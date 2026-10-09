@@ -4,6 +4,7 @@
   --bg-mid: #16213e;
   --bg-track: #1e1e3a;
   --text: #e0e0e0;
+  --text-muted: #a3a8b8;     /* secondary text: >= 4.5:1 on --bg-mid / --bg-track */
   --accent: #e94560;
   --accent2: #533483;
   --accent3: #0f3460;
@@ -338,14 +339,93 @@ select:focus {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--accent);
-  margin-bottom: 8px;
+  margin: 0;
 }
 
-#btn-refresh-clips {
+.lib-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.lib-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lib-search input {
   width: 100%;
-  margin-bottom: 8px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+
+.lib-search input:focus {
+  border-color: var(--accent);
+}
+
+.lib-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 6px 0 4px;
+}
+
+.lib-chip {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1px 7px;
   font-size: 11px;
-  padding: 4px;
+  line-height: 1.5;
+}
+
+.lib-chip:hover {
+  background: var(--accent3);
+  color: var(--text);
+}
+
+.lib-chip[aria-pressed="true"] {
+  background: var(--accent2);
+  border-color: var(--accent2);
+  color: #fff;
+}
+
+.lib-chip:disabled,
+.lib-chip:disabled:hover {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lib-chip-sep {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.lib-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-count.filtering {
+  color: var(--text);
+}
+
+.lib-clear-filters {
+  margin-top: 4px;
 }
 
 #clip-list {
