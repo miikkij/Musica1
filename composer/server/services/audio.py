@@ -80,8 +80,55 @@ def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray]:
     return cache
 
 
+# Automatic fade at every clip start/end unless an explicit fade is longer (model/fades.js DECLICK).
+DECLICK_SECONDS = 0.005
+
+
+def effective_fades(fade_in: float, fade_out: float, length: float, declick: float = DECLICK_SECONDS) -> tuple[float, float]:
+    """Fade lengths applied to a clip ``length`` s long: at least ``declick`` each, scaled down
+    proportionally when they would overlap (model/fades.js ``effectiveFades``)."""
+    if not length > 0:
+        return 0.0, 0.0
+    fi = max(fade_in if fade_in > 0 else 0.0, declick)
+    fo = max(fade_out if fade_out > 0 else 0.0, declick)
+    if fi + fo > length:
+        k = length / (fi + fo)
+        fi, fo = fi * k, fo * k
+    return fi, fo
+
+
+def fade_gain(tau: np.ndarray, fade_in: float, fade_out: float, length: float) -> np.ndarray:
+    """Equal-power envelope at clip times ``tau`` for effective fades (model/fades.js ``fadeGainAt``):
+    sin(pi/2 * tau/fade_in) * sin(pi/2 * (length - tau)/fade_out), each factor 1 outside its fade."""
+    tau = np.asarray(tau, dtype=np.float64)
+    g = np.ones_like(tau)
+    if fade_in > 0:
+        g *= np.where(tau < fade_in, np.sin(np.clip(tau / fade_in, 0, 1) * np.pi / 2), 1.0)
+    if fade_out > 0:
+        g *= np.where(tau > length - fade_out, np.sin(np.clip((length - tau) / fade_out, 0, 1) * np.pi / 2), 1.0)
+    return g
+
+
+def _apply_fades(samples: np.ndarray, clip: dict, sr: int, owned: bool = False) -> np.ndarray:
+    """Multiply the clip's fade envelope (explicit fades + de-click ramps) into the samples,
+    copying first unless ``owned`` (never write into the cached decoded source). Only the
+    fade regions are touched; the envelope spans the clip's whole loop length."""
+    n = len(samples)
+    length = n / sr
+    fi, fo = effective_fades(_num(clip.get("fadeIn"), 0.0), _num(clip.get("fadeOut"), 0.0), length)
+    out = samples if owned else np.array(samples, dtype=np.float32, copy=True)
+    a = min(n, int(np.ceil(fi * sr)))
+    b = max(a, n - int(np.ceil(fo * sr)) - 1)
+    for lo, hi in ((0, a), (b, n)):
+        if hi > lo:
+            tau = np.arange(lo, hi, dtype=np.float64) / sr
+            out[lo:hi] *= fade_gain(tau, fi, fo, length).astype(np.float32)[:, None]
+    return out
+
+
 def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
-    """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed).
+    """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed),
+    with the clip's fade envelope applied (``fadeIn``/``fadeOut`` + de-click, see ``fade_gain``).
 
     ``phase`` (seconds, optional) starts the first pass that far into the segment, so the
     sample at clip time t is segment[(phase + t) mod duration] (model/clipedit.js
@@ -99,8 +146,8 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
     phase = int(round(max(0.0, _num(clip.get("phase"), 0.0)) * sr)) % len(seg)
     reps = -(-(phase + total) // len(seg))  # ceil
     if reps > 1:
-        return np.tile(seg, (reps, 1))[phase:phase + total]
-    return seg[phase:phase + total]
+        return _apply_fades(np.tile(seg, (reps, 1))[phase:phase + total], clip, sr, owned=True)
+    return _apply_fades(seg[phase:phase + total], clip, sr)
 
 
 def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
@@ -174,7 +221,7 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
         channel_counts = {x.shape[1] for _, x in placed}
         stereo_active = None
         if len(placed) == 1:
-            buf = placed[0][1]  # read-only view of the decoded source; never mutated below
+            buf = placed[0][1]  # a fresh array from _clip_samples (fades applied)
         elif len(channel_counts) == 1:
             buf = np.zeros((t_end - t_start, channel_counts.pop()), dtype=np.float32)
             for start, samples in placed:

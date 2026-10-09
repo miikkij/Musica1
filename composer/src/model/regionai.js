@@ -26,6 +26,8 @@ function clipSpec(clip, { keepMute = false } = {}) {
     duration: clip.duration,
     loopCount: clip.loopCount || 1,
     ...(clip.phase > 0 ? { phase: clip.phase } : {}),
+    ...(clip.fadeIn > 0 ? { fadeIn: clip.fadeIn } : {}),
+    ...(clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
     ...(keepMute && clip.mute ? { mute: true } : {}),
   };
 }

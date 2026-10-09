@@ -12,6 +12,7 @@ import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
+import { envelopeEvents } from '../model/fades.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
   structureSignature as transportSignature } from '../model/transport.js';
 import { barDuration } from '../model/timebase.js';
@@ -97,6 +98,22 @@ function scheduleClick(when, accent) {
   trackNode(osc, when + 0.06);
 }
 
+/**
+ * Schedule a clip's fade envelope (model/fades.js) for one pass on its gain param, so
+ * fades and de-click ramps sound exactly like the export.
+ */
+function scheduleEnvelope(param, events, ctxOf) {
+  for (const ev of events) {
+    try {
+      if (ev.type === 'set') param.setValueAtTime(ev.value, ctxOf(ev.time));
+      else param.setValueCurveAtTime(ev.values, Math.max(audioCtx.currentTime, ctxOf(ev.time)), ev.duration);
+    } catch (err) {
+      // Overlap after a late window: fall back to the curve's end value.
+      if (ev.type === 'curve') param.setValueAtTime(ev.values[ev.values.length - 1], ctxOf(ev.time + ev.duration));
+    }
+  }
+}
+
 function scheduleWindow(w) {
   const ctxOf = (t) => w.ctx0 + (t - w.t0);
 
@@ -117,6 +134,7 @@ function scheduleWindow(w) {
         const src = audioCtx.createBufferSource();
         src.buffer = clip.buffer;
         const clipGain = audioCtx.createGain();
+        scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length), ctxOf);
         src.connect(clipGain);
         clipGain.connect(input);
         const when = Math.max(audioCtx.currentTime, ctxOf(pass.time));

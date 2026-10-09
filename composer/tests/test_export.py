@@ -7,10 +7,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from composer.server.services.audio import mix_down
+from composer.server.services.audio import DECLICK_SECONDS, fade_gain, mix_down
 from composer.tests.conftest import create_test_wav
 
 SR = 44100
+# First sample index past the automatic 5 ms de-click fade at a clip start (model/fades.js).
+POST_DECLICK = 300
 
 
 def write_wav(path, data, sr=SR):
@@ -117,8 +119,8 @@ def test_master_track_and_automation_multiply(tmp_generations):
         [{"filename": "dc.wav", "startTime": 0}], volume=0.8,
         automation=[{"time": 0.0, "value": 1.0}, {"time": 1.0, "value": 0.0}])]}
     mix = mix_down(project, tmp_generations).audio
-    # t=0: 0.5 * 0.5 * 0.8 * 1.0
-    assert mix[0, 0] == pytest.approx(0.2, abs=1e-4)
+    # t=10 ms (past the 5 ms de-click ramp): 0.5 * 0.5 * 0.8 * automation 0.99
+    assert mix[SR // 100, 0] == pytest.approx(0.2 * 0.99, abs=1e-4)
     # t=0.5: automation 0.5 → 0.1
     assert mix[SR // 2, 0] == pytest.approx(0.1, abs=1e-3)
     # after the last point the value holds (0)
@@ -130,13 +132,13 @@ def test_automation_holds_first_value_before_first_point(tmp_generations):
     project = {"tracks": [track([{"filename": "dc.wav", "startTime": 0}],
                                 automation={"points": [{"time": 1.0, "value": 0.5}, {"time": 2.0, "value": 1.0}]})]}
     mix = mix_down(project, tmp_generations).audio
-    assert mix[100, 0] == pytest.approx(0.25, abs=1e-4)
+    assert mix[POST_DECLICK, 0] == pytest.approx(0.25, abs=1e-4)
 
 
 def test_no_automation_means_unity(tmp_generations):
     write_wav(tmp_generations / "dc.wav", dc(1.0, 0.5, channels=2))
     mix = mix_down({"tracks": [track([{"filename": "dc.wav", "startTime": 0}], automation=[])]}, tmp_generations).audio
-    assert mix[0, 0] == pytest.approx(0.5, abs=1e-5)
+    assert mix[POST_DECLICK, 0] == pytest.approx(0.5, abs=1e-5)
 
 
 def test_mute_and_solo(tmp_generations):
@@ -144,9 +146,10 @@ def test_mute_and_solo(tmp_generations):
     write_wav(tmp_generations / "b.wav", dc(1.0, 0.5, channels=2))
     a = track([{"filename": "a.wav", "startTime": 0}], id="a")
     b = track([{"filename": "b.wav", "startTime": 0}], id="b")
-    assert mix_down({"tracks": [a, {**b, "mute": True}]}, tmp_generations).audio[0, 0] == pytest.approx(0.25)
-    assert mix_down({"tracks": [a, {**b, "muted": True}]}, tmp_generations).audio[0, 0] == pytest.approx(0.25)
-    assert mix_down({"tracks": [a, {**b, "solo": True}]}, tmp_generations).audio[0, 0] == pytest.approx(0.5)
+    i = POST_DECLICK
+    assert mix_down({"tracks": [a, {**b, "mute": True}]}, tmp_generations).audio[i, 0] == pytest.approx(0.25)
+    assert mix_down({"tracks": [a, {**b, "muted": True}]}, tmp_generations).audio[i, 0] == pytest.approx(0.25)
+    assert mix_down({"tracks": [a, {**b, "solo": True}]}, tmp_generations).audio[i, 0] == pytest.approx(0.5)
 
 
 # ── Pan (StereoPannerNode equal-power law) ──────────────────────────────────
@@ -155,6 +158,7 @@ def test_mute_and_solo(tmp_generations):
 def test_pan_mono_source(tmp_generations, pan):
     write_wav(tmp_generations / "m.wav", dc(0.5, 0.8))
     mix = mix_down({"tracks": [track([{"filename": "m.wav", "startTime": 0}], pan=pan)]}, tmp_generations).audio
+    mix = mix[POST_DECLICK:]
     x = (pan + 1) / 2
     assert mix[0, 0] == pytest.approx(0.8 * np.cos(x * np.pi / 2), abs=1e-4)
     assert mix[0, 1] == pytest.approx(0.8 * np.sin(x * np.pi / 2), abs=1e-4)
@@ -166,11 +170,12 @@ def test_pan_stereo_source(tmp_generations):
     lr = np.stack([dc(0.5, 0.4), dc(0.5, 0.2)], axis=1)
     write_wav(tmp_generations / "s.wav", lr)
     clip = [{"filename": "s.wav", "startTime": 0}]
-    center = mix_down({"tracks": [track(clip, pan=0)]}, tmp_generations).audio[0]
+    i = POST_DECLICK
+    center = mix_down({"tracks": [track(clip, pan=0)]}, tmp_generations).audio[i]
     assert center == pytest.approx([0.4, 0.2], abs=1e-4)
-    hard_left = mix_down({"tracks": [track(clip, pan=-1)]}, tmp_generations).audio[0]
+    hard_left = mix_down({"tracks": [track(clip, pan=-1)]}, tmp_generations).audio[i]
     assert hard_left == pytest.approx([0.6, 0.0], abs=1e-4)
-    right = mix_down({"tracks": [track(clip, pan=0.5)]}, tmp_generations).audio[0]
+    right = mix_down({"tracks": [track(clip, pan=0.5)]}, tmp_generations).audio[i]
     g = np.pi / 4  # pan 0.5 → x = 0.5
     assert right == pytest.approx([0.4 * np.cos(g), 0.2 + 0.4 * np.sin(g)], abs=1e-4)
 
@@ -180,7 +185,7 @@ def test_mono_clip_upmixed_when_track_has_stereo(tmp_generations):
     write_wav(tmp_generations / "s.wav", dc(0.5, 0.1, channels=2))
     mix = mix_down({"tracks": [track([{"filename": "m.wav", "startTime": 0},
                                       {"filename": "s.wav", "startTime": 0}])]}, tmp_generations).audio
-    assert mix[0] == pytest.approx([0.4, 0.4], abs=1e-4)
+    assert mix[POST_DECLICK] == pytest.approx([0.4, 0.4], abs=1e-4)
 
 
 def test_mono_clip_not_overlapping_stereo_keeps_the_mono_pan_law(tmp_generations):
@@ -216,10 +221,11 @@ def test_offset_duration_and_fractional_loops(tmp_generations):
     mix = mix_down({"tracks": [track([clip], pan=-1)]}, tmp_generations).audio[:, 0]  # hard-left: mono gain 1
     assert len(mix) == int(1.0 * SR + 1.25 * SR)
     assert not mix[: SR].any()
-    assert mix[SR] == pytest.approx(0.25, abs=1e-3)            # starts at offset
+    assert mix[SR] == 0                                        # de-click ramp starts at 0
+    assert mix[SR + POST_DECLICK] == pytest.approx(0.25 + POST_DECLICK / SR, abs=1e-3)  # starts at offset
     assert mix[SR + SR // 2 - 1] == pytest.approx(0.75, abs=1e-3)
     assert mix[SR + SR // 2] == pytest.approx(0.25, abs=1e-3)  # loops back
-    assert mix[-1] == pytest.approx(0.5, abs=1e-3)             # half of 3rd loop
+    assert mix[-POST_DECLICK] == pytest.approx(0.5 - POST_DECLICK / SR, abs=1e-3)  # half of 3rd loop
 
 
 def test_resamples_other_rates(tmp_generations):
@@ -293,6 +299,7 @@ def test_hot_mix_is_limited_to_minus_1_dbfs_not_clipped(client, tmp_generations)
     assert np.max(np.abs(data)) <= 10 ** (-1 / 20) + 2e-3
     # Gain reduction keeps the waveform shape; hard clipping at 1.0 would flatten the tops.
     ref = sine(1.0, amp=1.8)[:, 0]
+    ref = ref * fade_gain(np.arange(len(ref)) / SR, DECLICK_SECONDS, DECLICK_SECONDS, len(ref) / SR)  # de-click ramps
     corr = np.corrcoef(data[:, 0], ref)[0, 1]
     assert corr > 0.999, corr
     warning = resp.headers["X-Musica1-Warning"]
@@ -330,4 +337,4 @@ def test_muted_clip_is_not_exported(tmp_generations):
     write_wav(tmp_generations / "b.wav", dc(0.5, 0.2, channels=2))
     clips = [{"filename": "a.wav", "startTime": 0, "mute": True}, {"filename": "b.wav", "startTime": 0}]
     mix = mix_down({"tracks": [track(clips)]}, tmp_generations).audio
-    assert mix[0] == pytest.approx([0.2, 0.2], abs=1e-4)
+    assert mix[POST_DECLICK] == pytest.approx([0.2, 0.2], abs=1e-4)

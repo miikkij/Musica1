@@ -248,6 +248,8 @@ async function placeStems(clipId, result) {
       duration: src.duration,
       loopCount: src.loopCount,
       phase: src.phase || 0,
+      fadeIn: src.fadeIn || 0,
+      fadeOut: src.fadeOut || 0,
       meta: {
         ...(bpm ? { bpm } : {}),
         ...(key && stem.name !== 'drums' ? { key, keyConfidence } : {}),

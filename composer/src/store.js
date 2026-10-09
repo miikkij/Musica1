@@ -17,12 +17,13 @@ import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
 import { clipEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
 import { splitClipFields } from './model/clipedit.js';
+import { AI_SEAM_FADE } from './model/fades.js';
 import { newId } from './model/ids.js';
 import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
 
 // Document model (project format v2, see model/project.js):
 //   track: { id, name, color, volume, pan, mute, solo, automation: [{time, value}], automationVisible, extra, clips[] }
-//   clip:  { id, filename, startTime, offset, duration, loopCount, meta, extra }
+//   clip:  { id, filename, startTime, offset, duration, loopCount, phase, fadeIn, fadeOut, mute, meta, extra }
 // Runtime-only clip fields (never saved): trackId, buffer, missing.
 export const doc = {
   bpm: 120,
@@ -325,6 +326,7 @@ export class StaleDocumentError extends Error {
 export async function placeGeneratedClip({
   trackId = null, newTrackName = null, filename, startTime, offset = 0, duration = null,
   meta = {}, muteClipId = null, label = 'AI clip', expectGeneration = null,
+  fadeIn = AI_SEAM_FADE, fadeOut = AI_SEAM_FADE,
 }) {
   const checkStale = () => {
     if (expectGeneration !== null && expectGeneration !== generation) {
@@ -347,6 +349,8 @@ export async function placeGeneratedClip({
     offset: off,
     duration: duration > 0 ? Math.min(duration, available) : available,
     loopCount: 1,
+    fadeIn, // soft seams against the material around a regenerated region
+    fadeOut,
     meta: { ...meta },
     extra: {},
     buffer,
@@ -426,6 +430,15 @@ export function setClipMute(clipId, mute) {
   if (!clip) return;
   clip.mute = !!mute;
   commit(mute ? 'Mute clip' : 'Unmute clip');
+}
+
+/** Set a clip's fade-in and/or fade-out (seconds, ≥ 0). One undo entry. */
+export function setClipFades(clipId, { fadeIn, fadeOut }, label = 'Clip fade') {
+  const clip = findClip(clipId);
+  if (!clip) return;
+  if (fadeIn !== undefined) clip.fadeIn = Math.max(0, fadeIn);
+  if (fadeOut !== undefined) clip.fadeOut = Math.max(0, fadeOut);
+  commit(label);
 }
 
 export function setClipLoopCount(clipId, loopCount, label = 'Loop clip') {

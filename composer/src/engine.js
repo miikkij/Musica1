@@ -10,13 +10,14 @@ import {
 } from './model/timebase.js';
 import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
 import { trimStartFields } from './model/clipedit.js';
+import { effectiveFades, fadeGainAt } from './model/fades.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
 import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
-  removeTrack, setTrackPan, setTrackVolume, setLoopRegion,
+  removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -35,6 +36,8 @@ let selectRegion = null; // { start, end }
 let selectedAutomationPoint = null; // { trackId, pointIndex } or null
 let hoveredAutomationPoint = null;  // { trackId, pointIndex } or null
 let hoveredEdge = null;             // { clipId, edge: 'start' | 'end' } under the pointer (Move mode)
+let hoveredClipId = null;           // clip under the pointer in Move mode (shows its fade handles)
+let hoveredFade = null;             // { clipId, which: 'in' | 'out' } fade handle under the pointer
 let onSelectCallback = null;
 let onChangeCallback = null;
 let clipDecorator = null; // features can draw extras (badges) on top of each clip
@@ -241,6 +244,41 @@ function clipEdgeAt(clip, x) {
   const zone = Math.min(RESIZE_HANDLE_WIDTH, (x2 - x1) / 3);
   if (x >= x2 - zone && x <= x2) return 'end';
   if (x >= x1 && x <= x1 + zone) return 'start';
+  return null;
+}
+
+const FADE_HANDLE_GRAB = 6;   // px around a fade handle
+const FADE_HANDLE_BAND = 12;  // px from the clip top where fade handles are grabbed
+
+/** Screen y of the top of track `index`'s clips. */
+function clipTopY(index) {
+  return RULER_HEIGHT + trackYOffset(index) + CLIP_PADDING - scrollY;
+}
+
+/** Fade handle positions (x) of a clip: at the explicit fade lengths from each end. */
+function fadeHandleXs(clip) {
+  const len = clipEnd(clip) - clip.startTime;
+  const { fadeIn, fadeOut } = effectiveFades(clip.fadeIn, clip.fadeOut, len, 0);
+  return { in: timeToX(clip.startTime + fadeIn), out: timeToX(clipEnd(clip) - fadeOut) };
+}
+
+/** Fade handle ('in' | 'out') of the clip under (x, y), or null. Handles sit on the clip's top corners. */
+function fadeHandleAt(x, y) {
+  const { track, index, inAutomationLane } = trackAtY(y);
+  if (!track || inAutomationLane) return null;
+  const top = clipTopY(index);
+  if (y < top - 2 || y > top + FADE_HANDLE_BAND) return null;
+  for (const clip of track.clips) {
+    if (clip.missing) continue;
+    const x1 = timeToX(clip.startTime);
+    const x2 = timeToX(clipEnd(clip));
+    if (x < x1 - FADE_HANDLE_GRAB || x > x2 + FADE_HANDLE_GRAB) continue;
+    const h = fadeHandleXs(clip);
+    const dIn = Math.abs(x - h.in);
+    const dOut = Math.abs(x - h.out);
+    if (dIn <= FADE_HANDLE_GRAB && dIn <= dOut) return { clip, which: 'in' };
+    if (dOut <= FADE_HANDLE_GRAB) return { clip, which: 'out' };
+  }
   return null;
 }
 
@@ -631,6 +669,7 @@ function drawClip(clip, track, trackY) {
   }
   ctx.restore();
 
+  drawFades(clip, x1, x2, clipY, clipH, isSelected);
   drawEdgeHandles(clip, x1, x2, clipY, clipH, isSelected);
 
   if (clipW > 40) {
@@ -648,6 +687,65 @@ function drawClip(clip, track, trackY) {
   if (clipDecorator) {
     ctx.save();
     try { clipDecorator(ctx, clip, { x: x1, y: clipY, w: clipW, h: clipH }); } finally { ctx.restore(); }
+  }
+}
+
+/**
+ * Fade curves (equal-power, model/fades.js) shaded over the waveform, plus the corner
+ * handles in Move mode for the hovered or selected clip.
+ */
+function drawFades(clip, x1, x2, y, h, isSelected) {
+  const len = clipEnd(clip) - clip.startTime;
+  const env = { ...effectiveFades(clip.fadeIn, clip.fadeOut, len, 0), length: len };
+  const drawCurve = (fromT, toT) => {
+    const xa = timeToX(clip.startTime + fromT);
+    const xb = timeToX(clip.startTime + toT);
+    const steps = Math.max(2, Math.min(64, Math.ceil(xb - xa)));
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const tau = fromT + ((toT - fromT) * i) / steps;
+      pts.push([timeToX(clip.startTime + tau), y + h * (1 - fadeGainAt(tau, env))]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], y);
+    for (const [px, py] of pts) ctx.lineTo(px, py);
+    ctx.lineTo(pts[pts.length - 1][0], y);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fill();
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.strokeStyle = 'rgba(255, 210, 127, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x1, y, x2 - x1, h);
+  ctx.clip();
+  if (env.fadeIn > 0) drawCurve(0, env.fadeIn);
+  if (env.fadeOut > 0) drawCurve(len - env.fadeOut, len);
+  ctx.restore();
+
+  const dragging = dragState?.type === 'fade' && dragState.clip === clip;
+  if (mode !== 'move' || !(isSelected || hoveredClipId === clip.id || dragging)) return;
+  const hx = fadeHandleXs(clip);
+  for (const which of ['in', 'out']) {
+    const lit = (hoveredFade?.clipId === clip.id && hoveredFade.which === which) || (dragging && dragState.which === which);
+    const cx = Math.max(x1 + 3, Math.min(x2 - 3, hx[which]));
+    ctx.fillStyle = lit ? '#ffd27f' : 'rgba(255, 210, 127, 0.7)';
+    ctx.strokeStyle = '#0d1b2a';
+    ctx.lineWidth = 1;
+    ctx.fillRect(cx - 3.5, y, 7, 7);
+    ctx.strokeRect(cx - 3.5, y, 7, 7);
+  }
+  if (dragging) {
+    const v = dragState.which === 'in' ? (clip.fadeIn || 0) : (clip.fadeOut || 0);
+    ctx.fillStyle = '#ffd27f';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = dragState.which === 'in' ? 'left' : 'right';
+    const label = v >= 1 ? `${v.toFixed(2)} s` : `${Math.round(v * 1000)} ms`;
+    ctx.fillText(label, dragState.which === 'in' ? hx.in + 6 : hx.out - 6, y + 20);
   }
 }
 
@@ -809,7 +907,12 @@ function setupInteraction() {
   canvas.addEventListener('mousedown', onMouseDown);
   canvas.addEventListener('mousemove', onHover);
   canvas.addEventListener('mouseleave', () => {
-    if (hoveredEdge && !dragState) { hoveredEdge = null; requestDraw(); }
+    if ((hoveredEdge || hoveredClipId || hoveredFade) && !dragState) {
+      hoveredEdge = null;
+      hoveredClipId = null;
+      hoveredFade = null;
+      requestDraw();
+    }
   });
   window.addEventListener('mousemove', onDragMove);
   window.addEventListener('mouseup', onMouseUp);
@@ -1009,7 +1112,13 @@ function onMouseDown(e) {
   } else if (mode === 'move') {
     selectedTrack = track;
     selectedClip = clip;
-    if (clip) {
+    const fade = fadeHandleAt(pos.x, pos.y);
+    if (fade) {
+      selectedClip = fade.clip;
+      dragState = {
+        type: 'fade', clip: fade.clip, which: fade.which, before: { in: fade.clip.fadeIn || 0, out: fade.clip.fadeOut || 0 },
+      };
+    } else if (clip) {
       const edge = clipEdgeAt(clip, pos.x);
       if (edge === 'end') {
         dragState = { type: 'loop', clip, originalLoopCount: clip.loopCount, startX: pos.x };
@@ -1050,6 +1159,16 @@ function onDragMove(e) {
       } else {
         const rawEnd = c.startTime + c.duration * dragState.originalLoopCount + (pos.x - dragState.startX) / pixelsPerSecond;
         c.loopCount = loopCountForLength(snap(rawEnd, e.altKey) - c.startTime, c.duration);
+      }
+      touch();
+    } else if (dragState.type === 'fade') {
+      // Fade length follows the pointer (not snapped); fades never overlap.
+      const c = dragState.clip;
+      const len = clipEnd(c) - c.startTime;
+      if (dragState.which === 'in') {
+        c.fadeIn = Math.max(0, Math.min(len - (c.fadeOut || 0), (pos.x - timeToX(c.startTime)) / pixelsPerSecond));
+      } else {
+        c.fadeOut = Math.max(0, Math.min(len - (c.fadeIn || 0), (timeToX(clipEnd(c)) - pos.x) / pixelsPerSecond));
       }
       touch();
     } else if (dragState.type === 'trimStart') {
@@ -1118,12 +1237,19 @@ function onHover(e) {
   } else {
     hoveredAutomationPoint = null;
     if (mode === 'move') {
-      const clip = clipAtPos(pos.x, pos.y);
-      const edge = clip ? clipEdgeAt(clip, pos.x) : null;
-      const prevEdge = hoveredEdge;
+      const fade = fadeHandleAt(pos.x, pos.y);
+      const clip = fade ? fade.clip : clipAtPos(pos.x, pos.y);
+      const edge = clip && !fade ? clipEdgeAt(clip, pos.x) : null;
+      const hoverKey = () => `${hoveredEdge?.clipId}:${hoveredEdge?.edge}:${hoveredClipId}:${hoveredFade?.clipId}:${hoveredFade?.which}`;
+      const prev = hoverKey();
       hoveredEdge = edge ? { clipId: clip.id, edge } : null;
-      if (prevEdge?.clipId !== hoveredEdge?.clipId || prevEdge?.edge !== hoveredEdge?.edge) requestDraw();
-      if (clip) {
+      hoveredClipId = clip ? clip.id : null;
+      hoveredFade = fade ? { clipId: fade.clip.id, which: fade.which } : null;
+      if (prev !== hoverKey()) requestDraw();
+      if (fade) {
+        // Fade handles: diagonal cursors following the fade's slope.
+        canvas.style.cursor = fade.which === 'in' ? 'nwse-resize' : 'nesw-resize';
+      } else if (clip) {
         // Left edge: trim (column cursor); right edge: loop-extend / shorten (arrows).
         canvas.style.cursor = edge === 'start' ? 'col-resize' : edge === 'end' ? 'ew-resize' : 'grab';
       } else {
@@ -1131,7 +1257,12 @@ function onHover(e) {
         canvas.style.cursor = inAutomationLane ? 'crosshair' : 'default';
       }
     } else {
-      if (hoveredEdge) { hoveredEdge = null; requestDraw(); }
+      if (hoveredEdge || hoveredClipId || hoveredFade) {
+        hoveredEdge = null;
+        hoveredClipId = null;
+        hoveredFade = null;
+        requestDraw();
+      }
       canvas.style.cursor = mode === 'cursor' ? 'default' : 'crosshair';
     }
   }
@@ -1160,6 +1291,10 @@ function onMouseUp(e) {
       commit('Resize clip');
     } else if (d.type === 'trimStart') {
       if (!samePlacement(d.clip, d.orig)) commit('Trim clip start');
+    } else if (d.type === 'fade') {
+      if ((d.clip.fadeIn || 0) !== d.before.in || (d.clip.fadeOut || 0) !== d.before.out) {
+        commit(d.which === 'in' ? 'Fade in' : 'Fade out');
+      }
     } else if (d.type === 'volume') {
       commit('Track volume', { coalesceKey: `vol:${d.track.id}` });
     } else if (d.type === 'pan') {
@@ -1187,6 +1322,15 @@ function onMouseUp(e) {
 
 function onDblClick(e) {
   const pos = getCanvasPos(e);
+  // Double-click a fade handle (Move mode): remove that fade.
+  if (mode === 'move' && pos.x >= TRACK_HEADER_WIDTH && pos.y >= RULER_HEIGHT) {
+    const fade = fadeHandleAt(pos.x, pos.y);
+    if (fade) {
+      if (fade.which === 'in' && fade.clip.fadeIn > 0) setClipFades(fade.clip.id, { fadeIn: 0 }, 'Remove fade in');
+      if (fade.which === 'out' && fade.clip.fadeOut > 0) setClipFades(fade.clip.id, { fadeOut: 0 }, 'Remove fade out');
+      return;
+    }
+  }
   // Double-click inside the loop band on the ruler clears the loop region.
   if (pos.y < RULER_HEIGHT && pos.x >= TRACK_HEADER_WIDTH && doc.loopRegion) {
     const t = xToTime(pos.x);

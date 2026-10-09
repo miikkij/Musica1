@@ -73,3 +73,28 @@ test('S splits the selected clip at the playhead, one undo step; Split Here from
   expect(cs).toHaveLength(2);
   expect(cs[1].startTime).toBeCloseTo(3.5, 6);
 });
+
+test('dragging the fade-in handle stores fadeIn in the project; double-click removes it', async ({ page, pageErrors }) => {
+  const box = await setup(page);
+  await page.keyboard.press('2');
+  const top = trackY(0) - 45 + 2; // clip top edge
+  // Fade-in handle sits at the clip's top-left corner (fade 0).
+  await drag(page, box, { x: timeX(2) + 1, y: top + 3 }, { x: timeX(2.5) + 1, y: top + 3 });
+  let [c] = (await getState(page)).tracks[0].clips;
+  expect(c.fadeIn).toBeGreaterThan(0.45);
+  expect(c.fadeIn).toBeLessThan(0.55);
+  expect('fadeOut' in c).toBe(false);
+  expect(c.startTime).toBe(2); // the clip itself didn't move
+  expect((await getHistory(page)).labels.slice(-1)).toEqual(['Fade in']);
+
+  // Fade-out handle at the top-right corner.
+  await drag(page, box, { x: timeX(4) - 1, y: top + 3 }, { x: timeX(3.75) - 1, y: top + 3 });
+  [c] = (await getState(page)).tracks[0].clips;
+  expect(c.fadeOut).toBeCloseTo(0.25, 1);
+
+  // Double-click the fade-in handle (now at 2.5 s) removes the fade.
+  await page.mouse.dblclick(box.x + timeX(2) + c.fadeIn * 80, box.y + top + 3);
+  [c] = (await getState(page)).tracks[0].clips;
+  expect('fadeIn' in c).toBe(false);
+  expect(c.fadeOut).toBeGreaterThan(0);
+});
