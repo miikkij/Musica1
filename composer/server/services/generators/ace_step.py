@@ -364,11 +364,15 @@ class AceStepGenerator:
                     q = self._query(c, task_id)
                     failing_since = None
                 except (httpx.HTTPError, GenerationFailed) as e:
-                    if isinstance(e, GenerationFailed) and getattr(e, "status", 0) < 500:
-                        raise
+                    hard = isinstance(e, GenerationFailed) and getattr(e, "status", 0) < 500
                     now = self.clock()
                     failing_since = failing_since or now
-                    if now - failing_since > POLL_ERROR_GRACE:
+                    if hard or now - failing_since > POLL_ERROR_GRACE:
+                        if draining_since is not None:
+                            # The user cancelled; a lost ACE doesn't make that an error.
+                            raise GenerationCancelled("Cancelled") from e
+                        if hard:
+                            raise
                         raise GenerationFailed(f"Lost connection to ACE-Step: {e}") from e
                     report(report._last[0] if report._last else 0.0, "ACE-Step is busy, still waiting...")
                     time.sleep(self.poll_seconds)

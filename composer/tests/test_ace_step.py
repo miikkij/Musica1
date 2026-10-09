@@ -384,3 +384,33 @@ def test_transient_5xx_from_query_result_is_tolerated(client, fake):
     fake.gen.transport = httpx.MockTransport(flaky)
     job = run_job(client, {"mode": "song", "params": {"prompt": "x"}})
     assert job["state"] == "done", job
+
+
+@pytest.mark.parametrize("failure", ["connect", "404"])
+def test_poll_failures_during_the_cancel_drain_end_as_cancelled(client, fake, failure):
+    fake.polls = 10_000
+    fake.gen.poll_seconds = 0.01
+    real = fake.handler
+    broken = {"on": False}
+
+    def handler(request):
+        if broken["on"] and request.url.path == "/query_result":
+            if failure == "connect":
+                raise httpx.ConnectError("ACE went away")
+            return httpx.Response(404, json={"detail": "gone"})
+        return real(request)
+
+    fake.gen.transport = httpx.MockTransport(handler)
+    t = iter(range(0, 10**6, 10))        # each clock() call advances 10 s: grace runs out quickly
+    job_id = client.post("/api/generate", json={"generator": "ace_step", "mode": "song",
+                                                "params": {"prompt": "x"}}).json()["job_id"]
+    for _ in range(300):
+        if fake.queries:
+            break
+        threading.Event().wait(0.01)
+    fake.gen.clock = lambda: float(next(t))
+    client.post(f"/api/jobs/{job_id}/cancel")
+    broken["on"] = True
+    jobs.wait(job_id, 10)
+    job = jobs.get(job_id)
+    assert job.state == "cancelled", (job.state, job.error)
