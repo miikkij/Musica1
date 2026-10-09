@@ -1,119 +1,243 @@
 /**
- * Playback of the store document through the live mixer (audio/mixer.js).
+ * Playback of the store document: a lookahead scheduler feeding the live mixer.
+ *
+ * Every 25 ms the scheduler asks the PlaybackClock for timeline windows up to 100 ms
+ * ahead and schedules clip passes, automation ramps and metronome clicks inside them.
+ * Loop wraps are just window boundaries, so looping is seamless. Structural edits made
+ * while playing (clip moves, loop region, tempo) reschedule from the current position;
+ * mixer edits are applied live by the mixer without rescheduling.
  */
 import { audioCtx } from './context.js';
 import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
-import { clipEnd } from '../model/loop.js';
-import { valueAt } from '../model/automation.js';
+import { contentEnd, passesInWindow } from '../model/loop.js';
+import { valueAt, pointsInWindow } from '../model/automation.js';
+import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks } from '../model/transport.js';
+import { barDuration } from '../model/timebase.js';
+
+const LOOKAHEAD = 0.1;      // seconds scheduled ahead of the audio clock
+const TIMER_MS = 25;        // scheduler interval
+const START_DELAY = 0.03;   // headroom between "play" and the first sound
 
 let playing = false;
-let playheadTime = 0;
-let playStartWallTime = 0;
-let playStartOffset = 0;
-let scheduledSources = [];
+let playheadTime = 0;       // timeline seconds (latency-compensated while playing)
+let playStartTime = 0;      // where the current playback began (auto-stop returns here)
+let clock = null;
 let mixer = null;
+let clickBus = null;
+let timerId = null;
 let animFrameId = null;
 let onTick = null;
+let structureSig = '';
+const sources = new Set();
+
+let loopEnabled = false;
+let metronomeOn = false;
+let countInOn = false;
 
 export function isPlaying() { return playing; }
 export function getPlayhead() { return playheadTime; }
 export function setOnTick(fn) { onTick = fn; }
+export function isLoopEnabled() { return loopEnabled; }
+export function isMetronomeOn() { return metronomeOn; }
+export function isCountInOn() { return countInOn; }
 
-/** Mixer changes (volume, pan, mute, solo, master) apply immediately while playing. */
+export function setLoopEnabled(on) {
+  loopEnabled = !!on;
+  if (playing) reschedule();
+  notify();
+}
+export function setMetronome(on) {
+  metronomeOn = !!on;
+  if (playing) reschedule();
+}
+export function setCountIn(on) { countInOn = !!on; }
+
+function notify() { if (onTick) onTick(); }
+
+function currentLoop() {
+  return activeLoop(doc.loopRegion, loopEnabled);
+}
+
+/** Output latency: what we hear lags the AudioContext clock by this much. */
+function outputLatency() {
+  return audioCtx.outputLatency || audioCtx.baseLatency || 0;
+}
+
+/** What the scheduler depends on besides automation and mixer values. */
+function structureSignature() {
+  const parts = [doc.bpm, doc.timeSignature.join('/'), JSON.stringify(currentLoop())];
+  for (const t of doc.tracks) {
+    parts.push(t.id);
+    for (const c of t.clips) {
+      parts.push(`${c.id}:${c.filename}:${c.startTime}:${c.offset}:${c.duration}:${c.loopCount}:${c.buffer ? 1 : 0}`);
+    }
+  }
+  return parts.join('|');
+}
+
 subscribe('change', () => {
-  if (playing && mixer) mixer.sync(doc);
+  if (!playing || !mixer) return;
+  mixer.sync(doc);
+  const sig = structureSignature();
+  if (sig !== structureSig) reschedule();
 });
 
-function scheduleAutomation(track, startFrom, ctxStart) {
-  const param = mixer.automationParam(track.id);
-  const points = track.automation;
-  param.cancelScheduledValues(0);
-  param.setValueAtTime(valueAt(points, startFrom), ctxStart);
-  for (const point of points) {
-    if (point.time > startFrom) {
-      param.linearRampToValueAtTime(point.value, ctxStart + (point.time - startFrom));
+// ── Scheduling ───────────────────────────────────────────────────────────────
+function trackNode(node, stopAt = null) {
+  sources.add(node);
+  node.onended = () => sources.delete(node);
+  if (stopAt !== null) node.stop(stopAt);
+}
+
+function scheduleClick(when, accent) {
+  const osc = audioCtx.createOscillator();
+  const env = audioCtx.createGain();
+  osc.frequency.value = accent ? 1600 : 1000;
+  env.gain.setValueAtTime(0, when);
+  env.gain.linearRampToValueAtTime(accent ? 0.5 : 0.3, when + 0.002);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+  osc.connect(env);
+  env.connect(clickBus);
+  osc.start(when);
+  trackNode(osc, when + 0.06);
+}
+
+function scheduleWindow(w) {
+  const ctxOf = (t) => w.ctx0 + (t - w.t0);
+
+  for (const tr of doc.tracks) {
+    const input = mixer.input(tr, doc.tracks);
+
+    // Automation: piecewise-linear ramps window by window (edits apply within LOOKAHEAD).
+    const param = mixer.automationParam(tr.id);
+    if (w.fromStart) param.setValueAtTime(valueAt(tr.automation, w.t0), ctxOf(w.t0));
+    if (tr.automation.length) {
+      for (const p of pointsInWindow(tr.automation, w.t0, w.t1)) {
+        if (p.time > w.t0) param.linearRampToValueAtTime(p.value, ctxOf(p.time));
+      }
+      param.linearRampToValueAtTime(valueAt(tr.automation, w.t1), ctxOf(w.t1));
+    }
+
+    for (const clip of tr.clips) {
+      if (clip.missing || !clip.buffer) continue;
+      for (const pass of passesInWindow(clip, w.t0, w.t1, { fromStart: w.fromStart, limit: w.limit })) {
+        if (pass.length <= 0.0005 || pass.bufferOffset >= clip.buffer.duration) continue;
+        const src = audioCtx.createBufferSource();
+        src.buffer = clip.buffer;
+        const clipGain = audioCtx.createGain();
+        src.connect(clipGain);
+        clipGain.connect(input);
+        const when = Math.max(audioCtx.currentTime, ctxOf(pass.time));
+        src.start(when, pass.bufferOffset, pass.length);
+        trackNode(src);
+      }
+    }
+  }
+
+  if (metronomeOn) {
+    for (const c of clickTimes(w.t0, w.t1, doc.bpm, doc.timeSignature)) {
+      scheduleClick(ctxOf(c.time), c.accent);
     }
   }
 }
 
+function schedulerTick() {
+  if (!playing || !clock) return;
+  for (const w of clock.advance(audioCtx.currentTime + LOOKAHEAD)) scheduleWindow(w);
+}
+
+function stopSources(at = audioCtx.currentTime) {
+  for (const node of sources) {
+    try { node.stop(at); } catch { /* not started or already stopped */ }
+  }
+  sources.clear();
+}
+
+/** Restart scheduling from the position currently heard, keeping the mixer. */
+function reschedule() {
+  if (!playing) return;
+  const ctxStart = audioCtx.currentTime + START_DELAY;
+  const from = clock ? clock.timelineAt(ctxStart) : playheadTime;
+  stopSources(ctxStart);
+  mixer.cancelAutomation(ctxStart);
+  const loop = currentLoop();
+  const start = loop && from >= loop.end ? loop.start : from;
+  clock = new PlaybackClock(start, ctxStart, loop);
+  structureSig = structureSignature();
+  schedulerTick();
+}
+
+// ── Transport ────────────────────────────────────────────────────────────────
 export function play(fromTime) {
   if (playing) stop();
   audioCtx.resume();
 
+  const loop = currentLoop();
+  const start = resolveStart(fromTime ?? playheadTime, { loop, contentEnd: contentEnd(doc.tracks) });
+
   mixer = new Mixer(audioCtx);
+  clickBus = audioCtx.createGain();
+  clickBus.gain.value = 0.8;
+  clickBus.connect(audioCtx.destination);
+  for (const tr of doc.tracks) mixer.input(tr, doc.tracks);
   mixer.sync(doc, { immediate: true });
 
-  const startFrom = fromTime ?? playheadTime;
-  const ctxStart = audioCtx.currentTime + 0.02;
-
-  for (const track of doc.tracks) {
-    const input = mixer.input(track, doc.tracks);
-    scheduleAutomation(track, startFrom, ctxStart);
-
-    for (const clip of track.clips) {
-      if (clip.missing || !clip.buffer) continue;
-      const end = clipEnd(clip);
-      if (end <= startFrom) continue;
-
-      const fullLoops = Math.ceil(clip.loopCount);
-      for (let loop = 0; loop < fullLoops; loop++) {
-        const loopStart = clip.startTime + loop * clip.duration;
-        const loopEnd = Math.min(loopStart + clip.duration, end);
-        const loopDur = loopEnd - loopStart;
-        if (loopEnd <= startFrom || loopDur <= 0) continue;
-
-        const source = audioCtx.createBufferSource();
-        source.buffer = clip.buffer;
-        const clipGain = audioCtx.createGain();
-        source.connect(clipGain);
-        clipGain.connect(input);
-
-        const offset = Math.max(0, startFrom - loopStart);
-        const when = Math.max(0, loopStart - startFrom);
-        source.start(ctxStart + when, (clip.offset || 0) + offset, loopDur - offset);
-        scheduledSources.push(source);
-      }
-    }
-  }
-  mixer.sync(doc, { immediate: true });
-
+  let ctxStart = audioCtx.currentTime + START_DELAY;
   playing = true;
-  playStartWallTime = ctxStart;
-  playStartOffset = startFrom;
+  if (countInOn) {
+    for (const c of countInClicks(doc.bpm, doc.timeSignature)) scheduleClick(ctxStart + c.offset, c.accent);
+    ctxStart += barDuration(doc.bpm, doc.timeSignature);
+  }
+
+  playStartTime = start;
+  playheadTime = start;
+  clock = new PlaybackClock(start, ctxStart, loop);
+  structureSig = structureSignature();
+  schedulerTick();
+  timerId = setInterval(schedulerTick, TIMER_MS);
   animFrameId = requestAnimationFrame(tick);
 }
 
 function tick() {
   if (!playing) return;
-  playheadTime = playStartOffset + Math.max(0, audioCtx.currentTime - playStartWallTime);
-  if (onTick) onTick();
+  playheadTime = clock.timelineAt(audioCtx.currentTime - outputLatency());
+
+  // Auto-stop at the end of the content when not looping (metronome-only play keeps going).
+  const end = contentEnd(doc.tracks);
+  if (!clock.loop && (end > 0 || !metronomeOn) && playheadTime >= end && audioCtx.currentTime >= clock.startCtx) {
+    stop();
+    playheadTime = playStartTime;
+    notify();
+    return;
+  }
+  notify();
   animFrameId = requestAnimationFrame(tick);
 }
 
 export function stop() {
   playing = false;
-  if (animFrameId) cancelAnimationFrame(animFrameId);
-  const at = audioCtx.currentTime + 0.012;
-  for (const src of scheduledSources) {
-    try { src.stop(at); } catch { /* already stopped */ }
-  }
-  scheduledSources = [];
+  if (timerId) { clearInterval(timerId); timerId = null; }
+  if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
+  stopSources(audioCtx.currentTime + 0.012);
   if (mixer) { mixer.dispose(); mixer = null; }
-  if (onTick) onTick();
+  if (clickBus) { const bus = clickBus; setTimeout(() => bus.disconnect(), 50); clickBus = null; }
+  clock = null;
+  notify();
 }
 
 export function seek(time) {
   playheadTime = Math.max(0, time);
   if (playing) {
-    stop();
     play(playheadTime);
-  } else if (onTick) {
-    onTick();
+  } else {
+    notify();
   }
 }
 
-/** Re-schedule from the current position after the document changed under playback. */
+/** Re-schedule from the current position after the document was replaced (undo/load). */
 export function resync() {
-  if (playing) play(playheadTime);
+  if (!playing) return;
+  mixer.sync(doc, { immediate: true });
+  reschedule();
 }

@@ -13,10 +13,18 @@
         <span class="logo">COMPOSER</span>
         <button id="btn-play">&#9654; Play</button>
         <button id="btn-stop">&#9632; Stop</button>
-        <label><input type="checkbox" id="chk-loop"> Loop</label>
+        <label title="Loop the region set in Select mode (L)"><input type="checkbox" id="chk-loop"> Loop</label>
+        <button id="btn-metronome" class="btn-toggle" title="Metronome (M)">&#9833; Click</button>
+        <label title="One bar of clicks before playback starts"><input type="checkbox" id="chk-countin"> Count-in</label>
       </div>
       <div class="transport-center">
         <label>BPM: <input type="number" id="input-bpm" value="120" min="40" max="300" step="1"></label>
+        <label>Time:
+          <select id="select-time-sig">
+            <option>2/4</option><option>3/4</option><option selected>4/4</option><option>5/4</option>
+            <option>6/8</option><option>7/8</option>
+          </select>
+        </label>
         <label>Key:
           <select id="select-key-note">
             <option>C</option><option>C#</option><option>D</option><option>D#</option>
@@ -31,10 +39,10 @@
         <label>Length: <input type="text" id="input-length" value="auto" placeholder="m:ss" style="width:50px;"></label>
       </div>
       <div class="transport-right">
-        <button id="btn-new">New</button>
-        <button id="btn-export">Export Mix</button>
-        <button id="btn-save">Save Project</button>
-        <button id="btn-load">Load Project</button>
+        <button id="btn-new" title="Start a new empty project">New</button>
+        <button id="btn-export" title="Export the mix as WAV or MP3">Export</button>
+        <button id="btn-save" title="Save project (Ctrl+S)">Save</button>
+        <button id="btn-load" title="Load a saved project">Load</button>
       </div>
     </header>
     <div id="main">

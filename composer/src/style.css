@@ -43,9 +43,11 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  height: var(--transport-height);
+  gap: 6px 16px;
+  flex-wrap: wrap;
   min-height: var(--transport-height);
+  padding-top: 6px;
+  padding-bottom: 6px;
   background: var(--bg-mid);
   border-bottom: 1px solid var(--border);
   padding: 0 16px;
@@ -68,6 +70,8 @@ html, body {
 .transport-center {
   flex: 1 1 auto;
   justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
 
 .transport-right {
@@ -110,6 +114,12 @@ button:active {
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.btn-toggle.active {
+  background: #8a6d1a;
+  border-color: #fbbc04;
+  color: #fff;
 }
 
 #btn-play {

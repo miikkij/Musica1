@@ -11,7 +11,7 @@ import { panLabel } from './model/mix.js';
 import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
-  removeTrack, setTrackPan, setTrackVolume,
+  removeTrack, setTrackPan, setTrackVolume, setLoopRegion,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -38,6 +38,8 @@ const TRACK_GAP = 2;
 const RULER_HEIGHT = 28;
 const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
+const LOOP_BAND_HEIGHT = 6;
+const LOOP_EDGE_GRAB = 5;
 const AUTOMATION_LANE_HEIGHT = 40;
 
 // Track header layout (y offsets relative to the track top)
@@ -243,10 +245,14 @@ function draw() {
   ctx.textAlign = 'center';
   ctx.fillText('Drop clip here to add new track', displayW / 2 + TRACK_HEADER_WIDTH / 2, addTrackY + TRACK_HEIGHT / 2 + 4);
 
-  // Select region
-  if (selectRegion && selectRegion.end > selectRegion.start) {
-    const x1 = timeToX(selectRegion.start);
-    const x2 = timeToX(selectRegion.end);
+  drawLoopRegion(displayW, displayH);
+
+  // Select region being dragged (becomes the loop region on release)
+  if (selectRegion && selectRegion.end !== selectRegion.start) {
+    const a = Math.min(selectRegion.start, selectRegion.end);
+    const b = Math.max(selectRegion.start, selectRegion.end);
+    const x1 = timeToX(a);
+    const x2 = timeToX(b);
     ctx.fillStyle = 'rgba(76, 175, 130, 0.15)';
     ctx.fillRect(x1, RULER_HEIGHT, x2 - x1, displayH - RULER_HEIGHT);
     ctx.strokeStyle = '#4caf82';
@@ -270,6 +276,37 @@ function draw() {
     ctx.lineTo(phX, 8);
     ctx.fill();
   }
+}
+
+/** Loop region: band + edge handles on the ruler, tint over the tracks (stronger when looping). */
+function drawLoopRegion(displayW, displayH) {
+  const r = doc.loopRegion;
+  if (!r) return;
+  const x1 = Math.max(TRACK_HEADER_WIDTH, timeToX(r.start));
+  const x2 = Math.min(displayW, timeToX(r.end));
+  if (x2 <= TRACK_HEADER_WIDTH || x1 >= displayW) return;
+  const on = player.isLoopEnabled();
+  ctx.fillStyle = on ? 'rgba(251, 188, 4, 0.10)' : 'rgba(251, 188, 4, 0.04)';
+  ctx.fillRect(x1, RULER_HEIGHT, x2 - x1, displayH - RULER_HEIGHT);
+  ctx.fillStyle = on ? 'rgba(251, 188, 4, 0.55)' : 'rgba(251, 188, 4, 0.25)';
+  ctx.fillRect(x1, 0, x2 - x1, LOOP_BAND_HEIGHT);
+  ctx.fillStyle = on ? '#fbbc04' : '#8a6d1a';
+  for (const x of [timeToX(r.start), timeToX(r.end)]) {
+    if (x < TRACK_HEADER_WIDTH || x > displayW) continue;
+    ctx.fillRect(x - 1, 0, 2, RULER_HEIGHT);
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(x - 0.5, RULER_HEIGHT, 1, displayH - RULER_HEIGHT);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Which loop-region edge (if any) is within grabbing distance of ruler x. */
+function loopEdgeAt(x) {
+  const r = doc.loopRegion;
+  if (!r) return null;
+  if (Math.abs(x - timeToX(r.start)) <= LOOP_EDGE_GRAB) return 'start';
+  if (Math.abs(x - timeToX(r.end)) <= LOOP_EDGE_GRAB) return 'end';
+  return null;
 }
 
 function drawRuler(displayW) {
@@ -755,8 +792,13 @@ function onMouseDown(e) {
     return;
   }
 
-  // Ruler click = seek
+  // Ruler: drag a loop edge, otherwise seek (and start a region in Select mode)
   if (pos.y < RULER_HEIGHT) {
+    const edge = e.button === 0 ? loopEdgeAt(pos.x) : null;
+    if (edge) {
+      dragState = { type: 'loopEdge', edge, before: { ...doc.loopRegion } };
+      return;
+    }
     const time = xToTime(pos.x);
     seek(time);
     if (mode === 'select') {
@@ -858,6 +900,18 @@ function onDragMove(e) {
     } else if (dragState.type === 'pan') {
       dragState.track.pan = headerPanAt(pos.x);
       touch();
+    } else if (dragState.type === 'loopEdge') {
+      const t = snap(Math.max(0, xToTime(pos.x)));
+      const r = { ...dragState.before };
+      r[dragState.edge] = t;
+      if (r.end - r.start >= 0.05) {
+        doc.loopRegion = r;
+      } else if (dragState.edge === 'start' && t > r.end) {
+        doc.loopRegion = { start: r.end, end: t };
+      } else if (dragState.edge === 'end' && t < r.start) {
+        doc.loopRegion = { start: t, end: r.start };
+      }
+      touch();
     }
   } else if (selectRegion && mode === 'select' && e.buttons & 1) {
     selectRegion.end = xToTime(pos.x);
@@ -868,6 +922,10 @@ function onDragMove(e) {
 function onHover(e) {
   if (dragState) return;
   const pos = getCanvasPos(e);
+  if (pos.y < RULER_HEIGHT && pos.x >= TRACK_HEADER_WIDTH) {
+    canvas.style.cursor = loopEdgeAt(pos.x) ? 'ew-resize' : 'pointer';
+    return;
+  }
   const autoHit = (mode === 'move') ? automationPointAtPos(pos.x, pos.y) : null;
   const prevHover = hoveredAutomationPoint;
   if (autoHit) {
@@ -915,21 +973,35 @@ function onMouseUp() {
       commit('Track volume', { coalesceKey: `vol:${d.track.id}` });
     } else if (d.type === 'pan') {
       commit('Track pan', { coalesceKey: `pan:${d.track.id}` });
+    } else if (d.type === 'loopEdge') {
+      commit('Adjust loop region');
     }
     requestDraw();
   }
   if (selectRegion && mode === 'select') {
-    if (selectRegion.end < selectRegion.start) {
-      [selectRegion.start, selectRegion.end] = [selectRegion.end, selectRegion.start];
+    const a = Math.min(selectRegion.start, selectRegion.end);
+    const b = Math.max(selectRegion.start, selectRegion.end);
+    selectRegion = null;
+    // A drag (not a click) sets the loop region, snapped to bars when snap is on.
+    if ((b - a) * pixelsPerSecond >= 4) {
+      let start = snap(a);
+      let end = snap(b);
+      if (end - start < 0.05) { start = Math.max(0, a); end = b; }
+      setLoopRegion({ start, end });
+      if (onSelectCallback) onSelectCallback(start, end);
     }
-    if (onSelectCallback && selectRegion.end > selectRegion.start) {
-      onSelectCallback(selectRegion.start, selectRegion.end);
-    }
+    requestDraw();
   }
 }
 
 function onDblClick(e) {
   const pos = getCanvasPos(e);
+  // Double-click inside the loop band on the ruler clears the loop region.
+  if (pos.y < RULER_HEIGHT && pos.x >= TRACK_HEADER_WIDTH && doc.loopRegion) {
+    const t = xToTime(pos.x);
+    if (t >= doc.loopRegion.start && t <= doc.loopRegion.end) setLoopRegion(null);
+    return;
+  }
   if (pos.x < TRACK_HEADER_WIDTH) {
     const { track, relY } = trackAtY(pos.y);
     if (!track) return;

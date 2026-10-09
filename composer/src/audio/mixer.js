@@ -40,6 +40,11 @@ export class Mixer {
     return this.strips.get(trackId)?.automation.gain || null;
   }
 
+  /** Drop automation events from `at` on (before rescheduling from there). */
+  cancelAutomation(at) {
+    for (const strip of this.strips.values()) strip.automation.gain.cancelScheduledValues(at);
+  }
+
   /** Apply master, volume, mute/solo and pan from the document. */
   sync(doc, { immediate = false } = {}) {
     const now = this.ctx.currentTime;

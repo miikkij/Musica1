@@ -30,8 +30,9 @@ import {
   promptRenameTrack,
 } from './engine.js';
 import {
-  doc, subscribe, isRestoring, getState, undo, redo, historyInfo, resetHistory,
+  doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
   removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume, moveTrack, findTrack,
+  setTimeSignature,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -68,10 +69,20 @@ function autoSave() {
   if (!autosaveReady || isRestoring() || isApplyingProject()) return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(buildProject(projectState)));
-    localStorage.setItem(VIEW_KEY, JSON.stringify({ pixelsPerSecond: getPixelsPerSecond() }));
+    localStorage.setItem(VIEW_KEY, JSON.stringify(viewPrefs()));
   } catch (e) {
     console.warn('Autosave failed:', e);
   }
+}
+
+/** Per-browser view/transport preferences (not part of the project). */
+function viewPrefs() {
+  return {
+    pixelsPerSecond: getPixelsPerSecond(),
+    loop: player.isLoopEnabled(),
+    metronome: player.isMetronomeOn(),
+    countIn: player.isCountInOn(),
+  };
 }
 
 setInterval(autoSave, 3000);
@@ -144,8 +155,34 @@ document.getElementById('chk-snap').addEventListener('change', (e) => {
 document.getElementById('btn-play').addEventListener('click', () => play());
 document.getElementById('btn-stop').addEventListener('click', () => stopPlayback());
 
-document.getElementById('chk-loop').addEventListener('change', () => {
-  // Loop region handling via engine's select callback
+const loopCheckbox = document.getElementById('chk-loop');
+const metronomeBtn = document.getElementById('btn-metronome');
+const countInCheckbox = document.getElementById('chk-countin');
+
+function setLoop(on) {
+  player.setLoopEnabled(on);
+  loopCheckbox.checked = on;
+  if (on && !doc.loopRegion) toast('Drag across the timeline in Select mode (3) to set the loop region', 'info', 4000);
+}
+
+function setMetronome(on) {
+  player.setMetronome(on);
+  metronomeBtn.classList.toggle('active', on);
+}
+
+loopCheckbox.addEventListener('change', (e) => setLoop(e.target.checked));
+metronomeBtn.addEventListener('click', () => setMetronome(!player.isMetronomeOn()));
+countInCheckbox.addEventListener('change', (e) => player.setCountIn(e.target.checked));
+
+setLoop(!!savedView.loop && !!saved?.loopRegion);
+setMetronome(!!savedView.metronome);
+player.setCountIn(!!savedView.countIn);
+countInCheckbox.checked = !!savedView.countIn;
+
+// ── Time signature ───────────────────────────────────────────────────────────
+document.getElementById('select-time-sig').addEventListener('change', (e) => {
+  const [num, den] = e.target.value.split('/').map(Number);
+  setTimeSignature([num, den]);
 });
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -174,8 +211,9 @@ const playlistContainer = document.getElementById('playlist-container');
 initEngine(playlistContainer);
 resetHistory('Open');
 
+// Drawing a region in Select mode sets the loop region (engine); turn looping on with it.
 setOnSelect(() => {
-  // Could wire to loop region here
+  if (!player.isLoopEnabled()) setLoop(true);
 });
 
 // Restore the autosaved project (v2, or an older autosave migrated on the fly)
@@ -274,8 +312,8 @@ initContextMenu(async (action) => {
 
 // ── Keyboard shortcuts ────────────────────────────────────────────────────────
 document.addEventListener('keydown', (e) => {
-  // Skip when typing in inputs
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  // Skip while typing in text fields (checkboxes, sliders and buttons keep shortcuts working)
+  if (isTextEntry(e.target)) return;
   if (document.querySelector('.dialog-overlay')) return;
 
   const mod = e.ctrlKey || e.metaKey;
@@ -341,6 +379,16 @@ document.addEventListener('keydown', (e) => {
     case 'Home':
       seek(0); break;
 
+    // L = loop on/off, M = metronome on/off
+    case 'l':
+    case 'L':
+      if (!mod) setLoop(!player.isLoopEnabled());
+      break;
+    case 'm':
+    case 'M':
+      if (!mod) setMetronome(!player.isMetronomeOn());
+      break;
+
     // Ctrl+S = save project
     case 's':
     case 'S':
@@ -358,13 +406,20 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+function isTextEntry(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName !== 'INPUT') return false;
+  return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color'].includes(el.type);
+}
+
 function showHelp() {
   dialogInfo('Composer — Help', `
     <h4>Modes</h4>
     <table>
       <tr><td><kbd>1</kbd></td><td>Cursor mode — click timeline to seek</td></tr>
       <tr><td><kbd>2</kbd></td><td>Move mode — drag clips, resize edges, move between tracks</td></tr>
-      <tr><td><kbd>3</kbd></td><td>Select mode — drag to select a region</td></tr>
+      <tr><td><kbd>3</kbd></td><td>Select mode — drag to set the loop region</td></tr>
     </table>
 
     <h4>Playback</h4>
@@ -372,7 +427,11 @@ function showHelp() {
       <tr><td><kbd>Space</kbd></td><td>Play / Stop</td></tr>
       <tr><td><kbd>Home</kbd></td><td>Seek to start</td></tr>
       <tr><td>Click ruler</td><td>Seek to position</td></tr>
+      <tr><td><kbd>L</kbd></td><td>Loop on/off (loops the region drawn in Select mode)</td></tr>
+      <tr><td><kbd>M</kbd></td><td>Metronome on/off (Count-in adds one bar of clicks first)</td></tr>
+      <tr><td>Drag loop edges</td><td>Adjust the loop region on the ruler; double-click the band to clear it</td></tr>
     </table>
+    <p>Playback stops by itself at the end of the arrangement unless looping.</p>
 
     <h4>Editing</h4>
     <table>
@@ -430,6 +489,11 @@ if (import.meta.env.DEV) {
   window.__musica = {
     getState: () => JSON.parse(JSON.stringify(buildProject(projectState))),
     getHistory: () => historyInfo(),
-    getEngineState: () => getState(),
+    getTransport: () => ({
+      playing: player.isPlaying(),
+      playhead: player.getPlayhead(),
+      loop: player.isLoopEnabled(),
+      metronome: player.isMetronomeOn(),
+    }),
   };
 }
