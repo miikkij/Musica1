@@ -4,6 +4,7 @@
  * periodically) and the persisted generation history.
  */
 import { fetchGenerators } from '../../api.js';
+import { generatorsEqual } from '../../model/genform.js';
 import { addEntry, updateEntry, applyResult, parseHistory, variationGroups, metaForFile } from '../../model/genhistory.js';
 
 const HISTORY_KEY = 'composer_gen_history';
@@ -37,7 +38,8 @@ export function refreshGenerators({ fresh = false } = {}) {
   if (inflight) return inflight;
   inflight = fetchGenerators({ fresh })
     .then((list) => {
-      if (Array.isArray(list)) {
+      // Only a real change re-renders the panel (a rebuild would steal focus mid-typing).
+      if (Array.isArray(list) && !generatorsEqual(list, generators)) {
         generators = list;
         emit(genListeners, generators);
       }

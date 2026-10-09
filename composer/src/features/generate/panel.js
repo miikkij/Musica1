@@ -13,6 +13,7 @@ import { doc } from '../../store.js';
 import { getSelectedClip } from '../../engine.js';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
+  fieldsKey,
 } from '../../model/genform.js';
 import { pendingEntries } from '../../model/genhistory.js';
 import {
@@ -86,7 +87,8 @@ function renderSelectors() {
   els.info.hidden = els.optionsRow.hidden;
   els.btn.disabled = !gen || !gen.available;
   els.btn.title = gen && !gen.available ? gen.reason : '';
-  renderFields();
+  // Availability changes alone keep the form (and the focused input) as it is.
+  if (fieldsKey(gen, prefs.mode) !== renderedFieldsKey) renderFields();
 }
 
 function fieldControl(field, value, onChange) {
@@ -155,8 +157,11 @@ function fieldControl(field, value, onChange) {
   return input;
 }
 
+let renderedFieldsKey = null;
+
 function renderFields() {
   const gen = current();
+  renderedFieldsKey = fieldsKey(gen, prefs.mode);
   els.fields.replaceChildren();
   if (!gen) return;
   const values = valuesFor(gen.id);

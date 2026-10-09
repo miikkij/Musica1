@@ -158,3 +158,20 @@ test('a generator without sampler options hides the Options button', async ({ pa
   await expect(page.locator('#gen-f-lyrics')).toBeVisible();
   await expect(page.locator('#btn-gen-options')).toBeHidden();
 });
+
+test('the periodic generator refresh does not rebuild the form or steal focus', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  await mockGeneration(page, api);
+  let calls = 0;
+  await page.route('**/api/generators*', (route) => { calls += 1; return route.fulfill({ json: [RC, ACE] }); });
+  await page.goto('/');
+  await page.selectOption('#gen-mode', 'variations');
+  await page.fill('#gen-f-count', '5');
+  await page.focus('#gen-f-count');
+  const before = calls;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));   // triggers a refresh
+  await expect.poll(() => calls).toBeGreaterThan(before);
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('gen-f-count');
+  await expect(page.locator('#gen-f-count')).toHaveValue('5');
+});

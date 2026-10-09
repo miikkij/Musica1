@@ -160,3 +160,15 @@ export function jobLabel(generator, mode, prompt) {
   const short = p.length > 28 ? `${p.slice(0, 28)}…` : p;
   return `${MODE_LABELS[mode] || mode}${short ? `: ${short}` : ''}${generator ? ` (${generator.name})` : ''}`;
 }
+
+/** Same generator list (ids, availability, reasons, schemas)? Used to skip no-op refreshes. */
+export function generatorsEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Identity of the rendered form: rebuild the fields only when this changes. */
+export function fieldsKey(generator, mode) {
+  if (!generator) return '';
+  return JSON.stringify([generator.id, mode, generator.params_schema || {}]);
+}

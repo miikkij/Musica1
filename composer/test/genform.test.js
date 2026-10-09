@@ -139,3 +139,17 @@ describe('genhistory', () => {
     expect(nextTake([], null)).toBe(-1);
   });
 });
+
+describe('generator list change detection', () => {
+  it('treats equal lists as unchanged and any difference as a change', async () => {
+    const { generatorsEqual, fieldsKey } = await import('../src/model/genform.js');
+    const a = [{ ...RC }, { ...ACE }];
+    expect(generatorsEqual(a, JSON.parse(JSON.stringify(a)))).toBe(true);
+    expect(generatorsEqual(a, [{ ...RC }, { ...ACE, available: true }])).toBe(false);
+    expect(generatorsEqual(a, [{ ...RC }])).toBe(false);
+    expect(generatorsEqual([], null)).toBe(false);
+    expect(fieldsKey(RC, 'loop')).toBe(fieldsKey(JSON.parse(JSON.stringify(RC)), 'loop'));
+    expect(fieldsKey(RC, 'loop')).not.toBe(fieldsKey(RC, 'oneshot'));
+    expect(fieldsKey({ ...RC, reason: 'x' }, 'loop')).toBe(fieldsKey(RC, 'loop'));   // availability text only
+  });
+});
