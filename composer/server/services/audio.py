@@ -146,7 +146,8 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     sources = _load_clips(active, generations_dir)
     master = _num(project.get("masterVolume"), 1.0)
 
-    rendered: list[tuple[np.ndarray, int, dict]] = []  # (track buffer, start frame, track)
+    # (track buffer, start frame, track, stereo-active mask or None)
+    rendered: list[tuple[np.ndarray, int, dict, np.ndarray | None]] = []
     end_frame = 0
     for track in active:
         placed = []
@@ -162,23 +163,36 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
             continue
         t_start = min(s for s, _ in placed)
         t_end = max(s + len(x) for s, x in placed)
-        channels = max(x.shape[1] for _, x in placed)
+        channel_counts = {x.shape[1] for _, x in placed}
+        stereo_active = None
         if len(placed) == 1:
             buf = placed[0][1]  # read-only view of the decoded source; never mutated below
-        else:
-            buf = np.zeros((t_end - t_start, channels), dtype=np.float32)
+        elif len(channel_counts) == 1:
+            buf = np.zeros((t_end - t_start, channel_counts.pop()), dtype=np.float32)
             for start, samples in placed:
-                if samples.shape[1] < channels:  # Web Audio "speakers" up-mix: L = R = mono
-                    samples = np.repeat(samples, channels, axis=1)
                 buf[start - t_start:start - t_start + len(samples)] += samples
-        rendered.append((buf, t_start, track))
+        else:
+            # Mixed mono + stereo, like the browser's panner input: while a stereo clip
+            # plays, mono clips are up-mixed ("speakers": L = R = mono) and the stereo
+            # pan law applies; elsewhere mono clips stay mono and use the mono pan law.
+            # Column 0..1 = stereo sum, column 2 = mono sum.
+            buf = np.zeros((t_end - t_start, 3), dtype=np.float32)
+            stereo_active = np.zeros(t_end - t_start, dtype=bool)
+            for start, samples in placed:
+                a, b = start - t_start, start - t_start + len(samples)
+                if samples.shape[1] == 2:
+                    buf[a:b, :2] += samples
+                    stereo_active[a:b] = True
+                else:
+                    buf[a:b, 2] += samples[:, 0]
+        rendered.append((buf, t_start, track, stereo_active))
         end_frame = max(end_frame, t_end)
 
     if end_frame == 0:
         return MixResult(np.zeros((sr, 2), dtype=np.float32), sr, float("-inf"), False, False)
 
     mix = np.zeros((end_frame, 2), dtype=np.float32)
-    for buf, t_start, track in rendered:
+    for buf, t_start, track, stereo_active in rendered:
         gain = master * _num(track.get("volume"), 1.0)
         points = _automation_points(track)
         if points:
@@ -188,7 +202,15 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
             buf = buf * curve.astype(np.float32, copy=False)[:, None]
         elif gain != 1.0:
             buf = buf * np.float32(gain)
-        _pan_into(mix[t_start:t_start + len(buf)], buf, _num(track.get("pan"), 0.0))
+        dest = mix[t_start:t_start + len(buf)]
+        pan = _num(track.get("pan"), 0.0)
+        if stereo_active is None:
+            _pan_into(dest, buf, pan)
+        else:
+            mono = buf[:, 2]
+            stereo = buf[:, :2] + np.where(stereo_active, mono, 0)[:, None]
+            _pan_into(dest, stereo, pan)
+            _pan_into(dest, np.where(stereo_active, 0, mono)[:, None], pan)
 
     peak = float(max(mix.max(), -mix.min()))
     peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")

@@ -183,6 +183,30 @@ def test_mono_clip_upmixed_when_track_has_stereo(tmp_generations):
     assert mix[0] == pytest.approx([0.4, 0.4], abs=1e-4)
 
 
+def test_mono_clip_not_overlapping_stereo_keeps_the_mono_pan_law(tmp_generations):
+    """Browser: a mono source alone in the panner is panned as mono (-3 dB per side at centre);
+    it is only up-mixed while a stereo source plays at the same time."""
+    write_wav(tmp_generations / "m.wav", dc(0.5, 0.3))
+    write_wav(tmp_generations / "s.wav", dc(0.5, 0.1, channels=2))
+    clips = [{"filename": "s.wav", "startTime": 0}, {"filename": "m.wav", "startTime": 1.0}]
+    mix = mix_down({"tracks": [track(clips)]}, tmp_generations).audio
+    assert mix[SR // 4] == pytest.approx([0.1, 0.1], abs=1e-4)                       # stereo clip alone
+    g = np.float32(np.cos(np.pi / 4))
+    assert mix[SR + SR // 4] == pytest.approx([0.3 * g, 0.3 * g], abs=1e-4)        # mono clip alone
+    # same answer as the mono clip on a track of its own
+    alone = mix_down({"tracks": [track([{"filename": "m.wav", "startTime": 1.0}])]}, tmp_generations).audio
+    assert mix[SR + SR // 4] == pytest.approx(alone[SR + SR // 4], abs=1e-5)
+
+
+def test_mono_upmix_only_where_stereo_overlaps_with_pan(tmp_generations):
+    write_wav(tmp_generations / "m.wav", dc(1.0, 0.3))
+    write_wav(tmp_generations / "s.wav", dc(0.5, 0.1, channels=2))
+    clips = [{"filename": "m.wav", "startTime": 0}, {"filename": "s.wav", "startTime": 0}]
+    mix = mix_down({"tracks": [track(clips, pan=-1)]}, tmp_generations).audio
+    assert mix[SR // 4] == pytest.approx([0.8, 0.0], abs=1e-4)          # up-mixed, stereo law: L+R to the left
+    assert mix[SR // 2 + SR // 4] == pytest.approx([0.3, 0.0], abs=1e-4)  # mono law, hard left: gain 1
+
+
 # ── Clip placement ──────────────────────────────────────────────────────────
 
 def test_offset_duration_and_fractional_loops(tmp_generations):
