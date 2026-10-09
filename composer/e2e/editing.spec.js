@@ -99,6 +99,15 @@ test('dragging the fade-in handle stores fadeIn in the project; double-click rem
   expect(c.fadeOut).toBeGreaterThan(0);
 });
 
+test('the full file name is in the clip tooltip and the clip menu header', async ({ page, pageErrors }) => {
+  const box = await setup(page, [{ file: 'Loops/beat.wav', at: 2 }]);
+  await page.mouse.move(box.x + timeX(3), box.y + trackY(0));
+  await expect(page.locator('#timeline-canvas')).toHaveAttribute('title', 'Loops/beat.wav');
+  await page.mouse.click(box.x + timeX(3), box.y + trackY(0), { button: 'right' });
+  await expect(page.locator('#ctx-clip-title')).toHaveText('Loops/beat.wav');
+  await page.keyboard.press('Escape');
+});
+
 const byFile = async (page) => {
   const state = await getState(page);
   const out = {};

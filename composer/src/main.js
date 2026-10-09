@@ -314,6 +314,13 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     setItemText('delete', many('Delete Clip', 'Delete'));
     setItemText('duplicate', many('Duplicate Clip', 'Duplicate'));
     setItemText('split', n > 1 ? `Split ${n} Clips Here` : 'Split Here');
+    // Header: the full file name (timeline labels are shortened); textContent, never HTML.
+    const title = document.getElementById('ctx-clip-title');
+    if (title) {
+      const menuClip = findClip(menuClipId);
+      title.textContent = n > 1 ? `${n} clips selected` : (menuClip?.filename || '');
+      title.title = menuClip?.filename || '';
+    }
     showContextMenu(e.clientX, e.clientY, 'clip');
   } else {
     showContextMenu(e.clientX, e.clientY, 'timeline');

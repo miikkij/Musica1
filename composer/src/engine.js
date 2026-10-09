@@ -13,6 +13,7 @@ import { trimStartFields } from './model/clipedit.js';
 import { effectiveFades, fadeGainAt } from './model/fades.js';
 import { planGroupMove, clipsInRect } from './model/selection.js';
 import { copyClips, pastePlan } from './model/clipboard.js';
+import { displayName } from './model/clipname.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
@@ -742,10 +743,6 @@ function drawTrack(track, index, displayW) {
   ctx.stroke();
 }
 
-function clipLabel(filename) {
-  return filename.split('/').pop().replace(/\.wav$/i, '');
-}
-
 function drawClip(clip, track, trackY) {
   const x1 = timeToX(clip.startTime);
   const x2 = timeToX(clipEnd(clip));
@@ -811,10 +808,10 @@ function drawClip(clip, track, trackY) {
     ctx.fillStyle = '#ddd';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
-    const name = (clip.mute ? '[muted] ' : '') + clipLabel(clip.filename);
+    const name = (clip.mute ? '[muted] ' : '') + displayName(clip.filename, clip.meta);
     const maxChars = Math.floor((clipW - 10) / 6);
-    const displayName = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
-    ctx.fillText(displayName, x1 + 4, clipY + 12);
+    const shown = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
+    ctx.fillText(shown, x1 + 4, clipY + 12);
   }
 
   ctx.restore();
@@ -1414,9 +1411,17 @@ function onDragMove(e) {
   }
 }
 
+/** Hover tooltip: the full file name of the clip under the pointer (labels are shortened). */
+function updateClipTooltip(pos) {
+  const clip = pos.x >= TRACK_HEADER_WIDTH && pos.y >= RULER_HEIGHT ? clipAtPos(pos.x, pos.y) : null;
+  const title = clip ? clip.filename : '';
+  if (canvas.title !== title) canvas.title = title;
+}
+
 function onHover(e) {
   if (dragState) return;
   const pos = getCanvasPos(e);
+  updateClipTooltip(pos);
   if (pos.y < RULER_HEIGHT && pos.x >= TRACK_HEADER_WIDTH) {
     canvas.style.cursor = loopEdgeAt(pos.x) ? 'ew-resize' : 'pointer';
     return;
@@ -1592,7 +1597,7 @@ async function onDrop(e) {
       await addClipFromLibrary({ trackId: track.id, filename: clipData.filename, startTime, meta });
       toast(`Added to ${track.name}`, 'success', 2000);
     } else if (index >= tracks().length) {
-      const name = clipLabel(clipData.filename).slice(0, 20);
+      const name = displayName(clipData.filename, clipData.meta || {}).slice(0, 20);
       const { track: newTrack } = await addClipFromLibrary({ newTrackName: name, filename: clipData.filename, startTime, meta });
       toast(`New track: ${newTrack.name}`, 'success', 2000);
     }
