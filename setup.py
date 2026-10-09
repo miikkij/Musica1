@@ -3,10 +3,10 @@ from setuptools import setup, find_packages
 setup(
     name='stable-audio-tools',
     version='0.0.16',
-    url='https://github.com/Stability-AI/stable-audio-tools.git',
+    url='https://github.com/RoyalCities/RC-stable-audio-tools.git',
     author='Stability AI',
     description='Training and inference tools for generative audio models from Stability AI',
-    packages=find_packages(),  
+    packages=find_packages(),
     install_requires=[
         'aeiou<=0.0.20',
         'alias-free-torch<=0.0.6',
@@ -16,7 +16,10 @@ setup(
         'einops-exts<=0.0.4',
         'ema-pytorch<=0.2.3',
         'encodec<=0.1.1',
-        'gradio>=3.42.0',
+
+        # Upstream v1.4 tests 6.5.1; Musica1 runs 6.9.x. Stay on the 6.x line.
+        'gradio>=6.5.1,<7',
+
         'huggingface_hub',
         'importlib-resources<=5.12.0',
         'k-diffusion<=0.1.1',
@@ -35,18 +38,30 @@ setup(
         'sentencepiece<=0.1.99',
         's3fs',
         'soxr',
-        'scipy==1.8.1', 
-        'torch>=2.0.1',
-        'torchaudio>=2.0.2',
+        'scipy==1.8.1',
+
+        # Required by older librosa/pkg_resources stack
+        'setuptools<81',
+
+        # Tested against PyTorch 2.5.1.
+        # Platform-specific CUDA/MPS installation is handled in the README.
+        'torch==2.5.1',
+        'torchaudio==2.5.1',
+
         'torchmetrics<=0.11.4',
         'tqdm',
-        'transformers',
+
+        # Tested text-conditioning stack
+        'transformers>=5.0.0,<6',
+
         'v-diffusion-pytorch<=0.0.2',
         'vector-quantize-pytorch<=1.9.14',
         'wandb<=0.15.4',
         'webdataset<=0.2.48',
         'x-transformers<1.27.0',
-        'basic_pitch',
-        'hffs'
+
+        # MIDI extraction / UI additions
+        'basic_pitch==0.4.0',
+        'hffs',
     ],
 )
