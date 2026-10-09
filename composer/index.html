@@ -52,16 +52,16 @@
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
             <h3 style="margin:0">Generate</h3>
             <div style="display:flex;gap:4px;">
-              <button id="btn-gen-help" class="btn-sm" title="Prompt guide">?</button>
-              <button id="btn-random-prompt" class="btn-sm" title="Random prompt">&#127922;</button>
+              <button id="btn-gen-help" class="btn-sm" title="Prompt guide" aria-label="Prompt guide">?</button>
+              <button id="btn-random-prompt" class="btn-sm" title="Random prompt" aria-label="Random prompt">&#127922;</button>
               <button id="btn-sidebar-collapse" class="btn-sm" title="Hide the sidebar (Ctrl+B)" aria-label="Hide the sidebar" aria-controls="sidebar">&laquo;</button>
             </div>
           </div>
           <div class="gen-selectors">
-            <select id="gen-generator" title="Generator"></select>
-            <select id="gen-mode" title="Mode"></select>
+            <select id="gen-generator" title="Generator" aria-label="Generator"></select>
+            <select id="gen-mode" title="Mode" aria-label="Mode"></select>
           </div>
-          <textarea id="gen-prompt" placeholder="Enter prompt... (e.g. Rhodes Piano, Warm, Rich, Chord Progression)" rows="3"></textarea>
+          <textarea id="gen-prompt" aria-label="Prompt" placeholder="Enter prompt... (e.g. Rhodes Piano, Warm, Rich, Chord Progression)" rows="3"></textarea>
           <div id="prompt-autocomplete"></div>
           <div id="gen-fields" class="gen-controls"></div>
           <div style="display:flex;gap:4px;margin-bottom:6px;">

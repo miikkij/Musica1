@@ -275,3 +275,29 @@ test('key badges: conventional spelling, tooltip, correction dialog posts the ov
   expect((await getState(page)).tracks[0].clips[0].meta.keySource).toBeUndefined();
   await expect(page.locator('#clip-list .clip-key-badge')).toHaveText('Eb');
 });
+
+test('sidebar polish: icon-only buttons are labelled, text is at least 11px, focus is visible', async ({ page, pageErrors }) => {
+  await mockLibrary(page);
+  await page.goto('/');
+  await expect(rows(page)).toHaveCount(5);
+  const report = await page.evaluate(() => {
+    const sidebar = document.getElementById('sidebar');
+    const unlabelled = [...document.querySelectorAll('#sidebar button, #sidebar-resizer, #btn-sidebar-open')]
+      .filter((b) => !/[A-Za-z]{2}/.test(b.textContent) && !b.getAttribute('aria-label'))
+      .map((b) => b.outerHTML.slice(0, 80));
+    const small = [...sidebar.querySelectorAll('*')]
+      .filter((el) => el.offsetParent !== null && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
+      .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 11)
+      .map((el) => `${el.tagName}.${el.className}: ${getComputedStyle(el).fontSize}`);
+    return { unlabelled, small };
+  });
+  expect(report.unlabelled).toEqual([]);
+  expect(report.small).toEqual([]);
+
+  // Keyboard focus draws a visible outline.
+  await page.focus('#clip-search');
+  await page.keyboard.press('Tab');                     // first chip
+  await expect(page.locator('#clip-chips .lib-chip').first()).toBeFocused();
+  const outline = await page.locator('#clip-chips .lib-chip').first().evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(outline).toBe('solid');
+});

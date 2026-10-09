@@ -9,6 +9,7 @@ import { toggleAudition, isAuditioning } from './audition.js';
 import { recentResults, rerunRequest, resultSummary } from '../../model/genresults.js';
 import { MODE_LABELS } from '../../model/genform.js';
 import { displayName } from '../../model/clipname.js';
+import { generationMeta } from './state.js';
 import { clipPayload, attachClipDrag } from '../library/drag.js';
 import { addPreviewControls } from '../library/preview-ui.js';
 import { getLibraryClip } from '../library/library.js';
@@ -24,8 +25,9 @@ const els = {};
 /** One draggable take row; `item` is the job result item ({filename, midi, meta}). */
 function takeRow(entry, item, prefix = '') {
   const lib = getLibraryClip(item.filename);
-  const meta = { ...(item.meta || {}), ...(entry.prompt && !item.meta?.prompt ? { prompt: entry.prompt } : {}) };
-  const name = displayName(item.filename, meta);
+  // Same name as the library row: the take's generation meta, the job prompt as a fallback.
+  const meta = generationMeta(item.filename) || item.meta || {};
+  const name = displayName(item.filename, meta.prompt ? meta : { ...meta, prompt: entry.prompt });
 
   const li = document.createElement('li');
   li.className = 'clip-row gen-result-take';

@@ -5,6 +5,10 @@
   --bg-track: #1e1e3a;
   --text: #e0e0e0;
   --text-muted: #a3a8b8;     /* secondary text: >= 4.5:1 on --bg-mid / --bg-track */
+  --text-dim: #8b91a3;       /* de-emphasised values (defaults): still >= 4.5:1 on --bg-mid */
+  --text-danger: #ff7a8f;    /* error text: readable on the dark panels (--accent is ~3.8:1) */
+  --text-ok: #5fd39a;
+  --focus: #4dabf7;          /* keyboard focus ring */
   --accent: #e94560;
   --accent2: #533483;
   --accent3: #0f3460;
@@ -352,17 +356,17 @@ body.sidebar-resizing {
 
 #gen-status {
   font-size: 11px;
-  color: var(--accent2);
+  color: var(--text-muted);
   min-height: 16px;
   word-break: break-word;
 }
 
 #gen-status.error {
-  color: var(--accent);
+  color: var(--text-danger);
 }
 
 #gen-status.success {
-  color: #4caf82;
+  color: var(--text-ok);
 }
 
 .btn-sm {
@@ -383,7 +387,9 @@ body.sidebar-resizing {
 /* Clip Library */
 #clip-library {
   padding: 12px;
-  flex: 1 1 auto;
+  flex: 1 0 auto;           /* fills the rest of the sidebar, but never shrinks below: */
+  min-height: 360px;        /* a tall Generate panel scrolls the sidebar instead */
+  height: 0;                /* (lets the list scroll inside the remaining height) */
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -611,13 +617,13 @@ body.sidebar-resizing {
   cursor: default;
   background: transparent;
   border-color: transparent;
-  color: #888;
+  color: var(--text-muted);
   font-size: 11px;
   padding: 6px;
 }
 
 #clip-list li.clip-list-msg.error {
-  color: var(--accent);
+  color: var(--text-danger);
 }
 
 /* Timeline Container */
@@ -1202,7 +1208,7 @@ body.sidebar-resizing {
 }
 
 .ac-category {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 6px;
   border-radius: 3px;
   text-transform: uppercase;
@@ -1233,8 +1239,8 @@ body.sidebar-resizing {
 }
 
 .info-toggle {
-  color: #666;
-  font-size: 10px;
+  color: var(--text-muted);
+  font-size: 11px;
   cursor: pointer;
   user-select: none;
   border: none;
@@ -1243,11 +1249,16 @@ body.sidebar-resizing {
 }
 
 .info-toggle:hover {
-  color: #999;
+  color: var(--text);
+  background: none;
+}
+
+.info-label {
+  color: var(--text-muted);
 }
 
 .info-simple {
-  color: #888;
+  color: var(--text-muted);
 }
 
 .info-simple .info-val {
@@ -1258,11 +1269,11 @@ body.sidebar-resizing {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px 12px;
-  color: #666;
+  color: var(--text-dim);
 }
 
 .info-grid .info-val {
-  color: #666;
+  color: var(--text-dim);
 }
 
 .info-grid .info-changed {
@@ -1326,10 +1337,10 @@ body.sidebar-resizing {
 #gen-fields input[type="text"] { width: 110px; }
 .gen-clip-field { display: flex; gap: 4px; align-items: center; }
 .gen-clip-name {
-  flex: 1; min-width: 0; font-size: 10px; opacity: 0.8;
+  flex: 1; min-width: 0; font-size: 11px; color: var(--text-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.gen-more summary { cursor: pointer; font-size: 11px; opacity: 0.75; margin-bottom: 4px; }
+.gen-more summary { cursor: pointer; font-size: 11px; color: var(--text-muted); margin-bottom: 4px; }
 .gen-more label { margin-bottom: 4px; }
 .gen-run { display: flex; gap: 4px; align-items: stretch; }
 .gen-run #btn-generate { flex: 1; }
@@ -1361,14 +1372,31 @@ body.sidebar-resizing {
 .gen-result-actions .btn-sm { flex: 1; font-size: 11px; }
 #gen-history-box { margin-top: 6px; font-size: 11px; }
 #gen-history-box[hidden] { display: none; }
-#gen-history-box summary { cursor: pointer; opacity: 0.75; }
+#gen-history-box summary { cursor: pointer; color: var(--text-muted); }
 #gen-history { list-style: none; max-height: 140px; overflow-y: auto; margin-top: 4px; }
 .gen-hist { padding: 3px 0; border-bottom: 1px solid var(--border); }
 .gen-hist-head { display: flex; gap: 6px; align-items: center; }
 .gen-hist-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gen-hist-error .gen-hist-head span:first-child { color: var(--accent); }
-.gen-hist-done .gen-hist-head span:first-child { color: #4caf82; }
-.gen-hist-msg { font-size: 10px; color: var(--accent); opacity: 0.85; word-break: break-word; }
+.gen-hist-error .gen-hist-head span:first-child { color: var(--text-danger); }
+.gen-hist-done .gen-hist-head span:first-child { color: var(--text-ok); }
+.gen-hist-msg { font-size: 11px; color: var(--text-danger); word-break: break-word; }
+
+/* ── Sidebar accessibility: visible keyboard focus (text is 11px minimum) ── */
+#sidebar :focus-visible,
+#sidebar-resizer:focus-visible,
+.sidebar-reopen:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+#sidebar input:focus-visible,
+#sidebar select:focus-visible,
+#sidebar textarea:focus-visible {
+  outline-offset: 0;
+}
+.clip-row:focus-visible {
+  outline-offset: -1px;
+  border-color: var(--focus);
+}
 
 /* Clip library: variation groups */
 #clip-list li.clip-group {

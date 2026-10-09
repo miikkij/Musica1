@@ -120,6 +120,7 @@ function fieldControl(field, value, onChange) {
       clear.className = 'btn-sm';
       clear.textContent = '×';
       clear.title = 'Clear';
+      clear.setAttribute('aria-label', `Clear ${field.title || field.name}`);
       clear.addEventListener('click', () => { onChange(''); renderFields(); });
       wrap.append(clear);
     }
@@ -215,6 +216,7 @@ function renderHistory() {
       play.className = 'btn-sm';
       play.textContent = isAuditioning(e.files) ? '■' : '▶';
       play.title = e.files.length > 1 ? 'Audition all takes in sequence' : 'Preview';
+      play.setAttribute('aria-label', `${isAuditioning(e.files) ? 'Stop' : play.title}: ${e.label || e.mode}`);
       play.addEventListener('click', () => toggleAudition(e.files, { onChange: () => renderHistory() }));
       head.append(play);
     }

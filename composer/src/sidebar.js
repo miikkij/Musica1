@@ -361,7 +361,7 @@ function updateSummary() {
     el.innerHTML = `
       <div class="info-header">
         <span class="info-simple">${parts.length > 0 ? parts.join(' &middot; ') : 'Default settings'}</span>
-        <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
+        <button type="button" class="info-toggle" id="info-toggle-btn" aria-expanded="false" aria-label="Show all generation settings">${toggleLabel}</button>
       </div>`;
   } else {
     const cls = (key, val) => {
@@ -382,8 +382,8 @@ function updateSummary() {
 
     el.innerHTML = `
       <div class="info-header">
-        <span style="color:#666;font-size:10px">Settings</span>
-        <span class="info-toggle" id="info-toggle-btn">${toggleLabel}</span>
+        <span class="info-label">Settings</span>
+        <button type="button" class="info-toggle" id="info-toggle-btn" aria-expanded="true" aria-label="Show the settings summary only">${toggleLabel}</button>
       </div>
       <div class="info-grid">
         <span>Steps: <span class="info-val ${cls('steps', o.steps)}">${escHtml(o.steps)}</span></span>
