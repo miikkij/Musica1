@@ -228,7 +228,7 @@ def test_clip_guard_warns(client, tmp_generations):
     project = {"tracks": [track(clips, id="a"), track(clips, id="b")]}
     resp = client.post("/api/export", json=project)
     assert resp.status_code == 200
-    assert "clipped" in resp.headers["X-Musica1-Warning"]
+    assert "limited" in resp.headers["X-Musica1-Warning"]
     assert float(resp.headers["X-Musica1-Peak-dBFS"]) > 0
     data, _ = read_mix(resp)
     assert np.max(np.abs(data)) <= 1.0
@@ -249,3 +249,53 @@ def test_120s_clip_with_automation_is_fast(tmp_generations):
         mix_down(project, tmp_generations)
         timings.append(time.perf_counter() - t0)
     assert min(timings) < 0.2, f"mix took {min(timings):.3f}s (old chunked pydub path: ~4.25s)"
+
+
+# ── Over-0 dBFS mixes are limited, not hard-clipped (review fix) ────────────
+
+def sine(seconds, freq=220.0, amp=0.9, sr=SR):
+    t = np.arange(int(seconds * sr)) / sr
+    mono = (amp * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+    return np.stack([mono, mono], axis=1)
+
+
+def test_hot_mix_is_limited_to_minus_1_dbfs_not_clipped(client, tmp_generations):
+    write_wav(tmp_generations / "s.wav", sine(1.0))
+    clips = [{"filename": "s.wav", "startTime": 0}]
+    project = {"tracks": [track(clips, id="a"), track(clips, id="b")]}   # 1.8 peak
+    resp = client.post("/api/export", json=project)
+    assert resp.status_code == 200
+    data, _ = read_mix(resp)
+    assert np.max(np.abs(data)) <= 10 ** (-1 / 20) + 2e-3
+    # Gain reduction keeps the waveform shape; hard clipping at 1.0 would flatten the tops.
+    ref = sine(1.0, amp=1.8)[:, 0]
+    corr = np.corrcoef(data[:, 0], ref)[0, 1]
+    assert corr > 0.999, corr
+    warning = resp.headers["X-Musica1-Warning"]
+    assert "limited" in warning and "Loudness" in warning
+    assert float(resp.headers["X-Musica1-Peak-dBFS"]) > 0
+
+
+@pytest.mark.parametrize("value, normalized", [("false", "false"), ("true", "true"), (False, "false"), (True, "true"),
+                                               (0, "false"), (1, "true")])
+def test_normalize_in_body_is_a_real_bool(client, tmp_generations, value, normalized):
+    write_wav(tmp_generations / "q.wav", dc(0.5, 0.1, channels=2))
+    project = {"tracks": [track([{"filename": "q.wav", "startTime": 0}])], "normalize": value}
+    resp = client.post("/api/export", json=project)
+    assert resp.status_code == 200
+    assert resp.headers["X-Musica1-Normalized"] == normalized
+
+
+def test_normalize_garbage_is_422(client, tmp_generations):
+    write_wav(tmp_generations / "q.wav", dc(0.5, 0.1, channels=2))
+    project = {"tracks": [track([{"filename": "q.wav", "startTime": 0}])], "normalize": "maybe"}
+    assert client.post("/api/export", json=project).status_code == 422
+
+
+@pytest.mark.parametrize("query", ["start=0.5&end=0.50001&target_lufs=-14", "start=3&end=3.00001&target_lufs=-14",
+                                   "start=0.5&end=0.50001"])
+def test_empty_range_is_422(client, tmp_generations, query):
+    write_wav(tmp_generations / "q.wav", dc(1.0, 0.3, channels=2))
+    project = {"tracks": [track([{"filename": "q.wav", "startTime": 0}])]}
+    resp = client.post(f"/api/export?{query}", json=project)
+    assert resp.status_code == 422 and "empty" in resp.json()["detail"]

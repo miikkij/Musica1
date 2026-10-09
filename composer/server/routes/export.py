@@ -11,6 +11,20 @@ from composer.server.services.audio import MissingClipsError, crop_mix, encode_m
 
 router = APIRouter(prefix="/api", tags=["export"])
 
+_TRUE = {"true", "1", "yes", "on"}
+_FALSE = {"false", "0", "no", "off", ""}
+
+
+def _as_bool(value, name: str) -> bool:
+    """A JSON bool, 0/1 or a "true"/"false" string; anything else is a 422."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.strip().lower() in _TRUE | _FALSE:
+        return value.strip().lower() in _TRUE
+    raise HTTPException(status_code=422, detail=f"{name} must be true or false")
+
 
 @router.post("/export")
 def export_mix(
@@ -27,7 +41,7 @@ def export_mix(
     limited to ``true_peak_limit_db`` dBTP (normalize is then ignored). The measured integrated
     loudness and true peak of the result come back as X-Musica1-LUFS / X-Musica1-True-Peak."""
     if normalize is None:
-        normalize = bool(project.get("normalize", False))
+        normalize = _as_bool(project.get("normalize", False), "normalize")
     if target_lufs is None and project.get("target_lufs") is not None:
         try:
             target_lufs = float(project["target_lufs"])
@@ -50,6 +64,8 @@ def export_mix(
         if start is not None and end is not None and end <= start:
             raise HTTPException(status_code=422, detail="end must be after start")
         result = crop_mix(result, start, end)
+        if len(result.audio) == 0:
+            raise HTTPException(status_code=422, detail="The export range is empty (shorter than one sample)")
 
     report = None
     if mastering:
@@ -83,6 +99,7 @@ def export_mix(
             )
     if result.clipped:
         headers["X-Musica1-Warning"] = (
-            f"Mix peaked at +{result.peak_dbfs:.1f} dBFS and was clipped; lower volumes or export with normalize=true"
+            f"Mix peaked at +{result.peak_dbfs:.1f} dBFS, so it was limited to -1 dBFS. For a cleaner result "
+            "lower the track volumes, or pick a Loudness target in Export"
         )
     return Response(content=data, media_type=media_type, headers=headers)

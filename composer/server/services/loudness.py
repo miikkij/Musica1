@@ -58,6 +58,8 @@ def true_peak_db(audio: np.ndarray) -> float | None:
 def limit(audio: np.ndarray, sr: int, ceiling_db: float) -> tuple[np.ndarray, float]:
     """Brick-wall limit to ``ceiling_db`` true peak. Returns (audio, max gain reduction dB)."""
     from scipy.ndimage import minimum_filter1d, uniform_filter1d
+    if not len(audio):
+        return audio, 0.0
     ceiling = 10 ** (ceiling_db / 20)
     env = _oversampled_peaks(audio)
     if env.max() <= ceiling:

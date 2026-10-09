@@ -15,6 +15,10 @@ from composer.server.services.paths import safe_join
 MIX_SAMPLE_RATE = 44100
 
 
+# Ceiling for mixes that go over 0 dBFS without a loudness target (dBTP).
+SAFETY_CEILING_DB = -1.0
+
+
 class MissingClipsError(Exception):
     def __init__(self, filenames: list[str]):
         super().__init__(f"Missing clip files: {', '.join(filenames)}")
@@ -26,7 +30,7 @@ class MixResult:
     audio: np.ndarray          # float32, shape (frames, 2)
     sample_rate: int
     peak_dbfs: float           # before any normalisation / clip guard
-    clipped: bool              # peak exceeded 0 dBFS and was hard-limited
+    clipped: bool              # peak exceeded 0 dBFS, so the mix was limited to -1 dBFS
     normalized: bool
 
 
@@ -192,7 +196,10 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     if normalize and peak > 0:
         mix *= np.float32(10 ** (-1.0 / 20) / peak)
     elif peak > 1.0 and limit:
-        np.clip(mix, -1.0, 1.0, out=mix)
+        # Gain reduction (true-peak limiter), never a hard clip: clipping flattens the
+        # waveform tops and distorts; the limiter only turns the loud moments down.
+        from composer.server.services import loudness
+        mix, _ = loudness.limit(mix, sr, SAFETY_CEILING_DB)
         clipped = True
     return MixResult(mix, sr, peak_dbfs, clipped, normalize and peak > 0)
 
