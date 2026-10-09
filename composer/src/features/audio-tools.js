@@ -6,14 +6,16 @@
  * cached analysis for the same file, which is display-only (no document edit).
  * Every document change made here is one undoable store commit.
  */
-import { analyzeClip } from '../api.js';
+import { analyzeClip, stretchClip } from '../api.js';
 import { trackJob } from './jobs.js';
 import { addContextMenuItems } from '../context-menu.js';
 import { setClipDecorator, requestDraw, getSelectedClip } from '../engine.js';
 import { setClipRowDecorator } from '../sidebar.js';
-import { doc, commit, subscribe } from '../store.js';
-import { toast } from '../toast.js';
-import { clipBadge, shortKey, formatBpm } from '../model/musickey.js';
+import { doc, commit, subscribe, findClip } from '../store.js';
+import { loadAudioBuffer } from '../audio/buffers.js';
+import { toast, dialogSelect } from '../toast.js';
+import { clipBadge, shortKey, formatBpm, transposeKey, bpmMismatch } from '../model/musickey.js';
+import { planRender, rescaleClip } from '../model/derived.js';
 
 const WARN = '#f59e0b';
 const libraryMeta = new Map(); // filename -> meta from GET /api/clips (analysis cache)
@@ -139,6 +141,82 @@ async function analyzeSelected() {
   }
 }
 
+// ── Tempo match / transpose ─────────────────────────────────────────────────
+
+/** Tempo of a clip: meta/library, else analyse it now. */
+async function clipTempo(clip) {
+  const known = effectiveMeta(clip).bpm;
+  if (known > 0) return known;
+  const analysis = await analyzeFile(clip.filename);
+  return analysis.bpm > 0 ? analysis.bpm : null;
+}
+
+/**
+ * Re-render a clip from its original file with the given total tempo/transposition
+ * and swap it in place (same start, loop count; offset and length rescaled). One commit.
+ */
+async function renderDerived(clip, { targetBpm, semitones, label, meta = {} }) {
+  const plan = planRender(clip, { currentBpm: effectiveMeta(clip).bpm ?? null, targetBpm, semitones });
+  let filename = plan.source;
+  if (!plan.identity) {
+    toast(`${label}...`, 'info', 2000);
+    const res = await stretchClip(plan.source, {
+      originalBpm: plan.sourceBpm, targetBpm: plan.sourceBpm ? plan.targetBpm : null, semitones: plan.semitones,
+    });
+    filename = res.output_filename;
+  }
+  const buffer = await loadAudioBuffer(filename);
+  const live = findClip(clip.id);
+  if (!live) return toast('The clip was removed meanwhile', 'warning');
+  Object.assign(live, rescaleClip(live, plan.ratio, buffer.duration, live.buffer?.duration ?? null));
+  live.filename = filename;
+  live.buffer = buffer;
+  live.missing = false;
+  live.meta = { ...(live.meta || {}), ...plan.meta, ...meta };
+  commit(label);
+  requestDraw();
+}
+
+async function matchTempo() {
+  const clip = getSelectedClip();
+  if (!clip) return toast('Click a clip first', 'warning');
+  try {
+    const bpm = await clipTempo(clip);
+    if (!bpm) return toast('No tempo detected for this clip', 'warning');
+    if (!bpmMismatch(bpm, doc.bpm, 0.01)) return toast(`Already at ${formatBpm(doc.bpm)} BPM`, 'info');
+    await renderDerived(clip, {
+      targetBpm: doc.bpm, semitones: clip.meta?.semitones || 0, label: 'Match project tempo',
+    });
+    toast(`${formatBpm(bpm)} → ${formatBpm(doc.bpm)} BPM`, 'success', 2500);
+  } catch (err) {
+    if (!err.cancelled) toast(`Tempo match failed: ${err.message}`, 'error');
+  }
+}
+
+async function transpose() {
+  const clip = getSelectedClip();
+  if (!clip) return toast('Click a clip first', 'warning');
+  const current = clip.meta?.semitones || 0;
+  const options = [];
+  for (let n = 12; n >= -12; n--) if (n !== 0) options.push(n > 0 ? `+${n}` : `${n}`);
+  if (current) options.push('Reset to original pitch');
+  const key = effectiveMeta(clip).key;
+  const title = key ? `Transpose (now ${shortKey(key)}${current ? `, ${current > 0 ? '+' : ''}${current} st` : ''})` : 'Transpose by semitones';
+  const choice = await dialogSelect(title, options);
+  if (!choice) return;
+  const delta = choice.startsWith('Reset') ? -current : parseInt(choice, 10);
+  try {
+    const bpm = effectiveMeta(clip).bpm ?? null;
+    const newKey = key ? transposeKey(key, delta) : null;
+    await renderDerived(clip, {
+      targetBpm: bpm, semitones: current + delta, label: 'Transpose clip', meta: newKey ? { key: newKey } : {},
+    });
+    toast(`Transposed ${delta > 0 ? '+' : ''}${delta} st${newKey ? ` → ${shortKey(newKey)}` : ''}`, 'success', 2500);
+  } catch (err) {
+    if (!err.cancelled) toast(`Transpose failed: ${err.message}`, 'error');
+  }
+}
+
 /**
  * @param {{getProjectKey: () => string|null}} opts  Project key, e.g. "C minor"
  */
@@ -149,6 +227,8 @@ export function initAudioTools({ getProjectKey }) {
 
   addContextMenuItems('clip', [
     { action: 'analyze', label: 'Analyze (BPM / key)', onClick: analyzeSelected },
+    { action: 'match-tempo', label: 'Match Project Tempo', onClick: matchTempo },
+    { action: 'transpose', label: 'Transpose...', onClick: transpose },
   ]);
 
   // Warning tints follow the project tempo and key.

@@ -1,7 +1,6 @@
 import io
 from dataclasses import dataclass
 
-import librosa
 import numpy as np
 import soundfile as sf
 import soxr
@@ -9,18 +8,6 @@ from pathlib import Path
 from pydub import AudioSegment
 
 from composer.server.services.paths import safe_join
-
-
-def detect_bpm(filepath: Path) -> float | None:
-    try:
-        y, sr = librosa.load(str(filepath), sr=None)
-        tempo, _ = librosa.beat.beat_track(y=y, sr=sr)
-        bpm = float(np.atleast_1d(tempo)[0])
-        if bpm < 40 or bpm > 300 or np.isnan(bpm):
-            return None
-        return round(bpm, 1)
-    except Exception:
-        return None
 
 
 # ── Mix-down (contract 2) ───────────────────────────────────────────────────
@@ -221,30 +208,15 @@ def encode_mix(result: MixResult, fmt: str) -> tuple[bytes, str, str]:
 
 
 def loop_clip(filepath: Path, repeat_count: int, output_dir: Path) -> Path:
-    """Repeat a WAV file N times and save as a new file.
+    """Repeat a WAV file N times and save as a new file (same sample format).
     If repeat_count is 1, returns the original path unchanged.
     """
     if repeat_count <= 1:
         return filepath
-    audio = AudioSegment.from_wav(str(filepath))
-    looped = audio * repeat_count
-    output_name = f"{filepath.stem}_loop{repeat_count}.wav"
-    output_path = output_dir / output_name
-    looped.export(str(output_path), format="wav")
-    return output_path
-
-
-def time_stretch_clip(filepath: Path, original_bpm: float, target_bpm: float, output_dir: Path) -> Path:
-    y, sr = librosa.load(str(filepath), sr=None, mono=False)
-    rate = target_bpm / original_bpm
-    if y.ndim == 1:
-        stretched = librosa.effects.time_stretch(y, rate=rate)
-    else:
-        channels = [librosa.effects.time_stretch(y[ch], rate=rate) for ch in range(y.shape[0])]
-        stretched = np.stack(channels)
-    output_name = f"{filepath.stem}_stretched_{int(target_bpm)}bpm.wav"
-    output_path = output_dir / output_name
-    sf.write(str(output_path), stretched.T if stretched.ndim > 1 else stretched, sr)
+    info = sf.info(str(filepath))
+    audio, sr = sf.read(str(filepath), dtype="float32", always_2d=True)
+    output_path = output_dir / f"{filepath.stem}_loop{repeat_count}.wav"
+    sf.write(str(output_path), np.tile(audio, (repeat_count, 1)), sr, subtype=info.subtype)
     return output_path
 
 
