@@ -8,7 +8,9 @@ import {
 import { legacyView } from './model/project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
 import { initMinimap } from './minimap.js';
-import { toast, dialogInfo, dialogSelect } from './toast.js';
+import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
+import { barDuration, formatTime } from './model/timebase.js';
+import { clipEnd, contentEnd } from './model/loop.js';
 import {
   initEngine,
   getSelectedClip,
@@ -32,7 +34,7 @@ import {
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
   removeClip, duplicateClip, setClipLoopCount, setBpm, setMasterVolume, moveTrack, findTrack,
-  setTimeSignature,
+  setTimeSignature, loopClipUntil,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -296,19 +298,57 @@ initContextMenu(async (action) => {
       break;
 
     case 'loop2':
-    case 'loop4':
-    case 'loopfill': {
+    case 'loop4': {
       if (!clip) {
         toast('Click a clip first', 'warning');
         break;
       }
-      const count = action === 'loop2' ? 2 : action === 'loop4' ? 4 : 8;
+      const count = action === 'loop2' ? 2 : 4;
       setClipLoopCount(clip.id, count, `Loop x${count}`);
       toast(`Loop set to x${count}`, 'success', 2000);
       break;
     }
+
+    case 'loopfill':
+      if (!clip) {
+        toast('Click a clip first', 'warning');
+        break;
+      }
+      await loopToFill(clip);
+      break;
   }
 });
+
+/** Ask how far to loop a clip, then extend it to end exactly there (one undo entry). */
+async function loopToFill(clip) {
+  const bar = barDuration(doc.bpm, doc.timeSignature);
+  const targets = [];
+  if (projectState.targetLength && projectState.targetLength > clip.startTime) {
+    targets.push({ label: `Song length (${formatTime(projectState.targetLength)})`, end: projectState.targetLength });
+  }
+  if (doc.loopRegion && doc.loopRegion.end > clip.startTime) {
+    targets.push({ label: `Loop region end (${formatTime(doc.loopRegion.end)})`, end: doc.loopRegion.end });
+  }
+  const arrangementEnd = contentEnd(doc.tracks);
+  if (arrangementEnd > clipEnd(clip) + 0.01) {
+    targets.push({ label: `End of arrangement (${formatTime(arrangementEnd)})`, end: arrangementEnd });
+  }
+  for (const n of [4, 8, 16, 32]) targets.push({ label: `${n} bars`, end: clip.startTime + n * bar });
+  targets.push({ label: 'Custom number of bars...', custom: true });
+
+  const choice = await dialogSelect('Loop to fill: how long?', targets.map(t => t.label));
+  const target = targets.find(t => t.label === choice);
+  if (!target) return;
+  let end = target.end;
+  if (target.custom) {
+    const answer = await dialogPrompt('Number of bars:', '16');
+    const bars = parseFloat(answer);
+    if (!(bars > 0)) return;
+    end = clip.startTime + bars * bar;
+  }
+  loopClipUntil(clip.id, end);
+  toast(`Looped to ${formatTime(end)}`, 'success', 2000);
+}
 
 // ── Keyboard shortcuts ────────────────────────────────────────────────────────
 document.addEventListener('keydown', (e) => {
@@ -474,15 +514,6 @@ function showHelp() {
     <p>Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
   `);
 }
-
-// ── Ctrl+scroll zoom on timeline container ───────────────────────────────────
-playlistContainer.addEventListener('wheel', (e) => {
-  if (e.ctrlKey || e.metaKey) {
-    e.preventDefault();
-    if (e.deltaY < 0) zoomIn();
-    else zoomOut();
-  }
-}, { passive: false });
 
 // Read-only debug hook for e2e tests and the console (dev builds only).
 if (import.meta.env.DEV) {

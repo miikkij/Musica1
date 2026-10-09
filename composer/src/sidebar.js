@@ -116,6 +116,11 @@ function updateAutocomplete(textarea) {
   acVisible = true;
 }
 
+/** Escape text (e.g. a negative prompt from a loaded project) before it goes into innerHTML. */
+function escHtml(str) {
+  return String(str).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
 /** Render the filtered suggestions into the dropdown */
 function renderAutocomplete(dropdown) {
   dropdown.innerHTML = acFiltered.map((item, i) => `
@@ -212,7 +217,8 @@ export async function refreshClipLibrary() {
   try {
     clips = await fetchClips();
   } catch (err) {
-    list.innerHTML = `<li style="color:#e94560;font-size:11px;padding:6px">Error: ${err.message}</li>`;
+    list.innerHTML = '<li style="color:#e94560;font-size:11px;padding:6px"></li>';
+    list.firstChild.textContent = `Error: ${err.message}`; // server text: never as HTML
     return;
   }
 
@@ -493,7 +499,7 @@ function updateSummary() {
     if (o.sigma_min !== d.sigma_min || o.sigma_max !== d.sigma_max) parts.push(`Sigma: <span class="info-val">${o.sigma_min}–${o.sigma_max}</span>`);
     if (o.negative_prompt) {
       const neg = o.negative_prompt.length > 30 ? o.negative_prompt.substring(0, 30) + '...' : o.negative_prompt;
-      parts.push(`Neg: <span class="info-val">${neg}</span>`);
+      parts.push(`Neg: <span class="info-val">${escHtml(neg)}</span>`);
     }
 
     el.innerHTML = `
@@ -514,9 +520,9 @@ function updateSummary() {
     };
 
     const seedStr = o.seed === -1 ? 'random' : String(o.seed);
-    const negStr = o.negative_prompt
+    const negStr = escHtml(o.negative_prompt
       ? (o.negative_prompt.length > 40 ? o.negative_prompt.substring(0, 40) + '...' : o.negative_prompt)
-      : '(none)';
+      : '(none)');
 
     el.innerHTML = `
       <div class="info-header">

@@ -10,8 +10,7 @@ import {
   getPixelsPerSecond,
   getCanvasWidth,
   getTrackHeaderWidth,
-  seek,
-  getIsPlaying,
+  getVerticalView,
 } from './engine.js';
 
 let canvas = null;
@@ -22,7 +21,7 @@ let dragStartX = 0;
 let dragStartScrollX = 0;
 let rafId = null;
 
-const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
+import { TRACK_COLORS } from './model/project.js';
 
 export function initMinimap(playlistContainer) {
   container = document.getElementById('minimap-container');
@@ -138,19 +137,20 @@ export function renderMinimap() {
   }
   ctx.globalAlpha = 1;
 
-  // Viewport rectangle
+  // Viewport rectangle (horizontal extent = visible time; vertical = visible tracks)
   const vpLeft = (scrollTime / totalDur) * displayW;
   const vpWidth = Math.max(10, (visibleDuration / totalDur) * displayW);
+  const { top, bottom } = getVerticalView();
+  const rowsH = Math.max(trackH + gap, tracks.length * (trackH + gap)) + 4;
+  const full = top <= 0 && bottom >= 1;
+  const vpTop = full ? 0 : top * rowsH;
+  const vpHeight = full ? displayH : Math.max(4, (bottom - top) * rowsH);
 
   ctx.strokeStyle = '#4dabf7';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(vpLeft, 0, vpWidth, displayH);
+  ctx.strokeRect(vpLeft, vpTop, vpWidth, vpHeight);
   ctx.fillStyle = 'rgba(77, 171, 247, 0.08)';
-  ctx.fillRect(vpLeft, 0, vpWidth, displayH);
-
-  // Playhead on minimap
-  // (imported getIsPlaying but we can get playheadTime indirectly via engine)
-  // For simplicity, skip playhead on minimap for now
+  ctx.fillRect(vpLeft, vpTop, vpWidth, vpHeight);
 
   // Label
   ctx.fillStyle = '#444';

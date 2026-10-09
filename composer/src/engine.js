@@ -18,6 +18,7 @@ import * as player from './audio/player.js';
 // ── View state ───────────────────────────────────────────────────────────────
 let pixelsPerSecond = 80;
 let scrollX = 0;
+let scrollY = 0; // vertical scroll of the track area (the ruler stays fixed)
 let snapToBpm = true;
 
 // Interaction state
@@ -39,6 +40,7 @@ const RULER_HEIGHT = 28;
 const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
 const LOOP_BAND_HEIGHT = 6;
+const VSCROLL_WIDTH = 6;
 const LOOP_EDGE_GRAB = 5;
 const AUTOMATION_LANE_HEIGHT = 40;
 
@@ -63,6 +65,24 @@ const tracks = () => doc.tracks;
 
 function getTrackHeight(track) {
   return TRACK_HEIGHT + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0);
+}
+
+/** Height of everything below the ruler: tracks plus the "add track" drop zone. */
+function contentHeight() {
+  return trackYOffset(tracks().length) + TRACK_HEIGHT;
+}
+
+function viewHeight() {
+  if (!canvas) return 0;
+  return canvas.height / (window.devicePixelRatio || 1) - RULER_HEIGHT;
+}
+
+function maxScrollY() {
+  return Math.max(0, contentHeight() - viewHeight());
+}
+
+function clampScrollY() {
+  scrollY = Math.max(0, Math.min(maxScrollY(), scrollY));
 }
 
 function trackYOffset(index) {
@@ -131,6 +151,15 @@ export function zoomOut() {
 export function getPixelsPerSecond() { return pixelsPerSecond; }
 export function setPixelsPerSecond(pps) { pixelsPerSecond = pps; requestDraw(); }
 export function getScrollX() { return scrollX; }
+export function getScrollY() { return scrollY; }
+export function setScrollY(y) { scrollY = y; clampScrollY(); requestDraw(); }
+/** Vertical viewport as fractions of the track content: { top, bottom } in 0..1. */
+export function getVerticalView() {
+  const total = contentHeight();
+  const viewH = viewHeight();
+  if (!canvas || total <= 0) return { top: 0, bottom: 1 };
+  return { top: scrollY / total, bottom: Math.min(1, (scrollY + viewH) / total) };
+}
 export function setScrollX(x) { scrollX = Math.max(0, x); requestDraw(); }
 export function getCanvasWidth() { return canvas ? canvas.clientWidth : 800; }
 export function getTrackHeaderWidth() { return TRACK_HEADER_WIDTH; }
@@ -182,10 +211,11 @@ function xToTime(x) {
   return tbXToTime(x, viewport());
 }
 
+/** Track under screen y (accounts for vertical scroll). */
 function trackAtY(y) {
   const list = tracks();
-  const ty = y - RULER_HEIGHT;
-  if (ty < 0) return { track: null, index: -1, relY: 0, inAutomationLane: false };
+  if (y < RULER_HEIGHT) return { track: null, index: -1, relY: 0, inAutomationLane: false };
+  const ty = y - RULER_HEIGHT + scrollY;
   let cumY = 0;
   for (let i = 0; i < list.length; i++) {
     const h = getTrackHeight(list[i]);
@@ -227,10 +257,20 @@ function draw() {
   const list = tracks();
 
   ctx.clearRect(0, 0, displayW, displayH);
+  clampScrollY();
 
-  drawRuler(displayW);
+  // Track area: clipped below the ruler, shifted by the vertical scroll.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, RULER_HEIGHT, displayW, displayH - RULER_HEIGHT);
+  ctx.clip();
+  ctx.translate(0, -scrollY);
+
+  drawBarLines(displayW);
 
   for (let i = 0; i < list.length; i++) {
+    const top = RULER_HEIGHT + trackYOffset(i);
+    if (top - scrollY > displayH || top + getTrackHeight(list[i]) - scrollY < RULER_HEIGHT) continue;
     drawTrack(list[i], i, displayW);
   }
 
@@ -244,8 +284,11 @@ function draw() {
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('Drop clip here to add new track', displayW / 2 + TRACK_HEADER_WIDTH / 2, addTrackY + TRACK_HEIGHT / 2 + 4);
+  ctx.restore();
 
+  drawRuler(displayW);
   drawLoopRegion(displayW, displayH);
+  drawVScrollbar(displayW, displayH);
 
   // Select region being dragged (becomes the loop region on release)
   if (selectRegion && selectRegion.end !== selectRegion.start) {
@@ -338,21 +381,43 @@ function drawRuler(displayW) {
     ctx.fillText(formatTime(t), x, RULER_HEIGHT - 12);
   }
 
-  // Bar lines
-  if (doc.bpm) {
-    const barDur = barDuration(doc.bpm, doc.timeSignature);
-    const startBar = Math.floor(xToTime(TRACK_HEADER_WIDTH) / barDur);
-    const endBar = Math.ceil(endTime / barDur);
-    ctx.strokeStyle = '#444';
-    for (let b = Math.max(0, startBar); b <= endBar; b++) {
-      const x = timeToX(b * barDur);
-      if (x < TRACK_HEADER_WIDTH) continue;
-      ctx.beginPath();
-      ctx.moveTo(x, RULER_HEIGHT);
-      ctx.lineTo(x, RULER_HEIGHT + trackYOffset(tracks().length));
-      ctx.stroke();
-    }
+}
+
+/** Bar lines behind the tracks (content coordinates). */
+function drawBarLines(displayW) {
+  if (!doc.bpm) return;
+  const barDur = barDuration(doc.bpm, doc.timeSignature);
+  const startBar = Math.floor(xToTime(TRACK_HEADER_WIDTH) / barDur);
+  const endBar = Math.ceil(xToTime(displayW) / barDur);
+  ctx.strokeStyle = '#444';
+  ctx.lineWidth = 1;
+  for (let b = Math.max(0, startBar); b <= endBar; b++) {
+    const x = timeToX(b * barDur);
+    if (x < TRACK_HEADER_WIDTH) continue;
+    ctx.beginPath();
+    ctx.moveTo(x, RULER_HEIGHT);
+    ctx.lineTo(x, RULER_HEIGHT + trackYOffset(tracks().length));
+    ctx.stroke();
   }
+}
+
+/** Thin vertical scrollbar on the right when tracks overflow. */
+function vScrollThumb(displayH) {
+  const viewH = displayH - RULER_HEIGHT;
+  const total = contentHeight();
+  if (total <= viewH) return null;
+  const h = Math.max(24, (viewH / total) * viewH);
+  const y = RULER_HEIGHT + (scrollY / (total - viewH)) * (viewH - h);
+  return { y, h };
+}
+
+function drawVScrollbar(displayW, displayH) {
+  const thumb = vScrollThumb(displayH);
+  if (!thumb) return;
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillRect(displayW - VSCROLL_WIDTH, RULER_HEIGHT, VSCROLL_WIDTH, displayH - RULER_HEIGHT);
+  ctx.fillStyle = dragState?.type === 'vscroll' ? 'rgba(77,171,247,0.8)' : 'rgba(255,255,255,0.25)';
+  ctx.fillRect(displayW - VSCROLL_WIDTH + 1, thumb.y, VSCROLL_WIDTH - 2, thumb.h);
 }
 
 function drawTrack(track, index, displayW) {
@@ -663,7 +728,7 @@ function automationPointAtPos(x, y) {
     for (let j = 0; j < track.automation.length; j++) {
       const p = track.automation[j];
       const px = timeToX(p.time);
-      const py = laneBottom - p.value * laneH;
+      const py = laneBottom - p.value * laneH - scrollY;
       if (Math.hypot(x - px, y - py) <= 8) {
         return { track, trackIndex: i, pointIndex: j, point: p };
       }
@@ -672,9 +737,11 @@ function automationPointAtPos(x, y) {
   return null;
 }
 
+/** Automation value (0..1) for screen y inside a track's lane. */
 function automationValueAtY(trackIndex, y) {
   const { laneTop, laneBottom } = automationLaneBounds(trackIndex);
-  return Math.max(0, Math.min(1, (laneBottom - y) / (laneBottom - laneTop)));
+  const cy = y + scrollY;
+  return Math.max(0, Math.min(1, (laneBottom - cy) / (laneBottom - laneTop)));
 }
 
 // ── Pointer interaction ──────────────────────────────────────────────────────
@@ -760,6 +827,20 @@ export function hitTest(clientX, clientY) {
 
 function onMouseDown(e) {
   const pos = getCanvasPos(e);
+
+  // Vertical scrollbar
+  const displayH = canvas.height / (window.devicePixelRatio || 1);
+  const thumb = vScrollThumb(displayH);
+  if (thumb && pos.y >= RULER_HEIGHT && pos.x >= canvas.width / (window.devicePixelRatio || 1) - VSCROLL_WIDTH - 2) {
+    if (pos.y < thumb.y || pos.y > thumb.y + thumb.h) {
+      // Page jump towards the click
+      scrollY += (pos.y < thumb.y ? -1 : 1) * viewHeight() * 0.9;
+      clampScrollY();
+    }
+    dragState = { type: 'vscroll', startY: pos.y, startScroll: scrollY, thumbH: vScrollThumb(displayH).h };
+    requestDraw();
+    return;
+  }
 
   // Track header clicks (mute/solo/volume/automation lane)
   if (pos.x < TRACK_HEADER_WIDTH) {
@@ -900,6 +981,13 @@ function onDragMove(e) {
     } else if (dragState.type === 'pan') {
       dragState.track.pan = headerPanAt(pos.x);
       touch();
+    } else if (dragState.type === 'vscroll') {
+      const track = viewHeight() - dragState.thumbH;
+      if (track > 0) {
+        scrollY = dragState.startScroll + ((pos.y - dragState.startY) / track) * maxScrollY();
+        clampScrollY();
+      }
+      requestDraw();
     } else if (dragState.type === 'loopEdge') {
       const t = snap(Math.max(0, xToTime(pos.x)));
       const r = { ...dragState.before };
@@ -1022,15 +1110,25 @@ export function promptRenameTrack(track) {
   });
 }
 
+/**
+ * Wheel: Ctrl = zoom; Shift = horizontal; plain = vertical when the tracks overflow,
+ * otherwise horizontal. Horizontal trackpad deltas always scroll horizontally.
+ */
 function onWheel(e) {
+  e.preventDefault();
   if (e.ctrlKey || e.metaKey) {
-    e.preventDefault();
     if (e.deltaY < 0) zoomIn();
     else zoomOut();
-  } else {
-    scrollX = Math.max(0, scrollX + e.deltaX + e.deltaY);
-    requestDraw();
+    return;
   }
+  let dx = e.deltaX;
+  let dy = e.deltaY;
+  if (e.shiftKey && dx === 0) { dx = dy; dy = 0; }
+  if (dy !== 0 && maxScrollY() === 0) { dx += dy; dy = 0; }
+  scrollX = Math.max(0, scrollX + dx);
+  scrollY += dy;
+  clampScrollY();
+  requestDraw();
 }
 
 async function onDrop(e) {
@@ -1075,9 +1173,9 @@ export function initEngine(containerEl) {
     const dpr = window.devicePixelRatio || 1;
     const rect = container.getBoundingClientRect();
     canvas.width = rect.width * dpr;
-    canvas.height = Math.max(400, rect.height) * dpr;
+    canvas.height = Math.max(120, rect.height) * dpr;
     canvas.style.width = rect.width + 'px';
-    canvas.style.height = Math.max(400, rect.height) + 'px';
+    canvas.style.height = Math.max(120, rect.height) + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw();
   }
