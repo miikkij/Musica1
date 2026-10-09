@@ -400,6 +400,19 @@ select:focus {
   margin-top: 2px;
 }
 
+#clip-list li.clip-list-msg {
+  cursor: default;
+  background: transparent;
+  border-color: transparent;
+  color: #888;
+  font-size: 11px;
+  padding: 6px;
+}
+
+#clip-list li.clip-list-msg.error {
+  color: var(--accent);
+}
+
 /* Timeline Container */
 #timeline-container {
   flex: 1 1 auto;

@@ -105,7 +105,7 @@ test('generate a loop: job progress, clip appears, meta travels to the timeline'
 
   await expect(page.locator('#gen-status')).toHaveText(/Done: gen_take1\.wav/, { timeout: 10000 });
   await expect(page.locator('#gen-history li').first()).toContainText('Loop: Rhodes Piano, Warm');
-  await expect(page.locator('#clip-list .clip-name[title="Loops/gen_take1.wav"]')).toBeVisible();
+  await expect(page.locator('#clip-list .clip-name[data-filename="Loops/gen_take1.wav"]')).toBeVisible();
 
   // Dropping the generated clip keeps its generation meta (MIDI, seed) on the timeline clip.
   await dragClipToTimeline(page, 'Loops/gen_take1.wav', timeX(0.1), trackY(0));

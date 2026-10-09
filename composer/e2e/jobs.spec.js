@@ -34,7 +34,7 @@ test('the event stream reconnects after the server answered 500', async ({ page,
   });
   await page.goto('/');
   await expect(page.locator('#clip-list li')).toHaveCount(2);
-  await expect(page.locator('#clip-list .clip-name[title="Loops/new.wav"]')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('#clip-list .clip-name[data-filename="Loops/new.wav"]')).toBeVisible({ timeout: 10000 });
   expect(calls).toBeGreaterThanOrEqual(2);
 });
 
