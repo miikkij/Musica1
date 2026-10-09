@@ -17,7 +17,7 @@ def make_project(tracks=None, bpm=120):
             {
                 "id": "1",
                 "name": "Drums",
-                "clips": [{"file": "drums.wav", "startBar": 1}],
+                "clips": [{"filename": "drums.wav", "startTime": 0, "loopCount": 1}],
                 "volume": 1.0,
                 "muted": False,
                 "solo": False,
@@ -56,7 +56,7 @@ def test_export_muted_track_excluded(client, tmp_generations, setup_export_clips
             {
                 "id": "1",
                 "name": "Drums",
-                "clips": [{"file": "drums.wav", "startBar": 1}],
+                "clips": [{"filename": "drums.wav", "startTime": 0, "loopCount": 1}],
                 "volume": 1.0,
                 "muted": True,
                 "solo": False,
@@ -74,7 +74,7 @@ def test_export_solo_track(client, tmp_generations, setup_export_clips):
             {
                 "id": "1",
                 "name": "Drums",
-                "clips": [{"file": "drums.wav", "startBar": 1}],
+                "clips": [{"filename": "drums.wav", "startTime": 0, "loopCount": 1}],
                 "volume": 1.0,
                 "muted": False,
                 "solo": True,
@@ -82,7 +82,7 @@ def test_export_solo_track(client, tmp_generations, setup_export_clips):
             {
                 "id": "2",
                 "name": "Bass",
-                "clips": [{"file": "bass.wav", "startBar": 1}],
+                "clips": [{"filename": "bass.wav", "startTime": 0, "loopCount": 1}],
                 "volume": 1.0,
                 "muted": False,
                 "solo": False,
@@ -91,3 +91,26 @@ def test_export_solo_track(client, tmp_generations, setup_export_clips):
     }
     resp = client.post("/api/export", json=project)
     assert resp.status_code == 200
+
+
+def test_export_with_automation_and_loops(client, setup_export_clips):
+    project = {
+        "bpm": 120,
+        "tracks": [
+            {
+                "id": "1",
+                "name": "Drums",
+                "clips": [{"filename": "drums.wav", "startTime": 0.5, "loopCount": 1.5}],
+                "volume": 0.8,
+                "muted": False,
+                "solo": False,
+                "automation": {"points": [{"time": 0, "value": 1}, {"time": 3, "value": 0.2}]},
+            }
+        ],
+    }
+    resp = client.post("/api/export", json=project)
+    assert resp.status_code == 200
+    with wave.open(io.BytesIO(resp.content)) as f:
+        duration = f.getnframes() / f.getframerate()
+    # 0.5 s offset + 2 s clip * 1.5 loops
+    assert duration == pytest.approx(3.5, abs=0.05)
