@@ -10,7 +10,12 @@ import {
   initProjectStatus, markClean, markExtraDirty, restoreSaveState, confirmDiscard, isDirty,
 } from './features/project-status.js';
 import { legacyView } from './model/project.js';
-import { initContextMenu, showContextMenu, hideContextMenu, setItemText, isContextMenuOpen } from './context-menu.js';
+import {
+  initContextMenu, showContextMenu, hideContextMenu, setItemText, isContextMenuOpen, setShortcutResolver,
+} from './context-menu.js';
+import { registerActions, actionForEvent, shortcutHint, getAction, actionLabel } from './actions.js';
+import { openPalette } from './features/palette.js';
+import { toggleSidebar, isSidebarCollapsed, setSidebarCollapsed } from './features/library/sidebar-layout.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
@@ -543,131 +548,133 @@ async function loopToFill(clips) {
   toast(`Looped to ${formatTime(end)}`, 'success', 2000);
 }
 
-// ── Keyboard shortcuts ────────────────────────────────────────────────────────
+// ── Actions: keyboard shortcuts, command palette and hints (src/actions.js) ─────
+function togglePlay() {
+  if (getIsPlaying()) stopPlayback();
+  else play();
+}
+
+function focusGeneratePrompt() {
+  if (isSidebarCollapsed()) setSidebarCollapsed(false);
+  const prompt = document.getElementById('gen-prompt');
+  if (prompt) {
+    prompt.focus();
+    prompt.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+const hasSelection = () => getSelectedClips().length > 0 || 'Select clips first';
+
+registerActions([
+  // Transport
+  { id: 'play', label: 'Play / stop', group: 'Transport', keys: ['Space'], run: togglePlay },
+  { id: 'seek-start', label: 'Go to the start', group: 'Transport', keys: ['Home'], run: () => seek(0) },
+  { id: 'loop', label: 'Loop on / off', group: 'Transport', keys: ['L'], run: () => setLoop(!player.isLoopEnabled()) },
+  { id: 'metronome', label: 'Metronome on / off', group: 'Transport', keys: ['M'], keywords: 'click', run: () => setMetronome(!player.isMetronomeOn()) },
+  {
+    id: 'count-in', label: 'Count-in on / off', group: 'Transport', run: () => {
+      countInCheckbox.checked = !countInCheckbox.checked;
+      player.setCountIn(countInCheckbox.checked);
+    },
+  },
+  { id: 'follow', label: 'Follow playhead on / off', group: 'View', keywords: 'scroll auto', run: () => followBtn.click() },
+
+  // Edit
+  {
+    id: 'undo', label: () => `Undo${historyInfo().undoLabel ? `: ${historyInfo().undoLabel}` : ''}`, group: 'Edit',
+    keys: ['Ctrl+Z'], enabled: () => !!historyInfo().undoLabel || 'Nothing to undo', run: doUndo,
+  },
+  {
+    id: 'redo', label: () => `Redo${historyInfo().redoLabel ? `: ${historyInfo().redoLabel}` : ''}`, group: 'Edit',
+    keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], enabled: () => !!historyInfo().redoLabel || 'Nothing to redo', run: doRedo,
+  },
+  { id: 'select-all', label: 'Select all clips', group: 'Edit', keys: ['Ctrl+A'], run: () => selectAllClips() },
+  {
+    id: 'clear-selection', label: 'Clear the selection', group: 'Edit', keys: ['Escape'], palette: false,
+    run: () => { clearAutomationSelection(); clearSelection(); },
+  },
+  {
+    id: 'delete', label: 'Delete the selection', group: 'Edit', keys: ['Delete', 'Backspace'],
+    run: () => { if (!deleteSelectedAutomationPoint()) deleteSelection(); },
+  },
+  { id: 'duplicate', label: 'Duplicate the selection', group: 'Edit', keys: ['D'], enabled: hasSelection, run: () => duplicateSelection() },
+  { id: 'split', label: 'Split at the playhead', group: 'Edit', keys: ['S'], keywords: 'cut', run: splitAtPlayhead },
+  {
+    id: 'copy', label: 'Copy clips', group: 'Edit', keys: ['Ctrl+C'], preventDefault: false, enabled: hasSelection, run: () => {
+      const n = copySelection();
+      if (n) toast(`Copied ${n} clip${n === 1 ? '' : 's'}`, 'info', 1500);
+    },
+  },
+  {
+    id: 'cut', label: 'Cut clips', group: 'Edit', keys: ['Ctrl+X'], enabled: hasSelection, run: () => {
+      const n = cutSelection();
+      if (n) toast(`Cut ${n} clip${n === 1 ? '' : 's'}`, 'info', 1500);
+    },
+  },
+  {
+    id: 'paste', label: 'Paste clips at the playhead', group: 'Edit', keys: ['Ctrl+V'],
+    enabled: () => hasClipboard() || 'Copy clips first', run: () => {
+      if (!hasClipboard()) toast('Nothing to paste: select clips and press Ctrl+C first', 'info', 2500);
+      else pasteClipboard(player.getPlayhead());
+    },
+  },
+  {
+    id: 'add-marker', label: 'Add marker at the playhead', group: 'Edit', keywords: 'section intro verse chorus',
+    run: () => promptAddMarker(getSnap()(player.getPlayhead())),
+  },
+
+  // Modes and view
+  { id: 'mode-cursor', label: 'Cursor mode', group: 'Modes', keys: ['1'], run: () => setToolbarMode('cursor') },
+  { id: 'mode-move', label: 'Move mode', group: 'Modes', keys: ['2'], run: () => setToolbarMode('move') },
+  { id: 'mode-select', label: 'Select mode (loop region)', group: 'Modes', keys: ['3'], run: () => setToolbarMode('select') },
+  { id: 'zoom-in', label: 'Zoom in', group: 'View', keys: ['+', '='], run: () => zoomIn() },
+  { id: 'zoom-out', label: 'Zoom out', group: 'View', keys: ['-'], run: () => zoomOut() },
+  { id: 'zoom-fit', label: 'Zoom to fit', group: 'View', keys: ['F'], keywords: 'whole song overview', run: () => zoomToFit() },
+  { id: 'ruler-mode', label: 'Ruler: bars / time', group: 'View', keywords: 'beats seconds', run: toggleRulerMode },
+  // Ctrl+B itself is handled by features/library/sidebar-layout.js; listed here for the palette and hints.
+  { id: 'sidebar', label: 'Show / hide the sidebar', group: 'View', keys: ['Ctrl+B'], dispatch: false, run: toggleSidebar },
+  { id: 'help', label: 'Keyboard shortcuts and help', group: 'Help', keys: ['H'], run: () => showHelp() },
+  { id: 'palette', label: 'Command palette', group: 'Help', keys: ['Ctrl+K'], palette: false, run: () => openPalette() },
+
+  // Project
+  { id: 'save', label: 'Save project', group: 'Project', keys: ['Ctrl+S'], run: () => saveProject() },
+  { id: 'save-as', label: 'Save project as...', group: 'Project', run: () => saveProject({ saveAs: true }) },
+  { id: 'load', label: 'Load project...', group: 'Project', keywords: 'open', run: loadProject },
+  { id: 'new', label: 'New project', group: 'Project', run: newProject },
+  { id: 'rename-project', label: 'Rename project...', group: 'Project', run: () => document.getElementById('project-name')?.click() },
+  { id: 'export', label: 'Export mix...', group: 'Project', keywords: 'render bounce wav mp3 lufs', run: () => exportMixUI(projectState) },
+
+  // Generate
+  { id: 'gen-focus', label: 'Write a Generate prompt', group: 'Generate', keywords: 'prompt ai', run: focusGeneratePrompt },
+  {
+    id: 'generate', label: 'Generate', group: 'Generate', keywords: 'ai create loop',
+    enabled: () => !document.getElementById('btn-generate')?.disabled || 'A generation is already running',
+    run: () => document.getElementById('btn-generate')?.click(),
+  },
+]);
+
+// Menu items that mirror an action show its shortcut (Split Here ~ S, Delete ~ Del, ...).
+setShortcutResolver((menuAction) => shortcutHint(menuAction));
+// Toolbar tooltips name the same shortcuts.
+for (const [el, id] of [
+  ['btn-mode-cursor', 'mode-cursor'], ['btn-mode-move', 'mode-move'], ['btn-mode-select', 'mode-select'],
+  ['btn-zoom-in', 'zoom-in'], ['btn-zoom-out', 'zoom-out'], ['btn-zoom-fit', 'zoom-fit'], ['btn-metronome', 'metronome'],
+  ['btn-save', 'save'], ['btn-play', 'play'],
+]) {
+  const node = document.getElementById(el);
+  const action = getAction(id);
+  if (node && action) node.title = `${actionLabel(action)} (${shortcutHint(id)})`;
+}
+
 document.addEventListener('keydown', (e) => {
   // Skip while typing in text fields (checkboxes, sliders and buttons keep shortcuts working)
   if (isTextEntry(e.target)) return;
   if (document.querySelector('.dialog-overlay')) return;
   if (isTrackColorPopoverOpen() || isContextMenuOpen()) return; // they handle their own keys
-
-  const mod = e.ctrlKey || e.metaKey;
-
-  // Undo / redo: Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y
-  if (mod && (e.key === 'z' || e.key === 'Z')) {
-    e.preventDefault();
-    if (e.shiftKey) doRedo();
-    else doUndo();
-    return;
-  }
-  if (mod && (e.key === 'y' || e.key === 'Y')) {
-    e.preventDefault();
-    doRedo();
-    return;
-  }
-
-  // Clip selection and clipboard: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V
-  if (mod && !e.shiftKey && !e.altKey) {
-    const k = e.key.toLowerCase();
-    if (k === 'a') {
-      e.preventDefault();
-      selectAllClips();
-      return;
-    }
-    if (k === 'c') {
-      const n = copySelection();
-      if (n) toast(`Copied ${n} clip${n === 1 ? '' : 's'}`, 'info', 1500);
-      return;
-    }
-    if (k === 'x') {
-      e.preventDefault();
-      const n = cutSelection();
-      if (n) toast(`Cut ${n} clip${n === 1 ? '' : 's'}`, 'info', 1500);
-      return;
-    }
-    if (k === 'v') {
-      e.preventDefault();
-      if (!hasClipboard()) toast('Nothing to paste: select clips and press Ctrl+C first', 'info', 2500);
-      else pasteClipboard(player.getPlayhead());
-      return;
-    }
-  }
-
-  switch (e.key) {
-    // Space = play/stop toggle
-    case ' ':
-      e.preventDefault();
-      if (getIsPlaying()) stopPlayback();
-      else play();
-      break;
-
-    // Delete/Backspace = remove selected automation point or clip
-    case 'Delete':
-    case 'Backspace':
-      e.preventDefault();
-      if (!deleteSelectedAutomationPoint()) deleteSelection();
-      break;
-
-    // 1/2/3 = switch mode
-    case '1': setToolbarMode('cursor'); break;
-    case '2': setToolbarMode('move'); break;
-    case '3': setToolbarMode('select'); break;
-
-    // +/- = zoom
-    case '+':
-    case '=':
-      zoomIn(); break;
-    case '-':
-      zoomOut(); break;
-
-    // F = zoom to fit the arrangement
-    case 'f':
-    case 'F':
-      if (!mod) zoomToFit();
-      break;
-
-    // D = duplicate the selected clip(s), placed right after the group
-    case 'd':
-    case 'D':
-      if (!mod) duplicateSelection();
-      break;
-
-    // Escape = clear the clip and automation selection (menus and dialogs close themselves)
-    case 'Escape':
-      clearAutomationSelection();
-      clearSelection();
-      break;
-
-    // Home = seek to start
-    case 'Home':
-      seek(0); break;
-
-    // L = loop on/off, M = metronome on/off
-    case 'l':
-    case 'L':
-      if (!mod) setLoop(!player.isLoopEnabled());
-      break;
-    case 'm':
-    case 'M':
-      if (!mod) setMetronome(!player.isMetronomeOn());
-      break;
-
-    // Ctrl+S = save project; S = split the selected clip(s) at the playhead
-    case 's':
-    case 'S':
-      if (mod) {
-        e.preventDefault();
-        saveProject();
-      } else {
-        splitAtPlayhead();
-      }
-      break;
-
-    // H = help
-    case 'h':
-    case 'H':
-      if (!mod) showHelp();
-      break;
-  }
+  const action = actionForEvent(e);
+  if (!action) return;
+  if (action.preventDefault) e.preventDefault();
+  action.run(); // keys run even when "disabled" in the palette: the action explains itself
 });
 
 /** Split the selected clip(s) under the playhead (one undo step). */
