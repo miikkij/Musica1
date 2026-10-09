@@ -23,7 +23,7 @@ export const GROUP_LABELS = { ai: 'AI', tempo: 'Tempo & Key', loop: 'Loop' };
 /** Default submenu of clip items registered by features without an explicit group. */
 const ACTION_GROUPS = {
   'ai-repaint': 'ai', 'ai-extend': 'ai', 'ai-add-part': 'ai', 'ai-extract': 'ai', stems: 'ai',
-  analyze: 'tempo', 'match-tempo': 'tempo', transpose: 'tempo',
+  analyze: 'tempo', 'set-key': 'tempo', 'match-tempo': 'tempo', transpose: 'tempo',
   loop2: 'loop', loop4: 'loop', loopfill: 'loop',
 };
 

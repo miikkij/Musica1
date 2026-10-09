@@ -73,14 +73,19 @@ html, body {
 }
 
 .transport-center {
-  flex: 1 1 auto;
+  /* Basis 0: the middle group shrinks and wraps internally, so the transport (left)
+     and file actions (right) stay on the first row at common laptop widths. */
+  flex: 1 1 0;
+  min-width: 300px;
   justify-content: center;
   flex-wrap: wrap;
   gap: 6px 12px;
+  padding: 4px 0;
 }
 
 .transport-right {
   flex: 0 0 auto;
+  margin-left: auto; /* stays right-aligned if the header ever wraps */
 }
 
 /* Logo */
@@ -698,6 +703,18 @@ body.sidebar-resizing {
 #playlist-container::-webkit-scrollbar-thumb {
   background: var(--border);
   border-radius: 4px;
+}
+
+/* Laptop widths: keep the transport bar to one or two rows. */
+@media (max-width: 1440px) {
+  #transport { gap: 6px 10px; padding: 0 10px; }
+  .transport-left { gap: 8px; }
+  .transport-center { gap: 4px 10px; min-width: 260px; }
+  .transport-right { gap: 6px; }
+  .logo { display: none; }
+  #input-master-vol { width: 80px; }
+  #master-meter { width: 64px; }
+  .lufs-readout { min-width: 64px; }
 }
 
 /* Responsive: tighten transport on small screens */

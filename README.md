@@ -2,7 +2,7 @@
 
 **A local AI music studio.** Generate loops, one-shots and full songs from text prompts, then arrange, mix and export them in a browser-based multi-track DAW. Everything runs on your own computer: no cloud APIs, no accounts.
 
-![Musica1 Composer: a six-track arrangement with waveforms, BPM/key badges, a volume automation lane and a loop region](docs/images/composer.png)
+![Musica1 Composer: a six-track arrangement with section markers, a bar ruler, waveforms with fades, BPM/key badges, a volume automation lane, track meters and the ACE-Step generate panel](docs/images/composer.png)
 
 Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stable-audio-tools) (RoyalCities' fork of Stability AI's Stable Audio Tools) and adds the **Composer**: a canvas DAW with a generation hub, timeline AI actions and audio analysis tools.
 
@@ -13,15 +13,18 @@ Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stab
 ## ✨ Highlights
 
 - **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, trim/split/fades, multi-select with copy/paste, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, loop region, metronome and count-in.
+- **Fast workflow.** Section markers on a bar ruler, level meters with a loudness readout, a position display, a command palette (Ctrl+K), and a clip library with search, filters and one-click preview.
 - **Generation hub.** Generate loops, one-shots, variations and full songs from inside the Composer as background jobs with progress and cancel. Generators: [Foundation-1.2](https://huggingface.co/RoyalCities/Foundation-1) via the Gradio app, and optionally [ACE-Step 1.5](https://github.com/ACE-Step/ACE-Step-1.5).
 - **Timeline AI.** Regenerate a region, extend a clip, add a part over a region, extract an instrument, draft a whole song.
 - **Audio tools.** BPM, key and loudness analysis shown as badges, Match Project Tempo and Transpose (Signalsmith Stretch), Split to Stems (Demucs).
 - **Mastered export.** WAV or MP3 with an optional loudness target (−14 / −16 / −9 LUFS) and a true-peak limiter. Hot mixes are limited, never clipped.
 - **Everything from upstream.** Prompt builders, BPM/bar and key conditioning, automatic MIDI conversion, keybed instruments for DecentSampler/SFZ, batch generation.
 
-| Clip menu: AI actions and audio tools | Generate panel (ACE-Step, full song) | Export with loudness target |
-|:---:|:---:|:---:|
-| <img src="docs/images/context-menu.png" alt="Clip context menu with AI actions, analysis, match tempo, transpose and split to stems" width="280"> | <img src="docs/images/generate-panel.png" alt="Generate panel with generator and mode selectors, prompt and lyrics" width="220"> | <img src="docs/images/export-loudness.png" alt="Export dialog with loudness targets" width="340"> |
+| Sidebar: generate panel and clip library | Clip menu with AI and audio tools |
+|:---:|:---:|
+| <img src="docs/images/sidebar.png" alt="Sidebar with the ACE-Step full-song generate form, library search and filter chips, and clips with BPM and key badges" width="240"> | <img src="docs/images/context-menu.png" alt="Clip context menu with Split, Duplicate, Mute, Loop, Tempo and Key submenus and the AI submenu open" width="460"> |
+| **Export: format, loudness, range, file name** | **Command palette (Ctrl+K)** |
+| <img src="docs/images/export-dialog.png" alt="Export dialog with format, loudness target, range and file name" width="420"> | <img src="docs/images/command-palette.png" alt="Command palette filtering actions with shortcut hints" width="420"> |
 
 ---
 

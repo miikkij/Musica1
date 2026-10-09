@@ -761,7 +761,7 @@ function showHelp() {
       <tr><td>Drag left edge</td><td>Trim the clip start (the audio stays in place)</td></tr>
       <tr><td>Drag right edge</td><td>Loop / shorten the clip</td></tr>
       <tr><td>Drag top corners</td><td>Fade in / fade out (double-click a handle to remove the fade)</td></tr>
-      <tr><td>Right-click clip</td><td>Context menu: Split Here, Duplicate, Mute, Loop ▸, AI ▸, Show MIDI, Tempo &amp; Key ▸, Delete; acts on the whole selection. Arrow keys, Enter and Esc work in it</td></tr>
+      <tr><td>Right-click clip</td><td>Context menu: Split Here, Duplicate, Mute, Loop ▸, AI ▸, Show MIDI, Tempo &amp; Key ▸ (Analyze, Set Key, Match Tempo, Transpose), Delete; acts on the whole selection. Arrow keys, Enter and Esc work in it</td></tr>
     </table>
 
     <h4>Markers and sections</h4>

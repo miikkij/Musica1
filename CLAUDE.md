@@ -418,7 +418,6 @@ git push origin main     # push to our repo
 - Duplicate Section copies only clips that start inside the section; a clip that starts earlier and runs into it is neither copied nor shifted
 - The MIDI viewer shows the basic-pitch MIDI as written (always 120 BPM, 4/4 in the file); the grid uses the clip's tempo. "Show MIDI" is in the timeline clip menu only (library rows have no menu entry)
 - The leave-page prompt appears whenever the project is dirty, even though the autosave would restore the work
-- The README screenshots of the clip menu and the export dialog predate the submenus and the single export dialog
 - Stable Audio 3 isn't wired in (gated weights; see `docs/superpowers/specs/2026-10-09-sa3-feasibility.md`)
 
 ## Coding Conventions
