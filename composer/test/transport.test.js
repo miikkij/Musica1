@@ -85,3 +85,20 @@ describe('metronome', () => {
     ]);
   });
 });
+
+describe('structureSignature (reschedule when the audible structure changes)', () => {
+  it('changes when a clip is muted or unmuted, not on unrelated fields', async () => {
+    const { structureSignature } = await import('../src/model/transport.js');
+    const clip = { id: 'c', filename: 'a.wav', startTime: 0, offset: 0, duration: 2, loopCount: 1, buffer: {} };
+    const doc = { bpm: 120, timeSignature: [4, 4], tracks: [{ id: 't', volume: 1, clips: [clip] }] };
+    const base = structureSignature(doc, null);
+    clip.mute = true;
+    const muted = structureSignature(doc, null);
+    expect(muted).not.toBe(base);
+    clip.mute = false;
+    expect(structureSignature(doc, null)).toBe(base);
+    doc.tracks[0].volume = 0.5;                       // mixer edits apply live, no reschedule
+    expect(structureSignature(doc, null)).toBe(base);
+    expect(structureSignature(doc, { start: 0, end: 4 })).not.toBe(base);
+  });
+});

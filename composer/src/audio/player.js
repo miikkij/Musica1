@@ -12,7 +12,8 @@ import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
-import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks } from '../model/transport.js';
+import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
+  structureSignature as transportSignature } from '../model/transport.js';
 import { barDuration } from '../model/timebase.js';
 
 const LOOKAHEAD = 0.1;      // seconds scheduled ahead of the audio clock
@@ -64,16 +65,9 @@ function outputLatency() {
   return audioCtx.outputLatency || audioCtx.baseLatency || 0;
 }
 
-/** What the scheduler depends on besides automation and mixer values. */
+/** Current structure signature (see model/transport.js). */
 function structureSignature() {
-  const parts = [doc.bpm, doc.timeSignature.join('/'), JSON.stringify(currentLoop())];
-  for (const t of doc.tracks) {
-    parts.push(t.id);
-    for (const c of t.clips) {
-      parts.push(`${c.id}:${c.filename}:${c.startTime}:${c.offset}:${c.duration}:${c.loopCount}:${c.buffer ? 1 : 0}`);
-    }
-  }
-  return parts.join('|');
+  return transportSignature(doc, currentLoop());
 }
 
 subscribe('change', () => {

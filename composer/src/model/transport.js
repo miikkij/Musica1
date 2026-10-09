@@ -99,3 +99,20 @@ export function countInClicks(bpm, timeSignature) {
   const beat = beatDuration(bpm, timeSignature);
   return Array.from({ length: timeSignature[0] }, (_, i) => ({ offset: i * beat, accent: i === 0 }));
 }
+
+/**
+ * What the scheduler depends on besides automation and mixer values (which apply
+ * live): tempo, time signature, loop region and every clip's placement, audio and
+ * mute. A change means the scheduled sources are stale and playback reschedules.
+ */
+export function structureSignature(doc, loop) {
+  const parts = [doc.bpm, doc.timeSignature.join('/'), JSON.stringify(loop)];
+  for (const t of doc.tracks) {
+    parts.push(t.id);
+    for (const c of t.clips) {
+      parts.push(`${c.id}:${c.filename}:${c.startTime}:${c.offset}:${c.duration}:${c.loopCount}:`
+        + `${c.buffer ? 1 : 0}:${c.mute ? 1 : 0}`);
+    }
+  }
+  return parts.join('|');
+}
