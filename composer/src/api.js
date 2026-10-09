@@ -153,3 +153,20 @@ export async function stretchClip(filename, originalBpm, targetBpm) {
   });
   return handleResponse(res);
 }
+
+// ── Background jobs (shared runner, services/jobs.py) ───────────────────────
+
+/** GET /api/jobs — all known jobs, newest first */
+export async function fetchJobs() {
+  return handleResponse(await fetch(`${BASE}/jobs`));
+}
+
+/** GET /api/jobs/{id} */
+export async function fetchJob(id) {
+  return handleResponse(await fetch(`${BASE}/jobs/${encodeURIComponent(id)}`));
+}
+
+/** POST /api/jobs/{id}/cancel */
+export async function cancelJob(id) {
+  return handleResponse(await fetch(`${BASE}/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }));
+}

@@ -8,6 +8,7 @@ import {
 import { legacyView } from './model/project.js';
 import { initContextMenu, showContextMenu } from './context-menu.js';
 import { initMinimap } from './minimap.js';
+import { initJobs } from './features/jobs.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { clipEnd, contentEnd } from './model/loop.js';
@@ -195,6 +196,7 @@ initGeneratePanel(projectState);
 document.getElementById('btn-refresh-clips').addEventListener('click', () => refreshClipLibrary());
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
+initJobs();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 document.getElementById('btn-new').addEventListener('click', async () => {

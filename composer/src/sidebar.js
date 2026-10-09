@@ -1,5 +1,6 @@
 import { fetchClips, generateClip, clipUrl } from './api.js';
 import { showDialog } from './toast.js';
+import { onServerEvent } from './features/events.js';
 
 /** Tag dictionary for autocomplete and random prompt generation */
 const TAG_DICTIONARY = {
@@ -238,11 +239,8 @@ let clipEventsTimer = null;
 
 /** Refresh the library when the backend reports new or changed clips. Idempotent. */
 function subscribeClipEvents() {
-  if (clipEvents || typeof EventSource === 'undefined') return;
-  clipEvents = new EventSource('/api/events');
-  clipEvents.onmessage = (e) => {
-    let evt;
-    try { evt = JSON.parse(e.data); } catch { return; }
+  if (clipEvents) return;
+  clipEvents = onServerEvent((evt) => {
     if (evt.type !== 'clip_added' && evt.type !== 'clips_changed') return;
     clearTimeout(clipEventsTimer);
     clipEventsTimer = setTimeout(async () => {
@@ -251,7 +249,7 @@ function subscribeClipEvents() {
         renderClipList(lastClips);
       } catch { /* next event or manual refresh will retry */ }
     }, 300);
-  };
+  });
 }
 // ── end live library updates ───────────────────────────────────────────────
 

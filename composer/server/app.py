@@ -14,6 +14,7 @@ from composer.server.routes.stretch import router as stretch_router  # noqa: E40
 from composer.server.routes.generate import router as generate_router  # noqa: E402
 from composer.server.routes.loop import router as loop_router  # noqa: E402
 from composer.server.routes.events import router as events_router  # noqa: E402
+from composer.server.routes.jobs import router as jobs_router  # noqa: E402
 app.include_router(clips_router)
 app.include_router(bpm_router)
 app.include_router(project_router)
@@ -22,6 +23,7 @@ app.include_router(stretch_router)
 app.include_router(generate_router)
 app.include_router(loop_router)
 app.include_router(events_router)
+app.include_router(jobs_router)
 
 # Gradio's "Send to Composer" button posts from port 7860; browsers may open it
 # as either localhost or 127.0.0.1, which are different origins.
