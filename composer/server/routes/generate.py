@@ -1,58 +1,75 @@
-from typing import Literal, Optional
+"""Generation endpoints: list generators, start a generation job.
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
+``POST /api/generate`` validates synchronously (422 bad request, 502 backend
+down), then runs the generator as a background job and answers 202 with the
+job (``job_id``). Progress, the result and errors arrive as ``job_progress`` /
+``job_done`` / ``job_error`` events on ``/api/events``; ``GET /api/jobs/{id}``
+and ``POST /api/jobs/{id}/cancel`` work as for any job.
 
-from composer.server.services import events
-from composer.server.services.gradio_proxy import GenerationError, GenerationInputError, generate_audio
+The pre-job flat body (``{"prompt": ..., "bars": ..., "key": ...}``) is still
+accepted: unknown top-level keys are treated as ``params`` for ``rc_gradio``.
+"""
+from typing import Any, Optional
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from composer.server.services import generators, jobs
+from composer.server.services.generators import (
+    GenerationCancelled,
+    GenerationRequest,
+    GeneratorInputError,
+    GeneratorUnavailable,
+)
 
 router = APIRouter(prefix="/api", tags=["generate"])
 
+DEFAULT_GENERATOR = "rc_gradio"
+
 
 class GenerateRequest(BaseModel):
-    """Generation parameters. Optional fields left as null use the proxy defaults
-    (see gradio_proxy.DEFAULTS) and are skipped if the Gradio version lacks them."""
+    model_config = ConfigDict(extra="allow")
 
-    model_config = ConfigDict(extra="forbid")
-
-    prompt: str
-    negative_prompt: str = ""
-    bars: int = 4
-    bpm: int = 120
-    key: str = "C minor"                 # shorthand for note + scale
-    note: Optional[str] = None           # overrides the note part of `key`
-    scale: Optional[Literal["major", "minor"]] = None
-    seed: int = -1
-    steps: int = 100
-    cfg_scale: float = 7.0
-    sampler_type: str = "dpmpp-3m-sde"
-    sigma_min: float = 0.03
-    sigma_max: float = 500.0
-    cfg_rescale: float = 0.0
-    preview_every: Optional[int] = None
-    # Upstream v1.4 additions
-    sample_type_loop: Optional[bool] = None
-    sample_type_oneshot: Optional[bool] = None
-    oneshot_note_name: Optional[str] = None
-    oneshot_octave: Optional[str] = None
-    wetdry_dry: Optional[bool] = None
-    wetdry_wet: Optional[bool] = None
-    init_noise_level: Optional[float] = None
-    generate_midi: Optional[bool] = None
-    generate_spectrogram: Optional[bool] = None
+    generator: str = DEFAULT_GENERATOR
+    mode: str = "loop"
+    params: dict[str, Any] = Field(default_factory=dict)
+    count: Optional[int] = None
 
 
-@router.post("/generate")
+@router.get("/generators")
+def list_generators(fresh: bool = Query(False, description="Skip the 5 s health-check cache")):
+    """Every generator with its capabilities, availability (and why not) and parameter schema."""
+    return generators.describe_all(fresh=fresh)
+
+
+@router.post("/generate", status_code=202)
 def generate(req: GenerateRequest):
-    try:
-        result = generate_audio(**req.model_dump(exclude_none=True))
-    except GenerationInputError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    except GenerationError as e:
-        detail = str(e)
-        if e.unavailable:
-            detail = f"Generation service not available — start the Gradio app on port 7860 ({e})"
-        raise HTTPException(status_code=502, detail=detail) from e
+    gen = generators.get(req.generator)
+    if gen is None:
+        known = ", ".join(g.id for g in generators.all_generators())
+        raise HTTPException(status_code=422, detail=f"Unknown generator '{req.generator}' (known: {known})")
 
-    events.publish({"type": "clip_added", "filename": result["filename"], "source": "composer", "midi": result["midi"]})
-    return result
+    params = {**(req.model_extra or {}), **req.params}
+    count = req.count if req.count is not None else params.pop("count", None)
+    params.pop("count", None)
+    request = GenerationRequest(mode=req.mode, params=params, count=int(count or 1))
+
+    try:
+        request = gen.prepare(request)
+    except GeneratorInputError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except GeneratorUnavailable as e:
+        generators.invalidate_health(gen.id)
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+    def work(ctx: jobs.JobContext) -> dict:
+        try:
+            return gen.run(request, ctx)
+        except GenerationCancelled as e:
+            raise jobs.JobCancelled() from e
+
+    # gpu=True: external backends share this GPU with Musica1's own GPU jobs (stems,
+    # analysis), so generations run one at a time instead of fighting over VRAM.
+    job = jobs.submit("generate", work, gpu=True)
+    return {"job_id": job.id, **job.to_dict(), "generator": gen.id, "mode": request.mode,
+            "count": request.count}

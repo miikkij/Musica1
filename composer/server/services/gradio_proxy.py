@@ -369,6 +369,22 @@ def _split_key(params: dict[str, Any]) -> dict[str, Any]:
     return params
 
 
+def cached_schema() -> list[ParamSpec] | None:
+    """The live /generate schema if already fetched (never connects)."""
+    with _lock:
+        return list(_schema) if _schema is not None else None
+
+
+def check_params(**params: Any) -> list[str]:
+    """Connect if needed and validate ``params`` against the live schema without generating.
+
+    Returns the canonical params this Gradio version ignores. Raises
+    GenerationInputError for bad values and GenerationError when unreachable.
+    """
+    params = _split_key(params)
+    return _with_reconnect(lambda client, schema: build_args(schema, params)[1])
+
+
 def generate_audio(**params: Any) -> dict:
     """Generate one clip and block until done. Raises GenerationError."""
     params = _split_key(params)

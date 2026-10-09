@@ -2,7 +2,7 @@
 import asyncio
 import json
 import os
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -78,10 +78,18 @@ def test_cors_allows_gradio_on_127(client):
 
 
 def test_generate_publishes_clip_added(client, tree, captured_events):
+    from composer.server.services import generators, jobs
     result = {"status": "ok", "filename": "Loops/loop_a.wav", "audio_path": "x", "midi": None, "ignored": []}
-    with patch("composer.server.routes.generate.generate_audio", return_value=result):
-        assert client.post("/api/generate", json={"prompt": "x"}).status_code == 200
-    assert captured_events == [{"type": "clip_added", "filename": "Loops/loop_a.wav", "source": "composer", "midi": None}]
+    handle = MagicMock()
+    handle.done.return_value = True
+    handle.result.return_value = result
+    with patch("composer.server.services.gradio_proxy.check_params", return_value=[]),          patch("composer.server.services.gradio_proxy.submit_generation", return_value=handle):
+        resp = client.post("/api/generate", json={"prompt": "x"})
+        assert resp.status_code == 202
+        jobs.wait(resp.json()["job_id"], timeout=5)
+    added = [e for e in captured_events if e["type"] == "clip_added"]
+    assert added == [{"type": "clip_added", "filename": "Loops/loop_a.wav", "source": "composer",
+                      "generator": "rc_gradio", "midi": None, "group": None}]
 
 
 # ── Pub/sub and SSE framing ─────────────────────────────────────────────────

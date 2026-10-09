@@ -1,6 +1,7 @@
 import { fetchClips, generateClip, clipUrl } from './api.js';
 import { showDialog } from './toast.js';
 import { onServerEvent } from './features/events.js';
+import { trackJob } from './features/jobs.js';
 
 /** Tag dictionary for autocomplete and random prompt generation */
 const TAG_DICTIONARY = {
@@ -666,7 +667,7 @@ export function initGeneratePanel(projectState) {
     status.className = '';
 
     try {
-      const result = await generateClip({
+      const job = await generateClip({
         prompt,
         bars,
         bpm,
@@ -680,7 +681,9 @@ export function initGeneratePanel(projectState) {
         cfg_rescale: advancedOpts.cfg_rescale,
         negative_prompt: advancedOpts.negative_prompt,
       });
-      status.textContent = `Done: ${result.filename || 'clip generated'}`;
+      status.textContent = 'Generating...';
+      const result = await trackJob(job, { label: 'Generate' });
+      status.textContent = `Done: ${result.files?.[0] || 'clip generated'}`;
       status.className = 'success';
       await refreshClipLibrary();
     } catch (err) {
