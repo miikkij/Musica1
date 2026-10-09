@@ -4,6 +4,20 @@
 
 Changes in this fork, on top of the upstream releases listed further down.
 
+## [Unreleased] — audio intelligence (Session 3)
+### Added
+- Shared background job runner (`/api/jobs`): progress over SSE, cancel, GPU jobs serialised. The composer has a jobs panel.
+- Clip analysis: BPM (beat_this + loop-length prior), beats/downbeats, key, LUFS; cached; new clips are analysed in the background. `POST /api/analyze`; clip lists carry `meta`.
+- BPM and key badges in the library and on the timeline, amber when they clash with the project.
+- Signalsmith Stretch for time-stretch and transpose (`/api/stretch` gains `semitones` and `engine`). Composer: Match Project Tempo, Transpose....
+- Stem separation with Demucs (vocals / 4 / 6 stems) as jobs (`/api/stems`). Composer: Split to Stems... adds aligned stem tracks.
+- Server-side waveform peaks (`GET /api/clips/{path}/peaks`).
+- Export loudness target (−14 / −16 / −9 LUFS) with a −1 dBTP true-peak limiter; measured LUFS is shown after export.
+- `audio-ml` optional dependency group: beat-this, python-stretch, demucs.
+
+### Changed
+- `/api/bpm` uses the analysis (cached). `/api/loop` keeps the source sample format.
+
 ## [0.2.0] - 2026-10-09 — upstream v1.4 sync and backend hardening
 ### Added
 - Upstream RC-stable-audio-tools v1.4 merged: One Shot mode, Keybeds with DecentSampler/SFZ export, Layered Keybeds, Batch Generation, MIDI/spectrogram output, and per-model prompt builders.
