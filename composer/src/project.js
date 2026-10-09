@@ -1,6 +1,6 @@
 import { saveProject, loadProject, listProjects, exportMix } from './api.js';
 import { toast, dialogPrompt, dialogSelect } from './toast.js';
-import { getGenOpts, setGenOpts } from './sidebar.js';
+import { getGenOpts, setGenOpts, resetGenOpts } from './sidebar.js';
 import { serializeProject, deserializeProject } from './model/project.js';
 import { getState, loadDocument, clearDocument } from './store.js';
 import { resetView } from './engine.js';
@@ -93,7 +93,7 @@ export function resetProject(projectState) {
   clearDocument();
   clearWaveformCache();
   resetView();
-  setGenOpts({});
+  resetGenOpts();
   syncTransportInputs(projectState);
 }
 

@@ -211,11 +211,16 @@ document.getElementById('btn-new').addEventListener('click', async () => {
 
   resetProject(projectState);
   localStorage.removeItem(STORAGE_KEY);
+  // A fresh document is safe to autosave, even if the startup restore had failed.
+  autosaveReady = true;
   toast('New project started', 'success');
 });
 
 document.getElementById('btn-save').addEventListener('click', () => saveProjectUI(projectState));
-document.getElementById('btn-load').addEventListener('click', () => loadProjectUI(projectState));
+document.getElementById('btn-load').addEventListener('click', async () => {
+  // A project loaded successfully replaces the one a failed restore protected.
+  if (await loadProjectUI(projectState)) autosaveReady = true;
+});
 document.getElementById('btn-export').addEventListener('click', () => exportMixUI(projectState));
 
 // ── Init Engine ──────────────────────────────────────────────────────────────
