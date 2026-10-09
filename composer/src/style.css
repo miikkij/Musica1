@@ -1339,6 +1339,26 @@ body.sidebar-resizing {
 #gen-progress[hidden] { display: none; }
 #gen-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.25s; }
 #gen-progress-fill.queued { width: 100% !important; opacity: 0.3; }
+/* Results under the Generate button (features/generate/results.js) */
+#gen-results { margin-top: 6px; }
+.gen-results-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-muted); margin-bottom: 4px;
+}
+#gen-results-list { list-style: none; max-height: 340px; overflow-y: auto; }
+.gen-result {
+  border: 1px solid var(--border); border-radius: 5px; padding: 5px; margin-bottom: 5px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.gen-result-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.gen-result-title {
+  flex: 1; min-width: 0; font-size: 11px; font-weight: 600; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gen-result-takes { list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.gen-result-actions { display: flex; gap: 4px; margin-top: 4px; }
+.gen-result-actions .btn-sm { flex: 1; font-size: 11px; }
 #gen-history-box { margin-top: 6px; font-size: 11px; }
 #gen-history-box[hidden] { display: none; }
 #gen-history-box summary { cursor: pointer; opacity: 0.75; }

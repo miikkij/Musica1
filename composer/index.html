@@ -73,7 +73,14 @@
             <button id="btn-gen-cancel" class="btn-sm" hidden title="Cancel this generation">Cancel</button>
           </div>
           <div id="gen-progress" hidden><div id="gen-progress-fill"></div></div>
-          <div id="gen-status"></div>
+          <div id="gen-status" aria-live="polite"></div>
+          <div id="gen-results" hidden>
+            <div class="gen-results-head">
+              <span>Results</span>
+              <button id="btn-gen-results-clear" class="btn-sm" title="Clear the results list (the clips stay in the library)">Clear</button>
+            </div>
+            <ul id="gen-results-list"></ul>
+          </div>
           <details id="gen-history-box">
             <summary>Recent generations</summary>
             <ul id="gen-history"></ul>

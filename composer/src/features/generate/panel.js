@@ -1,6 +1,7 @@
 /**
  * Generate panel: generator + mode selectors, a form rendered from the generator's
- * params_schema, job start / progress / cancel, and the recent-generations list.
+ * params_schema, job start / progress / cancel, the results under the Generate button
+ * (results.js: preview, drag, run again) and the recent-generations list.
  *
  * The prompt textarea, autocomplete, prompt guide, random prompt and the Options
  * dialog stay in sidebar.js; this module reads the Options values via getOptions().
@@ -21,6 +22,7 @@ import {
   getHistory, onHistoryChange, recordJob, updateJob, recordResult,
 } from './state.js';
 import { toggleAudition, isAuditioning } from './audition.js';
+import { initResults } from './results.js';
 
 const PANEL_KEY = 'composer_gen_panel';
 
@@ -288,7 +290,7 @@ async function follow(job, label, matchTempo = null) {
     recordResult(job.id, result);
     const n = result.files?.length || 0;
     if (activeJobId === job.id) {
-      setStatus(n > 1 ? `Done: ${n} takes (in the library, ▶ to audition)`
+      setStatus(n > 1 ? `Done: ${n} takes (below: ▶ to audition, drag onto the timeline)`
         : `Done: ${result.files?.[0]?.split('/').pop() || 'clip generated'}`, 'success');
     }
     return result;
@@ -329,6 +331,14 @@ async function generate() {
     setStatus(errors.join('. '), 'error');
     return;
   }
+  await submit(body, { label: jobLabel(gen, prefs.mode, prompt), prompt, matchTempo });
+}
+
+/**
+ * Start a generation job for `body` (POST /api/generate), record it in the history with
+ * the request (so results can run again) and follow it to the end.
+ */
+async function submit(body, { label, prompt, matchTempo = null }) {
   setStatus('Starting...');
   let job;
   try {
@@ -338,9 +348,21 @@ async function generate() {
     if (/not available|not running|connect/i.test(err.message)) refreshGenerators({ fresh: true });
     return;
   }
-  const label = jobLabel(gen, prefs.mode, prompt);
-  recordJob({ id: job.id, generator: gen.id, mode: prefs.mode, label, prompt, state: job.state, matchTempo });
+  recordJob({
+    id: job.id, generator: body.generator, mode: body.mode, label, prompt, state: job.state, matchTempo, request: body,
+  });
   await follow(job, label, matchTempo);
+}
+
+/** "Again (same seed)" / "New seed" on a result: the same request with another seed. */
+function rerun(entry, body) {
+  if (!body) return;
+  const gen = getGenerators().find((g) => g.id === body.generator);
+  if (!gen || !gen.available) {
+    setStatus(`${gen?.name || body.generator} is not available${gen?.reason ? `: ${gen.reason}` : ''}`, 'error');
+    return;
+  }
+  submit(body, { label: entry.label || jobLabel(gen, body.mode, entry.prompt), prompt: entry.prompt, matchTempo: entry.matchTempo || null });
 }
 
 /** Re-attach to jobs that were still running when the page was reloaded. */
@@ -409,6 +431,7 @@ export function initGeneratePanelForm(opts) {
   onGeneratorsChange(renderSelectors);
   onHistoryChange(renderHistory);
   onServerEvent(onEvent);
+  initResults({ onRerun: rerun });
   renderSelectors();
   renderHistory();
   startGeneratorPolling();

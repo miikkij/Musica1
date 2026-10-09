@@ -207,3 +207,73 @@ test('the periodic generator refresh does not rebuild the form or steal focus', 
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('gen-f-count');
   await expect(page.locator('#gen-f-count')).toHaveValue('5');
 });
+
+test('results under Generate: preview, drag onto the timeline, run again with the same or a new seed', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api);
+  const withSeed = { ...RC, params_schema: { ...RC.params_schema, properties: {
+    ...RC.params_schema.properties, seed: { type: 'integer', default: -1, 'x-widget': 'options' } } } };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [withSeed, ACE] }));
+  await page.goto('/');
+  await page.fill('#gen-prompt', 'Rhodes Piano, Warm');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-generate');
+  await expect.poll(() => gen.posts.length).toBe(1);
+  expect(gen.posts[0].params.seed).toBe(-1);
+
+  const take = page.locator('#gen-results li.gen-result-take[data-filename="Loops/gen_take1.wav"]');
+  await expect(take).toBeVisible({ timeout: 10000 });
+  await expect(take.locator('.clip-name')).toHaveText('Rhodes Piano Warm');
+  await expect(page.locator('#gen-results .gen-result-title')).toHaveText('Loop · seed 10');
+
+  // Preview from the result row (shared with the library row of the same file).
+  await take.hover();
+  await take.locator('.clip-play').click();
+  await expect(take).toHaveClass(/previewing/);
+  await take.locator('.clip-play').click();
+  await expect(take).not.toHaveClass(/previewing/);
+
+  // Drag the result onto the timeline: same payload as a library drag (MIDI, seed).
+  await take.dragTo(page.locator('#timeline-canvas'), { targetPosition: { x: timeX(0.1), y: trackY(0) } });
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  const clip = (await getState(page)).tracks[0].clips[0];
+  expect(clip.filename).toBe('Loops/gen_take1.wav');
+  expect(clip.meta).toMatchObject({ midi: 'Loops/gen_take1.mid', seed: 10, take: 1 });
+
+  // Again (same seed) re-sends the request with the take's seed; New seed with -1.
+  await page.click('#gen-results button:has-text("Again (same seed)")');
+  await expect.poll(() => gen.posts.length).toBe(2);
+  expect(gen.posts[1]).toEqual({ ...gen.posts[0], params: { ...gen.posts[0].params, seed: 10 } });
+  await expect(page.locator('#gen-status')).toHaveText(/Done/, { timeout: 10000 });
+  await page.click('#gen-results button:has-text("New seed")');
+  await expect.poll(() => gen.posts.length).toBe(3);
+  expect(gen.posts[2].params).toEqual({ ...gen.posts[0].params, seed: -1 });
+
+  // Clear hides the list; the clip stays in the library.
+  await page.click('#btn-gen-results-clear');
+  await expect(page.locator('#gen-results')).toBeHidden();
+  await expect(page.locator('#clip-list li[data-filename="Loops/gen_take1.wav"]')).toBeVisible();
+});
+
+test('a variation run shows as a group with Audition in the results', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api, { takes: 3 });
+  await page.goto('/');
+  await page.selectOption('#gen-mode', 'variations');
+  await page.fill('#gen-f-count', '3');
+  await page.fill('#gen-prompt', 'Pad, Warm');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-generate');
+  await expect.poll(() => gen.posts.length).toBe(1);
+  const block = page.locator('#gen-results li.gen-result');
+  await expect(block.locator('.gen-result-title')).toHaveText('◆ Pad, Warm (3)', { timeout: 10000 });
+  await expect(block.locator('li.gen-result-take .clip-name')).toHaveText(['Take 1 · Pad Warm', 'Take 2 · Pad Warm', 'Take 3 · Pad Warm']);
+  await block.locator('button:has-text("▶ Audition")').click();
+  await expect(block.locator('button:has-text("■ Stop")')).toBeVisible();
+  // Audition and previews share one slot: previewing a take stops the audition.
+  const take2 = block.locator('li.gen-result-take').nth(1);
+  await take2.hover();
+  await take2.locator('.clip-play').click();
+  await expect(take2).toHaveClass(/previewing/);
+  await expect(block.locator('button:has-text("▶ Audition")')).toBeVisible();
+});
