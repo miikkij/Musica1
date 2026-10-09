@@ -1139,6 +1139,7 @@ async function onDrop(e) {
   const startTime = snap(Math.max(0, xToTime(pos.x)));
   const { track, index } = trackAtY(pos.y);
   const meta = {};
+  if (clipData.meta && typeof clipData.meta === 'object') Object.assign(meta, clipData.meta); // e.g. midi, prompt, seed
   if (clipData.bpm != null) meta.bpm = clipData.bpm;
 
   try {

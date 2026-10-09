@@ -1094,3 +1094,45 @@ select:focus {
 .job-bar-fill { height: 100%; background: var(--accent); transition: width 0.2s; }
 .job-bar-fill.queued { width: 100% !important; opacity: 0.25; }
 .job-msg { margin-top: 3px; opacity: 0.7; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Generate panel: generators, schema form, progress, history (Session 4) ── */
+.gen-selectors { display: flex; gap: 4px; margin-bottom: 6px; }
+.gen-selectors select { flex: 1; min-width: 0; font-size: 11px; }
+#gen-fields:empty { display: none; }
+#gen-fields .gen-field-block { flex-direction: column; align-items: stretch; gap: 3px; }
+#gen-fields textarea { width: 100%; resize: vertical; font-size: 11px; }
+#gen-fields input[type="text"] { width: 110px; }
+.gen-clip-field { display: flex; gap: 4px; align-items: center; }
+.gen-clip-name {
+  flex: 1; min-width: 0; font-size: 10px; opacity: 0.8;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gen-more summary { cursor: pointer; font-size: 11px; opacity: 0.75; margin-bottom: 4px; }
+.gen-more label { margin-bottom: 4px; }
+.gen-run { display: flex; gap: 4px; align-items: stretch; }
+.gen-run #btn-generate { flex: 1; }
+.gen-run #btn-gen-cancel { margin-bottom: 6px; }
+#btn-generate:disabled { opacity: 0.5; cursor: not-allowed; }
+#gen-progress { height: 4px; background: var(--input-bg); border-radius: 2px; margin-bottom: 4px; overflow: hidden; }
+#gen-progress[hidden] { display: none; }
+#gen-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.25s; }
+#gen-progress-fill.queued { width: 100% !important; opacity: 0.3; }
+#gen-history-box { margin-top: 6px; font-size: 11px; }
+#gen-history-box[hidden] { display: none; }
+#gen-history-box summary { cursor: pointer; opacity: 0.75; }
+#gen-history { list-style: none; max-height: 140px; overflow-y: auto; margin-top: 4px; }
+.gen-hist { padding: 3px 0; border-bottom: 1px solid var(--border); }
+.gen-hist-head { display: flex; gap: 6px; align-items: center; }
+.gen-hist-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gen-hist-error .gen-hist-head span:first-child { color: var(--accent); }
+.gen-hist-done .gen-hist-head span:first-child { color: #4caf82; }
+.gen-hist-msg { font-size: 10px; color: var(--accent); opacity: 0.85; word-break: break-word; }
+
+/* Clip library: variation groups */
+#clip-list li.clip-group {
+  display: flex; align-items: center; gap: 6px; cursor: default;
+  background: transparent; border-color: var(--accent2); padding: 4px 6px; margin-top: 4px;
+}
+#clip-list li.clip-group:hover { background: transparent; }
+.clip-group-title { flex: 1; min-width: 0; font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clip-list li.clip-take { margin-left: 10px; border-left: 2px solid var(--accent2); }

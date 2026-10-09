@@ -33,7 +33,9 @@ from composer.server.services.generators.base import (
 from composer.server.services.generators.common import ProgressReporter, publish_clip, resolve_clip
 
 POLL_SECONDS = 0.5
-DEFAULT_EXPECTED_SECONDS = 25.0   # one Foundation-1 loop at 100 steps on a recent GPU
+# Initial guess for the sampling time estimate (an RTX 4090 does ~0.08 s/step for
+# Foundation-1.2); refined from every finished take.
+DEFAULT_SECONDS_PER_STEP = 0.15
 MAX_VARIATIONS = 8
 
 NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -91,6 +93,7 @@ class RCGradioGenerator:
 
     def __init__(self, poll_seconds: float = POLL_SECONDS):
         self.poll_seconds = poll_seconds
+        self.seconds_per_step = DEFAULT_SECONDS_PER_STEP
 
     # ── Discovery ──────────────────────────────────────────────────────────
     def available(self) -> tuple[bool, str]:
@@ -113,7 +116,7 @@ class RCGradioGenerator:
             "properties": {
                 "prompt": {"type": "string", "title": "Prompt", "x-widget": "prompt"},
                 "bars": {"type": "integer", "title": "Bars", "enum": _choices("bars", [4, 8]), "default": 4,
-                         "x-modes": loopish + ["oneshot"]},
+                         "x-modes": loopish},
                 "bpm": {"type": "integer", "title": "BPM", "enum": _choices("bpm", [100, 110, 120, 128, 130, 140, 150]),
                         "default": 120, "x-project": "bpm"},
                 "key": {"type": "string", "title": "Key", "default": "C minor", "x-project": "key",
@@ -199,13 +202,15 @@ class RCGradioGenerator:
         report = ProgressReporter(ctx)
         group = f"var_{int(time.time())}_{gen.get('seed', 0)}" if request.mode == "variations" else None
         items = []
-        expected = DEFAULT_EXPECTED_SECONDS * (int(gen.get("steps", 100)) / 100)
+        steps = max(1, int(gen.get("steps", 100)))
         for i in range(count):
             params = dict(gen)
             if request.mode == "variations":
                 params["seed"] = int(gen["seed"]) + i
             take = f"Take {i + 1}/{count}: " if count > 1 else ""
-            result = self._run_one(params, report, i, count, take, expected)
+            result, seconds = self._run_one(params, report, i, count, take, self.seconds_per_step * steps)
+            if seconds:
+                self.seconds_per_step = 0.5 * self.seconds_per_step + 0.5 * seconds / steps
             meta = {"generator": self.id, "mode": request.mode, "prompt": gen.get("prompt"),
                     "bpm": gen.get("bpm"), "key": gen.get("key")}
             if "seed" in params and int(params["seed"]) >= 0:
@@ -221,7 +226,7 @@ class RCGradioGenerator:
                            ignored=request.prepared.get("ignored", []))
 
     def _run_one(self, params: dict, report: ProgressReporter, i: int, count: int, take: str,
-                 expected: float) -> dict:
+                 expected: float) -> tuple[dict, float | None]:
         report.check_cancel()
         try:
             job = gp.submit_generation(**params)
@@ -245,6 +250,7 @@ class RCGradioGenerator:
             report((i + frac) / count, take + msg)
             time.sleep(self.poll_seconds)
         try:
-            return job.result()
+            result = job.result()
         except gp.GenerationError as e:
             raise GenerationFailed(str(e)) from e
+        return result, (time.monotonic() - started if started else None)

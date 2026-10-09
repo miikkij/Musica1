@@ -1,0 +1,162 @@
+/**
+ * Generate panel form logic (pure, no DOM): which modes a generator offers, which
+ * schema fields a mode shows, and how form values plus project settings become
+ * the `params` of POST /api/generate.
+ *
+ * Schema = generator.params_schema (JSON schema) with UI hints on properties:
+ *   x-modes:   modes the field applies to (default: all)
+ *   x-advanced: shown under "More"
+ *   x-project: filled from the project ("bpm" | "key" | "timeSignature"), not shown
+ *   x-widget:  "prompt" (the main textarea), "options" (the Options dialog),
+ *              "clip" (a clip picker), "textarea"
+ */
+
+/** Modes the Generate panel offers; the others need source audio (timeline actions). */
+export const PANEL_MODES = ['loop', 'oneshot', 'variations', 'song'];
+export const MODE_LABELS = {
+  loop: 'Loop',
+  oneshot: 'One-shot',
+  variations: 'Variations',
+  song: 'Full song',
+  repaint: 'Regenerate region',
+  extend: 'Extend',
+  add_part: 'Add part',
+  extract_stem: 'Extract stem',
+};
+
+export function panelModes(generator) {
+  const caps = new Set(generator?.capabilities || []);
+  return PANEL_MODES.filter((m) => caps.has(m));
+}
+
+/** Generators sorted available-first, each with a label for the <select>. */
+export function generatorOptions(generators) {
+  return [...(generators || [])]
+    .filter((g) => panelModes(g).length > 0)
+    .map((g) => ({
+      id: g.id,
+      label: g.available ? g.name : `${g.name} (unavailable)`,
+      disabled: !g.available,
+      title: g.available ? '' : g.reason || 'Unavailable',
+    }));
+}
+
+function appliesTo(prop, mode) {
+  const modes = prop['x-modes'];
+  return !Array.isArray(modes) || modes.includes(mode);
+}
+
+/**
+ * Fields the panel renders for `mode`: [{name, ...prop}] in schema order, without
+ * the prompt, Options-dialog and project-derived fields.
+ */
+export function fieldsFor(schema, mode) {
+  const props = schema?.properties || {};
+  return Object.entries(props)
+    .filter(([, p]) => appliesTo(p, mode))
+    .filter(([, p]) => !p['x-project'] && p['x-widget'] !== 'prompt' && p['x-widget'] !== 'options')
+    .map(([name, p]) => ({ name, ...p }));
+}
+
+/** Does this generator use the Options dialog (sampler settings)? */
+export function usesOptionsDialog(schema) {
+  return Object.values(schema?.properties || {}).some((p) => p['x-widget'] === 'options');
+}
+
+export function defaultValue(prop) {
+  if ('default' in prop) return prop.default;
+  if (Array.isArray(prop.enum) && prop.enum.length) return prop.enum[0];
+  if (prop.type === 'boolean') return false;
+  return '';
+}
+
+/** Turn a raw form value (string from an <input>, bool from a checkbox) into the field's type. */
+export function coerce(prop, raw) {
+  if (raw === undefined || raw === null) return null;
+  switch (prop.type) {
+    case 'boolean':
+      return raw === true || raw === 'true' || raw === 'on';
+    case 'integer': {
+      if (raw === '') return null;
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.round(n) : null;
+    }
+    case 'number': {
+      if (raw === '') return null;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : null;
+    }
+    default:
+      return String(raw);
+  }
+}
+
+/** Project value for an x-project field. `project` = {bpm, keyNote, keyScale, timeSignature}. */
+export function projectValue(kind, project) {
+  if (kind === 'bpm') return project?.bpm ?? null;
+  if (kind === 'key') return `${project?.keyNote || 'C'} ${project?.keyScale || 'minor'}`;
+  if (kind === 'timeSignature') {
+    const ts = project?.timeSignature;
+    return Array.isArray(ts) ? `${ts[0]}/${ts[1]}` : null;
+  }
+  return null;
+}
+
+/**
+ * Build the POST /api/generate body.
+ * @param {object} generator   entry from GET /api/generators
+ * @param {string} mode
+ * @param {object} values      field name -> raw form value (prompt included)
+ * @param {object} project     {bpm, keyNote, keyScale, timeSignature}
+ * @param {object} options     Options-dialog values (seed, steps, ...); only schema keys are sent
+ * @returns {{body: object, errors: string[]}}
+ */
+export function buildRequest(generator, mode, values, project, options = {}) {
+  const schema = generator?.params_schema || {};
+  const props = schema.properties || {};
+  const params = {};
+  const errors = [];
+
+  for (const [name, prop] of Object.entries(props)) {
+    if (!appliesTo(prop, mode)) continue;
+    let value;
+    if (prop['x-project']) {
+      value = projectValue(prop['x-project'], project);
+    } else if (prop['x-widget'] === 'options') {
+      if (!(name in options)) continue;
+      value = options[name];
+    } else {
+      if (!(name in values)) continue;
+      value = coerce(prop, values[name]);
+    }
+    if (value === null || value === undefined || value === '') continue;
+    if (Array.isArray(prop.enum) && !prop.enum.map(String).includes(String(value))) {
+      const what = prop['x-project'] ? `Project ${prop.title || name}` : (prop.title || name);
+      errors.push(`${what} ${value} isn't supported by ${generator.name}; allowed: ${prop.enum.join(', ')}`);
+      continue;
+    }
+    if (typeof value === 'number') {
+      if (prop.minimum != null && value < prop.minimum) errors.push(`${prop.title || name} must be ≥ ${prop.minimum}`);
+      if (prop.maximum != null && value > prop.maximum) errors.push(`${prop.title || name} must be ≤ ${prop.maximum}`);
+    }
+    params[name] = value;
+  }
+
+  for (const name of schema.required || []) {
+    if (params[name] === undefined || params[name] === '') errors.push(`${props[name]?.title || name} is required`);
+  }
+
+  const body = { generator: generator.id, mode, params };
+  if ('count' in params) {
+    body.count = params.count;
+    delete params.count;
+  }
+  return { body, errors };
+}
+
+/** A short label for a job in the history list / job widget. */
+export function jobLabel(generator, mode, prompt) {
+  const p = String(prompt || '').trim();
+  const short = p.length > 28 ? `${p.slice(0, 28)}…` : p;
+  return `${MODE_LABELS[mode] || mode}${short ? `: ${short}` : ''}${generator ? ` (${generator.name})` : ''}`;
+}

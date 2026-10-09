@@ -1,7 +1,9 @@
-import { fetchClips, generateClip, clipUrl } from './api.js';
+import { fetchClips } from './api.js';
 import { showDialog } from './toast.js';
 import { onServerEvent } from './features/events.js';
-import { trackJob } from './features/jobs.js';
+import { initGeneratePanelForm } from './features/generate/panel.js';
+import { getVariationGroups, onHistoryChange, generationMeta } from './features/generate/state.js';
+import { toggleAudition, isAuditioning } from './features/generate/audition.js';
 
 /** Tag dictionary for autocomplete and random prompt generation */
 const TAG_DICTIONARY = {
@@ -254,53 +256,91 @@ function subscribeClipEvents() {
 }
 // ── end live library updates ───────────────────────────────────────────────
 
+/** Variation runs from the Generate panel, shown as groups above the other clips. */
+function renderVariationGroups(list, clips) {
+  const byName = new Map(clips.map((c) => [c.filename, c]));
+  const grouped = new Set();
+  for (const g of getVariationGroups()) {
+    const takes = g.files.filter((f) => byName.has(f));
+    if (takes.length < 2) continue;
+    takes.forEach((f) => grouped.add(f));
+
+    const head = document.createElement('li');
+    head.className = 'clip-group';
+    head.draggable = false;
+    const title = document.createElement('span');
+    title.className = 'clip-group-title';
+    title.textContent = `◆ ${g.prompt || 'Variations'} (${takes.length})`;
+    title.title = g.label || '';
+    const play = document.createElement('button');
+    play.className = 'btn-sm';
+    play.textContent = isAuditioning(takes) ? '■ Stop' : '▶ Audition';
+    play.title = 'Play the takes one after another';
+    play.addEventListener('click', () => toggleAudition(takes, { onChange: () => renderClipList(lastClips) }));
+    head.append(title, play);
+    list.appendChild(head);
+
+    takes.forEach((f, i) => {
+      const li = clipItem(byName.get(f), `Take ${i + 1}`);
+      li.classList.add('clip-take');
+      list.appendChild(li);
+    });
+  }
+  return grouped;
+}
+
 /** Render clips into the list (used by both refresh and re-sort) */
 function renderClipList(clips) {
   const list = document.getElementById('clip-list');
-  const sorted = sortClips(clips);
-
   list.innerHTML = '';
-  sorted.forEach((clip) => {
-    const li = document.createElement('li');
-    li.draggable = true;
+  const grouped = renderVariationGroups(list, clips);
+  sortClips(clips).filter((c) => !grouped.has(c.filename)).forEach((clip) => list.appendChild(clipItem(clip)));
+}
 
-    const name = document.createElement('span');
-    name.className = 'clip-name';
-    name.textContent = clip.name || clip.filename;
-    name.title = clip.filename;
-    if (clip.folder) {
-      // Session 1: clips live in subfolders (Loops/, One_Shots/, Batch_Generation/...)
-      const folder = document.createElement('span');
-      folder.className = 'clip-folder';
-      folder.textContent = clip.folder;
-      folder.style.cssText = 'font-size:9px;opacity:.65;margin-right:4px;padding:0 3px;border:1px solid currentColor;border-radius:3px';
-      name.prepend(folder);
-    }
+/** One draggable library row. */
+function clipItem(clip, prefix = '') {
+  const li = document.createElement('li');
+  li.draggable = true;
 
-    const meta = document.createElement('span');
-    meta.className = 'clip-meta';
-    const dur = clip.duration != null ? `${Number(clip.duration).toFixed(2)}s` : '';
-    const bpm = clip.bpm != null ? ` · ${clip.bpm} BPM` : '';
-    const time = clip.created_at ? ` · ${formatTime(clip.created_at)}` : '';
-    meta.textContent = dur + bpm + time;
+  const name = document.createElement('span');
+  name.className = 'clip-name';
+  name.textContent = prefix ? `${prefix} · ${clip.name || clip.filename}` : (clip.name || clip.filename);
+  name.title = clip.filename;
+  if (clip.folder) {
+    // Session 1: clips live in subfolders (Loops/, One_Shots/, Batch_Generation/...)
+    const folder = document.createElement('span');
+    folder.className = 'clip-folder';
+    folder.textContent = clip.folder;
+    folder.style.cssText = 'font-size:9px;opacity:.65;margin-right:4px;padding:0 3px;border:1px solid currentColor;border-radius:3px';
+    name.prepend(folder);
+  }
 
-    li.appendChild(name);
-    li.appendChild(meta);
+  const meta = document.createElement('span');
+  meta.className = 'clip-meta';
+  const dur = clip.duration != null ? `${Number(clip.duration).toFixed(2)}s` : '';
+  const bpm = clip.bpm != null ? ` · ${clip.bpm} BPM` : '';
+  const time = clip.created_at ? ` · ${formatTime(clip.created_at)}` : '';
+  meta.textContent = dur + bpm + time;
 
-    li.dataset.clip = JSON.stringify({
-      filename: clip.filename,
-      duration: clip.duration ?? null,
-      bpm: clip.bpm ?? null,
-    });
+  li.appendChild(name);
+  li.appendChild(meta);
 
-    li.addEventListener('dragstart', (e) => {
-      const clipData = JSON.parse(li.dataset.clip);
-      e.dataTransfer.setData('application/json', JSON.stringify(clipData));
-      e.dataTransfer.effectAllowed = 'copy';
-    });
-
-    list.appendChild(li);
+  // Clip meta on drop: MIDI sibling (contract 1 list item) + this browser's generation info.
+  const clipMeta = { ...(clip.midi ? { midi: clip.midi } : {}), ...(generationMeta(clip.filename) || {}) };
+  li.dataset.clip = JSON.stringify({
+    filename: clip.filename,
+    duration: clip.duration ?? null,
+    bpm: clip.bpm ?? null,
+    meta: clipMeta,
   });
+
+  li.addEventListener('dragstart', (e) => {
+    const clipData = JSON.parse(li.dataset.clip);
+    e.dataTransfer.setData('application/json', JSON.stringify(clipData));
+    e.dataTransfer.effectAllowed = 'copy';
+  });
+
+  return li;
 }
 
 /** Cycle through sort modes */
@@ -552,9 +592,9 @@ function updateSummary() {
 
 // ── Cross-Module API ────────────────────────────────────────────────────────
 
-/** Get current generation options (shallow copy, excludes lockKey/lockBpm) */
+/** Get current generation options (shallow copy, excludes lockKey/lockBpm/summaryMode) */
 export function getGenOpts() {
-  const { lockKey, lockBpm, ...opts } = advancedOpts;
+  const { lockKey, lockBpm, summaryMode, ...opts } = advancedOpts;
   return { ...opts };
 }
 
@@ -573,9 +613,6 @@ export function setGenOpts(opts) {
  * Wire up the generate panel UI to the generateClip API.
  */
 export function initGeneratePanel(projectState) {
-  const btn = document.getElementById('btn-generate');
-  const status = document.getElementById('gen-status');
-
   // Options button
   const optsBtn = document.getElementById('btn-gen-options');
   if (optsBtn) optsBtn.addEventListener('click', showOptionsModal);
@@ -650,49 +687,9 @@ export function initGeneratePanel(projectState) {
   // Initial summary
   updateSummary();
 
-  btn.addEventListener('click', async () => {
-    const prompt = document.getElementById('gen-prompt').value.trim();
-    if (!prompt) {
-      status.textContent = 'Please enter a prompt.';
-      status.className = 'error';
-      return;
-    }
-
-    const bars = parseInt(document.getElementById('gen-bars').value, 10);
-    const bpm = projectState.bpm || 120;
-    const key = `${projectState.keyNote || 'C'} ${projectState.keyScale || 'minor'}`;
-
-    btn.disabled = true;
-    status.textContent = 'Generating...';
-    status.className = '';
-
-    try {
-      const job = await generateClip({
-        prompt,
-        bars,
-        bpm,
-        key,
-        seed: advancedOpts.seed,
-        steps: advancedOpts.steps,
-        cfg_scale: advancedOpts.cfg_scale,
-        sampler_type: advancedOpts.sampler_type,
-        sigma_min: advancedOpts.sigma_min,
-        sigma_max: advancedOpts.sigma_max,
-        cfg_rescale: advancedOpts.cfg_rescale,
-        negative_prompt: advancedOpts.negative_prompt,
-      });
-      status.textContent = 'Generating...';
-      const result = await trackJob(job, { label: 'Generate' });
-      status.textContent = `Done: ${result.files?.[0] || 'clip generated'}`;
-      status.className = 'success';
-      await refreshClipLibrary();
-    } catch (err) {
-      status.textContent = `Error: ${err.message}`;
-      status.className = 'error';
-    } finally {
-      btn.disabled = false;
-    }
-  });
+  // Generator/mode selectors, schema form, jobs and history (features/generate/panel.js)
+  initGeneratePanelForm({ projectState, getOptions: getGenOpts });
+  onHistoryChange(() => { if (lastClips.length) renderClipList(lastClips); });
 }
 
 // ── Random Prompt ───────────────────────────────────────────────────────────

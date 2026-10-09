@@ -44,25 +44,17 @@ export async function detectBpm(filename) {
   return handleResponse(res);
 }
 
+/** GET /api/generators — generators with capabilities, availability (+reason) and params_schema */
+export async function fetchGenerators({ fresh = false } = {}) {
+  return handleResponse(await fetch(`${BASE}/generators${fresh ? '?fresh=1' : ''}`));
+}
+
 /**
- * POST /api/generate — proxy to Gradio to generate a new clip
- * @param {Object} params — all generation parameters
+ * POST /api/generate — start a generation job.
+ * @param {{generator: string, mode: string, params: Object, count?: number}} body
+ * @returns {Promise<Object>} the job ({job_id, id, state, ...}); follow it with trackJob()
  */
-export async function generateClip(params) {
-  const body = {
-    prompt: params.prompt,
-    bars: params.bars ?? 4,
-    bpm: params.bpm ?? 120,
-    key: params.key ?? 'C minor',
-    seed: params.seed ?? -1,
-    steps: params.steps ?? 100,
-    cfg_scale: params.cfg_scale ?? 7.0,
-    sampler_type: params.sampler_type ?? 'dpmpp-3m-sde',
-    sigma_min: params.sigma_min ?? 0.03,
-    sigma_max: params.sigma_max ?? 500.0,
-    cfg_rescale: params.cfg_rescale ?? 0.0,
-    negative_prompt: params.negative_prompt ?? '',
-  };
+export async function startGeneration(body) {
   const res = await fetch(`${BASE}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

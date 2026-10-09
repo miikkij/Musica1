@@ -1,0 +1,144 @@
+import { test, expect, mockApi, dragClipToTimeline, getState, trackY, timeX } from './fixtures.js';
+
+const RC = {
+  id: 'rc_gradio',
+  name: 'Stable Audio (RC Gradio)',
+  capabilities: ['init_audio', 'loop', 'oneshot', 'variations'],
+  available: true,
+  reason: '',
+  params_schema: {
+    type: 'object',
+    required: ['prompt'],
+    properties: {
+      prompt: { type: 'string', 'x-widget': 'prompt' },
+      bars: { type: 'integer', title: 'Bars', enum: [4, 8], default: 4, 'x-modes': ['loop', 'variations'] },
+      bpm: { type: 'integer', title: 'BPM', enum: [100, 110, 120, 128], 'x-project': 'bpm' },
+      key: { type: 'string', 'x-project': 'key', 'x-modes': ['loop', 'variations'] },
+      oneshot_note_name: { type: 'string', title: 'Note', enum: ['C', 'A'], default: 'C', 'x-modes': ['oneshot'] },
+      count: { type: 'integer', title: 'Takes', minimum: 2, maximum: 8, default: 4, 'x-modes': ['variations'] },
+      generate_midi: { type: 'boolean', title: 'MIDI', default: true },
+      steps: { type: 'integer', 'x-widget': 'options' },
+    },
+  },
+};
+const ACE = {
+  id: 'ace_step', name: 'ACE-Step 1.5', capabilities: ['song', 'repaint', 'extend', 'add_part'],
+  available: false, reason: 'ACE-Step API not running at http://127.0.0.1:8011', params_schema: { type: 'object', properties: {} },
+};
+
+/**
+ * Mock the generation backend on top of mockApi: POST /api/generate starts a job;
+ * the SSE stream then delivers progress and done events (EventSource reconnects
+ * quickly because each mocked stream ends), and the new clips show up in /api/clips.
+ */
+async function mockGeneration(page, api, { takes = 1 } = {}) {
+  const gen = { posts: [], job: null };
+  const files = Array.from({ length: takes }, (_, i) => `Loops/gen_take${i + 1}.wav`);
+  const result = {
+    files,
+    midi: null,
+    items: files.map((f, i) => ({ filename: f, midi: i === 0 ? 'Loops/gen_take1.mid' : null, meta: { seed: 10 + i, take: i + 1 } })),
+    meta: { generator: 'rc_gradio', mode: takes > 1 ? 'variations' : 'loop', group: takes > 1 ? 'var_1' : null },
+  };
+  let streamCalls = 0;
+
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [RC, ACE] }));
+  await page.route('**/api/generate', (route) => {
+    gen.posts.push(JSON.parse(route.request().postData()));
+    gen.job = { id: 'job1', job_id: 'job1', kind: 'generate', state: 'queued', progress: 0, message: '' };
+    return route.fulfill({ status: 202, json: gen.job });
+  });
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({
+    json: gen.job?.state === 'done' ? gen.job : { ...gen.job, state: 'running', progress: 0.5 },
+  }));
+  await page.route('**/api/events', (route) => {
+    streamCalls += 1;
+    let body = 'retry: 150\n\n';
+    if (gen.job && gen.job.state !== 'done') {
+      const progress = { type: 'job_progress', id: 'job1', kind: 'generate', state: 'running', progress: 0.4, message: 'Generating (~3 s left)' };
+      if (!gen.sentProgress) {
+        gen.sentProgress = true;
+        body += `data: ${JSON.stringify(progress)}\n\n`;
+      } else {
+        gen.job = { ...gen.job, state: 'done', progress: 1, message: 'Done', result };
+        api.clips.push(...files);
+        body += files.map((f) => `data: ${JSON.stringify({ type: 'clip_added', filename: f })}\n\n`).join('');
+        body += `data: ${JSON.stringify({ type: 'job_done', ...gen.job })}\n\n`;
+      }
+    }
+    return route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+  });
+  gen.streamCalls = () => streamCalls;
+  return gen;
+}
+
+test('generate a loop: job progress, clip appears, meta travels to the timeline', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api);
+  await page.goto('/');
+
+  // Generator selector lists the unavailable one disabled, with its reason.
+  await expect(page.locator('#gen-generator option')).toHaveCount(2);
+  await expect(page.locator('#gen-generator option[value="ace_step"]')).toBeDisabled();
+  await expect(page.locator('#gen-generator option[value="ace_step"]')).toHaveAttribute('title', /not running/);
+  await expect(page.locator('#gen-mode option')).toHaveText(['Loop', 'One-shot', 'Variations']);
+
+  // Schema form: bars for loop, note for one-shot.
+  await expect(page.locator('#gen-f-bars')).toBeVisible();
+  await page.selectOption('#gen-mode', 'oneshot');
+  await expect(page.locator('#gen-f-oneshot_note_name')).toBeVisible();
+  await expect(page.locator('#gen-f-bars')).toHaveCount(0);
+  await page.selectOption('#gen-mode', 'loop');
+  await page.selectOption('#gen-f-bars', '8');
+
+  await page.fill('#gen-prompt', 'Rhodes Piano, Warm');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-generate');
+
+  await expect.poll(() => gen.posts.length).toBe(1);
+  expect(gen.posts[0]).toMatchObject({
+    generator: 'rc_gradio', mode: 'loop',
+    params: { prompt: 'Rhodes Piano, Warm', bars: 8, bpm: 120, key: 'C minor', generate_midi: true },
+  });
+
+  await expect(page.locator('#gen-status')).toHaveText(/Done: gen_take1\.wav/, { timeout: 10000 });
+  await expect(page.locator('#gen-history li').first()).toContainText('Loop: Rhodes Piano, Warm');
+  await expect(page.locator('#clip-list .clip-name[title="Loops/gen_take1.wav"]')).toBeVisible();
+
+  // Dropping the generated clip keeps its generation meta (MIDI, seed) on the timeline clip.
+  await dragClipToTimeline(page, 'Loops/gen_take1.wav', timeX(0.1), trackY(0));
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  const clip = (await getState(page)).tracks[0].clips[0];
+  expect(clip.meta).toMatchObject({ midi: 'Loops/gen_take1.mid', seed: 10 });
+});
+
+test('variations land as a group in the library', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api, { takes: 3 });
+  await page.goto('/');
+  await page.selectOption('#gen-mode', 'variations');
+  await page.fill('#gen-f-count', '3');
+  await page.fill('#gen-prompt', 'Pad, Warm');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-generate');
+
+  await expect.poll(() => gen.posts.length).toBe(1);
+  expect(gen.posts[0]).toMatchObject({ mode: 'variations', count: 3 });
+  expect(gen.posts[0].params.count).toBeUndefined();
+
+  await expect(page.locator('#clip-list li.clip-group')).toContainText('Pad, Warm (3)', { timeout: 10000 });
+  await expect(page.locator('#clip-list li.clip-take')).toHaveCount(3);
+  await expect(page.locator('#clip-list li.clip-group button')).toHaveText('▶ Audition');
+});
+
+test('unsupported project BPM is reported before any request', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api);
+  await page.goto('/');
+  await page.fill('#input-bpm', '125');
+  await page.fill('#gen-prompt', 'Bass');
+  await page.keyboard.press('Escape');
+  await page.click('#btn-generate');
+  await expect(page.locator('#gen-status')).toHaveText(/Project BPM 125 isn't supported/);
+  expect(gen.posts).toHaveLength(0);
+});

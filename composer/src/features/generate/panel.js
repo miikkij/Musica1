@@ -1,0 +1,368 @@
+/**
+ * Generate panel: generator + mode selectors, a form rendered from the generator's
+ * params_schema, job start / progress / cancel, and the recent-generations list.
+ *
+ * The prompt textarea, autocomplete, prompt guide, random prompt and the Options
+ * dialog stay in sidebar.js; this module reads the Options values via getOptions().
+ */
+import { startGeneration, fetchJob, cancelJob } from '../../api.js';
+import { trackJob } from '../jobs.js';
+import { onServerEvent } from '../events.js';
+import { toast } from '../../toast.js';
+import { doc } from '../../store.js';
+import { getSelectedClip } from '../../engine.js';
+import {
+  panelModes, generatorOptions, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
+} from '../../model/genform.js';
+import { pendingEntries } from '../../model/genhistory.js';
+import {
+  getGenerators, onGeneratorsChange, startGeneratorPolling, refreshGenerators,
+  getHistory, onHistoryChange, recordJob, updateJob, recordResult,
+} from './state.js';
+import { toggleAudition, isAuditioning } from './audition.js';
+
+const PANEL_KEY = 'composer_gen_panel';
+
+let projectState = null;
+let getOptions = () => ({});
+let prefs = { generator: 'rc_gradio', mode: 'loop', values: {} };
+let activeJobId = null;
+const els = {};
+
+try { Object.assign(prefs, JSON.parse(localStorage.getItem(PANEL_KEY) || '{}')); } catch { /* defaults */ }
+if (!prefs.values || typeof prefs.values !== 'object') prefs.values = {};
+
+function savePrefs() {
+  try { localStorage.setItem(PANEL_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
+}
+
+function current() {
+  return getGenerators().find((g) => g.id === prefs.generator) || null;
+}
+
+function valuesFor(genId) {
+  if (!prefs.values[genId]) prefs.values[genId] = {};
+  return prefs.values[genId];
+}
+
+// ── Rendering ───────────────────────────────────────────────────────────────
+function renderSelectors() {
+  const gens = getGenerators();
+  const opts = generatorOptions(gens);
+  els.generator.replaceChildren(...opts.map((o) => {
+    const el = document.createElement('option');
+    el.value = o.id;
+    el.textContent = o.label;
+    el.disabled = o.disabled;
+    el.title = o.title;
+    return el;
+  }));
+  if (!opts.length) {
+    const el = document.createElement('option');
+    el.textContent = 'No generators (backend offline?)';
+    el.disabled = true;
+    els.generator.append(el);
+  }
+  // Keep the user's choice if it still exists (even when unavailable); else first available.
+  if (!opts.some((o) => o.id === prefs.generator)) {
+    prefs.generator = (opts.find((o) => !o.disabled) || opts[0])?.id || prefs.generator;
+  }
+  els.generator.value = prefs.generator;
+  const gen = current();
+  els.generator.title = gen && !gen.available ? `Unavailable: ${gen.reason}` : 'Generator';
+
+  const modes = gen ? panelModes(gen) : [];
+  if (!modes.includes(prefs.mode)) prefs.mode = modes[0] || prefs.mode;
+  els.mode.replaceChildren(...modes.map((m) => {
+    const el = document.createElement('option');
+    el.value = m;
+    el.textContent = MODE_LABELS[m] || m;
+    return el;
+  }));
+  els.mode.value = prefs.mode;
+  els.mode.disabled = modes.length < 2;
+
+  els.optionsRow.hidden = !(gen && usesOptionsDialog(gen.params_schema));
+  els.info.hidden = els.optionsRow.hidden;
+  els.btn.disabled = !gen || !gen.available;
+  els.btn.title = gen && !gen.available ? gen.reason : '';
+  renderFields();
+}
+
+function fieldControl(field, value, onChange) {
+  const id = `gen-f-${field.name}`;
+  let input;
+  if (field['x-widget'] === 'clip') {
+    const wrap = document.createElement('div');
+    wrap.className = 'gen-clip-field';
+    const name = document.createElement('span');
+    name.className = 'gen-clip-name';
+    name.id = id;
+    name.textContent = value ? String(value).split('/').pop() : 'none';
+    name.title = value || 'No clip: click "Use selected" with a timeline clip selected';
+    const use = document.createElement('button');
+    use.className = 'btn-sm';
+    use.textContent = 'Use selected';
+    use.title = 'Use the clip selected on the timeline';
+    use.addEventListener('click', () => {
+      const clip = getSelectedClip();
+      if (!clip) { toast('Select a clip on the timeline first', 'warning'); return; }
+      onChange(clip.filename);
+      renderFields();
+    });
+    wrap.append(name, use);
+    if (value) {
+      const clear = document.createElement('button');
+      clear.className = 'btn-sm';
+      clear.textContent = '×';
+      clear.title = 'Clear';
+      clear.addEventListener('click', () => { onChange(''); renderFields(); });
+      wrap.append(clear);
+    }
+    return wrap;
+  }
+  if (Array.isArray(field.enum)) {
+    input = document.createElement('select');
+    for (const v of field.enum) {
+      const o = document.createElement('option');
+      o.value = String(v);
+      o.textContent = String(v);
+      input.append(o);
+    }
+    input.value = String(value);
+    input.addEventListener('change', () => onChange(input.value));
+  } else if (field.type === 'boolean') {
+    input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = !!value;
+    input.addEventListener('change', () => onChange(input.checked));
+  } else if (field['x-widget'] === 'textarea') {
+    input = document.createElement('textarea');
+    input.rows = 4;
+    input.value = value ?? '';
+    input.placeholder = field.description || '';
+    input.addEventListener('input', () => onChange(input.value));
+  } else {
+    input = document.createElement('input');
+    input.type = field.type === 'integer' || field.type === 'number' ? 'number' : 'text';
+    if (field.minimum != null) input.min = field.minimum;
+    if (field.maximum != null) input.max = field.maximum;
+    if (field.type === 'number') input.step = 'any';
+    input.value = value ?? '';
+    input.addEventListener('input', () => onChange(input.value));
+  }
+  input.id = id;
+  return input;
+}
+
+function renderFields() {
+  const gen = current();
+  els.fields.replaceChildren();
+  if (!gen) return;
+  const values = valuesFor(gen.id);
+  const fields = fieldsFor(gen.params_schema, prefs.mode);
+  const basic = fields.filter((f) => !f['x-advanced']);
+  const advanced = fields.filter((f) => f['x-advanced']);
+
+  const row = (field) => {
+    if (!(field.name in values)) values[field.name] = defaultValue(field);
+    const label = document.createElement('label');
+    label.className = field['x-widget'] === 'textarea' || field['x-widget'] === 'clip' ? 'gen-field-block' : '';
+    if (field.description) label.title = field.description;
+    const text = document.createElement('span');
+    text.textContent = field.title || field.name;
+    label.append(text, fieldControl(field, values[field.name], (v) => { values[field.name] = v; savePrefs(); }));
+    return label;
+  };
+
+  els.fields.append(...basic.map(row));
+  if (advanced.length) {
+    const more = document.createElement('details');
+    more.className = 'gen-more';
+    const summary = document.createElement('summary');
+    summary.textContent = 'More';
+    more.append(summary, ...advanced.map(row));
+    els.fields.append(more);
+  }
+}
+
+const STATE_ICON = { queued: '…', running: '⏳', done: '✓', error: '✗', cancelled: '⊘' };
+
+function renderHistory() {
+  const list = getHistory();
+  els.historyBox.hidden = list.length === 0;
+  els.history.replaceChildren(...list.map((e) => {
+    const li = document.createElement('li');
+    li.className = `gen-hist gen-hist-${e.state}`;
+    const head = document.createElement('div');
+    head.className = 'gen-hist-head';
+    const icon = document.createElement('span');
+    icon.textContent = STATE_ICON[e.state] || '?';
+    const label = document.createElement('span');
+    label.className = 'gen-hist-label';
+    label.textContent = e.label || e.mode;
+    label.title = [e.prompt, e.message].filter(Boolean).join('\n');
+    head.append(icon, label);
+    if (e.files.length) {
+      const play = document.createElement('button');
+      play.className = 'btn-sm';
+      play.textContent = isAuditioning(e.files) ? '■' : '▶';
+      play.title = e.files.length > 1 ? 'Audition all takes in sequence' : 'Preview';
+      play.addEventListener('click', () => toggleAudition(e.files, { onChange: () => renderHistory() }));
+      head.append(play);
+    }
+    li.append(head);
+    if (e.state === 'error' && e.message) {
+      const msg = document.createElement('div');
+      msg.className = 'gen-hist-msg';
+      msg.textContent = e.message;
+      li.append(msg);
+    }
+    return li;
+  }));
+}
+
+function setStatus(text, kind = '') {
+  els.status.textContent = text;
+  els.status.className = kind;
+}
+
+function showProgress(job) {
+  const running = job && (job.state === 'queued' || job.state === 'running');
+  els.progress.hidden = !running;
+  els.cancel.hidden = !running;
+  if (!running) return;
+  els.progressFill.style.width = `${Math.round((job.progress || 0) * 100)}%`;
+  els.progressFill.classList.toggle('queued', job.state === 'queued');
+  setStatus(job.state === 'queued' ? 'Queued (waiting for the GPU)' : (job.message || 'Generating...'));
+}
+
+// ── Running ─────────────────────────────────────────────────────────────────
+function projectInfo() {
+  return {
+    bpm: projectState?.bpm ?? doc.bpm,
+    keyNote: projectState?.keyNote,
+    keyScale: projectState?.keyScale,
+    timeSignature: doc.timeSignature,
+  };
+}
+
+async function follow(job, label) {
+  activeJobId = job.id;
+  showProgress(job);
+  try {
+    const result = await trackJob(job, { label });
+    recordResult(job.id, result);
+    const n = result.files?.length || 0;
+    if (activeJobId === job.id) {
+      setStatus(n > 1 ? `Done: ${n} takes (in the library, ▶ to audition)`
+        : `Done: ${result.files?.[0]?.split('/').pop() || 'clip generated'}`, 'success');
+    }
+    return result;
+  } catch (err) {
+    updateJob(job.id, { state: err.cancelled ? 'cancelled' : 'error', message: err.message });
+    if (activeJobId === job.id) setStatus(err.cancelled ? 'Cancelled' : `Error: ${err.message}`, err.cancelled ? '' : 'error');
+    return null;
+  } finally {
+    if (activeJobId === job.id) {
+      activeJobId = null;
+      showProgress(null);
+    }
+  }
+}
+
+async function generate() {
+  const gen = current();
+  if (!gen) return;
+  const prompt = els.prompt.value.trim();
+  const values = { ...valuesFor(gen.id), prompt };
+  const { body, errors } = buildRequest(gen, prefs.mode, values, projectInfo(), getOptions());
+  if (errors.length) {
+    setStatus(errors.join('. '), 'error');
+    return;
+  }
+  setStatus('Starting...');
+  let job;
+  try {
+    job = await startGeneration(body);
+  } catch (err) {
+    setStatus(`Error: ${err.message}`, 'error');
+    if (/not available|not running|connect/i.test(err.message)) refreshGenerators({ fresh: true });
+    return;
+  }
+  const label = jobLabel(gen, prefs.mode, prompt);
+  recordJob({ id: job.id, generator: gen.id, mode: prefs.mode, label, prompt, state: job.state });
+  await follow(job, label);
+}
+
+/** Re-attach to jobs that were still running when the page was reloaded. */
+async function resumePending() {
+  for (const e of pendingEntries(getHistory())) {
+    try {
+      const job = await fetchJob(e.id);
+      follow(job, e.label);
+    } catch {
+      updateJob(e.id, { state: 'error', message: 'Interrupted (backend restarted)' });
+    }
+  }
+}
+
+function onEvent(evt) {
+  if (!evt.id || !['job_progress', 'job_done', 'job_error'].includes(evt.type)) return;
+  const entry = getHistory().find((e) => e.id === evt.id);
+  if (!entry) return;
+  if (evt.type === 'job_progress' && (evt.state !== entry.state)) updateJob(evt.id, { state: evt.state });
+  if (evt.id === activeJobId && evt.type === 'job_progress') showProgress(evt);
+}
+
+/**
+ * @param {{projectState: object, getOptions: () => object}} opts
+ *   getOptions returns the Options-dialog values (seed, steps, cfg_scale, ...).
+ */
+export function initGeneratePanelForm(opts) {
+  projectState = opts.projectState;
+  getOptions = opts.getOptions || getOptions;
+  Object.assign(els, {
+    generator: document.getElementById('gen-generator'),
+    mode: document.getElementById('gen-mode'),
+    prompt: document.getElementById('gen-prompt'),
+    fields: document.getElementById('gen-fields'),
+    optionsRow: document.getElementById('btn-gen-options').parentElement,
+    info: document.getElementById('gen-info-block'),
+    btn: document.getElementById('btn-generate'),
+    cancel: document.getElementById('btn-gen-cancel'),
+    progress: document.getElementById('gen-progress'),
+    progressFill: document.getElementById('gen-progress-fill'),
+    status: document.getElementById('gen-status'),
+    history: document.getElementById('gen-history'),
+    historyBox: document.getElementById('gen-history-box'),
+  });
+
+  els.generator.addEventListener('change', () => {
+    prefs.generator = els.generator.value;
+    savePrefs();
+    renderSelectors();
+  });
+  els.generator.addEventListener('mousedown', () => refreshGenerators());
+  els.mode.addEventListener('change', () => {
+    prefs.mode = els.mode.value;
+    savePrefs();
+    renderFields();
+  });
+  els.btn.addEventListener('click', generate);
+  els.cancel.addEventListener('click', () => {
+    if (!activeJobId) return;
+    els.cancel.disabled = true;
+    cancelJob(activeJobId)
+      .catch((err) => toast(`Cancel failed: ${err.message}`, 'error'))
+      .finally(() => { els.cancel.disabled = false; });
+  });
+
+  onGeneratorsChange(renderSelectors);
+  onHistoryChange(renderHistory);
+  onServerEvent(onEvent);
+  renderSelectors();
+  renderHistory();
+  startGeneratorPolling();
+  resumePending();
+}

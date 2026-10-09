@@ -55,17 +55,27 @@
               <button id="btn-random-prompt" class="btn-sm" title="Random prompt">&#127922;</button>
             </div>
           </div>
+          <div class="gen-selectors">
+            <select id="gen-generator" title="Generator"></select>
+            <select id="gen-mode" title="Mode"></select>
+          </div>
           <textarea id="gen-prompt" placeholder="Enter prompt... (e.g. Rhodes Piano, Warm, Rich, Chord Progression)" rows="3"></textarea>
           <div id="prompt-autocomplete"></div>
-          <div class="gen-controls">
-            <label>Bars: <select id="gen-bars"><option>4</option><option>8</option></select></label>
-          </div>
+          <div id="gen-fields" class="gen-controls"></div>
           <div style="display:flex;gap:4px;margin-bottom:6px;">
             <button id="btn-gen-options" class="btn-sm" style="flex:1">Options</button>
           </div>
           <div id="gen-info-block"></div>
-          <button id="btn-generate">Generate</button>
+          <div class="gen-run">
+            <button id="btn-generate">Generate</button>
+            <button id="btn-gen-cancel" class="btn-sm" hidden title="Cancel this generation">Cancel</button>
+          </div>
+          <div id="gen-progress" hidden><div id="gen-progress-fill"></div></div>
           <div id="gen-status"></div>
+          <details id="gen-history-box">
+            <summary>Recent generations</summary>
+            <ul id="gen-history"></ul>
+          </details>
         </div>
         <div id="clip-library">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">

@@ -1,0 +1,141 @@
+import { describe, it, expect } from 'vitest';
+import {
+  panelModes, generatorOptions, fieldsFor, usesOptionsDialog, coerce, projectValue, buildRequest, jobLabel,
+} from '../src/model/genform.js';
+import {
+  addEntry, updateEntry, applyResult, variationGroups, metaForFile, parseHistory, pendingEntries, nextTake,
+} from '../src/model/genhistory.js';
+
+const RC = {
+  id: 'rc_gradio',
+  name: 'Stable Audio (RC Gradio)',
+  capabilities: ['init_audio', 'loop', 'oneshot', 'variations'],
+  available: true,
+  reason: '',
+  params_schema: {
+    type: 'object',
+    required: ['prompt'],
+    properties: {
+      prompt: { type: 'string', 'x-widget': 'prompt' },
+      bars: { type: 'integer', title: 'Bars', enum: [4, 8], default: 4, 'x-modes': ['loop', 'variations', 'oneshot'] },
+      bpm: { type: 'integer', title: 'BPM', enum: [100, 120, 128], 'x-project': 'bpm' },
+      key: { type: 'string', 'x-project': 'key', 'x-modes': ['loop', 'variations'] },
+      oneshot_note_name: { type: 'string', enum: ['C', 'D'], default: 'C', 'x-modes': ['oneshot'] },
+      count: { type: 'integer', title: 'Takes', minimum: 2, maximum: 8, default: 4, 'x-modes': ['variations'] },
+      generate_midi: { type: 'boolean', default: true },
+      init_noise_level: { type: 'number', minimum: 0.1, maximum: 5, 'x-advanced': true },
+      seed: { type: 'integer', 'x-widget': 'options' },
+      steps: { type: 'integer', 'x-widget': 'options' },
+    },
+  },
+};
+const ACE = {
+  id: 'ace_step', name: 'ACE-Step 1.5', capabilities: ['song', 'repaint'], available: false, reason: 'not running',
+  params_schema: { type: 'object', properties: { prompt: { type: 'string', 'x-widget': 'prompt' } } },
+};
+const project = { bpm: 128, keyNote: 'F#', keyScale: 'major', timeSignature: [3, 4] };
+
+describe('genform', () => {
+  it('offers only panel modes the generator supports', () => {
+    expect(panelModes(RC)).toEqual(['loop', 'oneshot', 'variations']);
+    expect(panelModes(ACE)).toEqual(['song']);
+    expect(panelModes({ capabilities: ['repaint'] })).toEqual([]);
+  });
+
+  it('marks unavailable generators disabled with their reason', () => {
+    const opts = generatorOptions([RC, ACE, { id: 'x', capabilities: ['extract_stem'] }]);
+    expect(opts.map((o) => o.id)).toEqual(['rc_gradio', 'ace_step']);
+    expect(opts[1]).toMatchObject({ disabled: true, title: 'not running', label: 'ACE-Step 1.5 (unavailable)' });
+  });
+
+  it('shows mode-specific fields, never prompt/options/project fields', () => {
+    expect(fieldsFor(RC.params_schema, 'loop').map((f) => f.name)).toEqual(['bars', 'generate_midi', 'init_noise_level']);
+    expect(fieldsFor(RC.params_schema, 'oneshot').map((f) => f.name)).toContain('oneshot_note_name');
+    expect(fieldsFor(RC.params_schema, 'variations').map((f) => f.name)).toContain('count');
+    expect(usesOptionsDialog(RC.params_schema)).toBe(true);
+    expect(usesOptionsDialog(ACE.params_schema)).toBe(false);
+  });
+
+  it('coerces form values', () => {
+    expect(coerce({ type: 'integer' }, '8')).toBe(8);
+    expect(coerce({ type: 'integer' }, '')).toBeNull();
+    expect(coerce({ type: 'number' }, '0.5')).toBe(0.5);
+    expect(coerce({ type: 'boolean' }, true)).toBe(true);
+    expect(coerce({ type: 'string' }, 4)).toBe('4');
+    expect(projectValue('key', project)).toBe('F# major');
+    expect(projectValue('timeSignature', project)).toBe('3/4');
+  });
+
+  it('builds the request from form values, project and options', () => {
+    const { body, errors } = buildRequest(RC, 'variations',
+      { prompt: 'pad', bars: '8', count: '3', generate_midi: false, oneshot_note_name: 'D' },
+      project, { seed: 7, steps: 50, sampler_type: 'ignored-not-in-schema' });
+    expect(errors).toEqual([]);
+    expect(body).toEqual({
+      generator: 'rc_gradio', mode: 'variations', count: 3,
+      params: { prompt: 'pad', bars: 8, bpm: 128, key: 'F# major', generate_midi: false, seed: 7, steps: 50 },
+    });
+  });
+
+  it('reports unsupported project BPM, range and missing prompt', () => {
+    const { errors } = buildRequest(RC, 'variations', { prompt: '', count: '20' }, { ...project, bpm: 125 });
+    expect(errors.join('\n')).toMatch(/Project BPM 125 isn't supported.*100, 120, 128/);
+    expect(errors.join('\n')).toMatch(/Takes must be ≤ 8/);
+    expect(errors.join('\n')).toMatch(/prompt is required/);
+  });
+
+  it('labels jobs', () => {
+    expect(jobLabel(RC, 'oneshot', 'Bell')).toBe('One-shot: Bell (Stable Audio (RC Gradio))');
+    expect(jobLabel(null, 'song', 'x'.repeat(40))).toBe(`Full song: ${'x'.repeat(28)}…`);
+  });
+});
+
+describe('genhistory', () => {
+  const result = {
+    files: ['Loops/a.wav', 'Loops/b.wav'],
+    items: [
+      { filename: 'Loops/a.wav', midi: 'Loops/a_basic_pitch.mid', meta: { seed: 1, take: 1 } },
+      { filename: 'Loops/b.wav', midi: null, meta: { seed: 2, take: 2 } },
+    ],
+    meta: { group: 'var_1' },
+  };
+
+  it('adds newest first, replaces by id, caps the length', () => {
+    let h = [];
+    for (let i = 0; i < 25; i++) h = addEntry(h, { id: `j${i}`, mode: 'loop' });
+    expect(h).toHaveLength(20);
+    expect(h[0].id).toBe('j24');
+    h = addEntry(h, { id: 'j10', mode: 'oneshot' });
+    expect(h[0]).toMatchObject({ id: 'j10', mode: 'oneshot' });
+    expect(h.filter((e) => e.id === 'j10')).toHaveLength(1);
+  });
+
+  it('applies results and finds variation groups and clip meta', () => {
+    let h = addEntry([], { id: 'v', mode: 'variations', prompt: 'pad' });
+    h = addEntry(h, { id: 'l', mode: 'loop' });
+    h = updateEntry(h, 'l', { state: 'running' });
+    h = applyResult(h, 'v', result);
+    expect(variationGroups(h).map((e) => e.id)).toEqual(['v']);
+    expect(variationGroups(h)[0].group).toBe('var_1');
+    expect(metaForFile(h, 'Loops/a.wav')).toEqual({ seed: 1, take: 1, midi: 'Loops/a_basic_pitch.mid' });
+    expect(metaForFile(h, 'Loops/zzz.wav')).toBeNull();
+    expect(pendingEntries(h).map((e) => e.id)).toEqual(['l']);
+  });
+
+  it('parses stored history defensively', () => {
+    expect(parseHistory('not json')).toEqual([]);
+    expect(parseHistory('{"a":1}')).toEqual([]);
+    const h = parseHistory(JSON.stringify([{ id: 'a', state: 'done', files: ['x.wav', 3], items: [null, { filename: 'x.wav' }] },
+      { id: 'b', state: 'weird' }]));
+    expect(h).toHaveLength(1);
+    expect(h[0].files).toEqual(['x.wav']);
+    expect(h[0].items).toEqual([{ filename: 'x.wav' }]);
+  });
+
+  it('cycles takes for audition and stops after the last', () => {
+    expect(nextTake(['a', 'b'], null)).toBe(0);
+    expect(nextTake(['a', 'b'], 'a')).toBe(1);
+    expect(nextTake(['a', 'b'], 'b')).toBe(-1);
+    expect(nextTake([], null)).toBe(-1);
+  });
+});
