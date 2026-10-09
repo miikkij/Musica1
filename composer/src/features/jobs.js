@@ -8,7 +8,7 @@
 import { fetchJob, fetchJobs, cancelJob } from '../api.js';
 import { toast } from '../toast.js';
 import { onServerEvent, onServerEventsOpen } from './events.js';
-import { applyJobEvent, activeJobs, isFinished, progressLabel } from '../model/jobs.js';
+import { applyJobEvent, activeJobs, isFinished, progressLabel, missingJobs } from '../model/jobs.js';
 
 const POLL_MS = 2000;
 
@@ -105,10 +105,19 @@ function apply(evt) {
   render();
 }
 
+const INTERRUPTED = 'Interrupted: the backend restarted and lost this job';
+
+/** The backend no longer knows the job (restart): end it as an error and clear its row. */
+function interrupt(id) {
+  const prev = jobs.get(id);
+  apply({ type: 'job_error', id, kind: prev?.kind, state: 'error', progress: prev?.progress ?? 0, error: INTERRUPTED });
+}
+
 async function resync() {
   try {
     const list = await fetchJobs();
     if (!Array.isArray(list)) return;
+    for (const id of missingJobs(jobs, [...trackers.keys()], list)) interrupt(id);
     for (const job of list) {
       // Only finished jobs we were waiting for matter; others finished long ago.
       if (isFinished(job.state) && !jobs.has(job.id) && !trackers.has(job.id)) continue;
@@ -140,7 +149,12 @@ export function trackJob(jobOrId, { label } = {}) {
   finishedIds.delete(job.id);
   return new Promise((resolve, reject) => {
     const timer = setInterval(async () => {
-      try { apply(await fetchJob(job.id)); } catch { /* keep waiting for SSE */ }
+      try {
+        apply(await fetchJob(job.id));
+      } catch (err) {
+        if (err.status === 404) interrupt(job.id);
+        // anything else (offline, 5xx): keep waiting for SSE / the next poll
+      }
     }, POLL_MS);
     trackers.set(job.id, { label, resolve, reject, timer });
     if (job.state) apply(job);

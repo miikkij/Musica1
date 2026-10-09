@@ -14,7 +14,9 @@ async function handleResponse(res) {
     } catch {
       // ignore parse errors
     }
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {

@@ -47,3 +47,13 @@ describe('job state model', () => {
     expect(isFinished('running')).toBe(false);
   });
 });
+
+describe('missingJobs (backend restarted)', () => {
+  it('lists active or tracked jobs the backend no longer knows', async () => {
+    const { missingJobs } = await import('../src/model/jobs.js');
+    const active = new Map([['a', { id: 'a', state: 'running' }], ['b', { id: 'b', state: 'queued' }]]);
+    const listed = [{ id: 'b', state: 'running' }, { id: 'z', state: 'done' }];
+    expect(missingJobs(active, ['a', 'c'], listed).sort()).toEqual(['a', 'c']);
+    expect(missingJobs(new Map(), [], listed)).toEqual([]);
+  });
+});

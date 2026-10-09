@@ -51,3 +51,13 @@ export function progressLabel(job) {
   if (job.state === 'queued') return 'queued';
   return `${Math.round((job.progress || 0) * 100)}%`;
 }
+
+/**
+ * Ids the frontend still waits for (active in `jobs`, or in `trackedIds`) that are
+ * absent from the backend's job list (GET /api/jobs), e.g. after a backend restart.
+ */
+export function missingJobs(jobs, trackedIds, listed) {
+  const known = new Set((listed || []).map((j) => j.id));
+  const waiting = new Set([...activeJobs(jobs).map((j) => j.id), ...(trackedIds || [])]);
+  return [...waiting].filter((id) => !known.has(id));
+}
