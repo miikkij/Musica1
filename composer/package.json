@@ -14,12 +14,8 @@
   "author": "",
   "license": "ISC",
   "type": "module",
-  "dependencies": {
-    "tone": "^15.1.22",
-    "waveform-playlist": "^4.3.3"
-  },
   "devDependencies": {
-    "vite": "^8.0.1",
+    "vite": "^8.3.4",
     "vitest": "^5.0.3"
   }
 }
