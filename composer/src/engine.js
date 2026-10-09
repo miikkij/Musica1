@@ -5,6 +5,10 @@
 
 import { clipUrl } from './api.js';
 import { toast, dialogPrompt } from './toast.js';
+import { snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration } from './model/timebase.js';
+import { clipLength, clipEnd, clipContains, contentEnd, resizeLoopCount } from './model/loop.js';
+import { valueAt, insertPoint, deletePoint } from './model/automation.js';
+import { computePeaks as computeChannelPeaks } from './model/peaks.js';
 
 // ── State ────────────────────────────────────────────────────────────────────
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -64,18 +68,6 @@ function trackYOffset(index) {
   return y;
 }
 
-function getAutomationValueAtTime(points, time) {
-  if (!points || points.length === 0) return null;
-  if (time <= points[0].time) return points[0].value;
-  if (time >= points[points.length - 1].time) return points[points.length - 1].value;
-  for (let i = 0; i < points.length - 1; i++) {
-    if (time >= points[i].time && time <= points[i + 1].time) {
-      const t = (time - points[i].time) / (points[i + 1].time - points[i].time);
-      return points[i].value + t * (points[i + 1].value - points[i].value);
-    }
-  }
-  return points[points.length - 1].value;
-}
 
 // DOM elements
 let container = null;
@@ -96,29 +88,12 @@ async function loadAudioBuffer(filename) {
 }
 
 function computePeaks(buffer, samplesPerPixel = 512) {
-  const channel = buffer.getChannelData(0);
-  const numPeaks = Math.ceil(channel.length / samplesPerPixel);
-  const peaks = new Float32Array(numPeaks * 2); // min, max pairs
-  for (let i = 0; i < numPeaks; i++) {
-    let min = 1, max = -1;
-    const start = i * samplesPerPixel;
-    const end = Math.min(start + samplesPerPixel, channel.length);
-    for (let j = start; j < end; j++) {
-      const val = channel[j];
-      if (val < min) min = val;
-      if (val > max) max = val;
-    }
-    peaks[i * 2] = min;
-    peaks[i * 2 + 1] = max;
-  }
-  return peaks;
+  return computeChannelPeaks(buffer.getChannelData(0), samplesPerPixel);
 }
 
 // ── Snap ─────────────────────────────────────────────────────────────────────
 function snap(time) {
-  if (!snapToBpm || !projectBpm) return Math.max(0, time);
-  const barDur = (4 * 60) / projectBpm;
-  return Math.max(0, Math.round(time / barDur) * barDur);
+  return snapTime(time, { enabled: snapToBpm, bpm: projectBpm });
 }
 
 // ── Track/Clip Management ────────────────────────────────────────────────────
@@ -197,7 +172,7 @@ export function duplicateClip(clipId) {
       const newClip = {
         ...clip,
         id: nextClipId++,
-        startTime: snap(clip.startTime + clip.duration * clip.loopCount),
+        startTime: snap(clipEnd(clip)),
       };
       track.clips.push(newClip);
       selectedClip = newClip;
@@ -246,7 +221,7 @@ export function deleteSelectedAutomationPoint() {
   if (!selectedAutomationPoint) return false;
   const track = tracks.find(t => t.id === selectedAutomationPoint.trackId);
   if (track) {
-    track.automation.points.splice(selectedAutomationPoint.pointIndex, 1);
+    deletePoint(track.automation.points, selectedAutomationPoint.pointIndex);
     selectedAutomationPoint = null;
     notifyChange();
     draw();
@@ -279,14 +254,7 @@ export function getCanvasWidth() { return canvas ? canvas.clientWidth : 800; }
 export function getTrackHeaderWidth() { return TRACK_HEADER_WIDTH; }
 
 export function getTotalDuration() {
-  let maxEnd = 10; // minimum 10s
-  for (const track of tracks) {
-    for (const clip of track.clips) {
-      const end = clip.startTime + clip.duration * clip.loopCount;
-      if (end > maxEnd) maxEnd = end;
-    }
-  }
-  return maxEnd;
+  return Math.max(10, contentEnd(tracks)); // minimum 10s
 }
 
 export function getState() {
@@ -383,7 +351,7 @@ export function play(fromTime) {
     const trackGain = audioCtx.createGain();
     const autoPoints = track.automation.points;
     if (autoPoints.length > 0) {
-      const startValue = getAutomationValueAtTime(autoPoints, startFrom);
+      const startValue = valueAt(autoPoints, startFrom);
       trackGain.gain.setValueAtTime(startValue, audioCtx.currentTime);
       for (const point of autoPoints) {
         if (point.time > startFrom) {
@@ -397,16 +365,15 @@ export function play(fromTime) {
     trackGain.connect(masterGain);
 
     for (const clip of track.clips) {
-      const totalDuration = clip.duration * clip.loopCount;
-      const clipEnd = clip.startTime + totalDuration;
-      if (clipEnd <= startFrom) continue;
+      const end = clipEnd(clip);
+      if (end <= startFrom) continue;
 
       // Schedule enough full/partial loops to fill totalDuration
       const fullLoops = Math.ceil(clip.loopCount);
       for (let loop = 0; loop < fullLoops; loop++) {
         const loopStart = clip.startTime + loop * clip.duration;
         // Don't play past the total clip end
-        const loopEnd = Math.min(loopStart + clip.duration, clipEnd);
+        const loopEnd = Math.min(loopStart + clip.duration, end);
         const loopDur = loopEnd - loopStart;
 
         if (loopEnd <= startFrom || loopDur <= 0) continue;
@@ -459,12 +426,16 @@ export function seek(time) {
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
+function viewport() {
+  return { pixelsPerSecond, scrollX, headerWidth: TRACK_HEADER_WIDTH };
+}
+
 function timeToX(time) {
-  return TRACK_HEADER_WIDTH + (time * pixelsPerSecond) - scrollX;
+  return tbTimeToX(time, viewport());
 }
 
 function xToTime(x) {
-  return ((x - TRACK_HEADER_WIDTH) + scrollX) / pixelsPerSecond;
+  return tbXToTime(x, viewport());
 }
 
 function trackAtY(y) {
@@ -488,10 +459,7 @@ function clipAtPos(x, y) {
   if (!track || inAutomationLane) return null;
   const time = xToTime(x);
   for (const clip of track.clips) {
-    const totalDur = clip.duration * clip.loopCount;
-    if (time >= clip.startTime && time <= clip.startTime + totalDur) {
-      return clip;
-    }
+    if (clipContains(clip, time)) return clip;
   }
   return null;
 }
@@ -571,7 +539,7 @@ function drawRuler(displayW) {
   ctx.textAlign = 'center';
 
   // Draw time markers
-  const secPerTick = pixelsPerSecond > 100 ? 1 : pixelsPerSecond > 40 ? 2 : 5;
+  const secPerTick = rulerTickSeconds(pixelsPerSecond);
   const startTime = Math.floor(xToTime(TRACK_HEADER_WIDTH) / secPerTick) * secPerTick;
   const endTime = xToTime(displayW);
 
@@ -583,14 +551,12 @@ function drawRuler(displayW) {
     ctx.lineTo(x, RULER_HEIGHT);
     ctx.stroke();
 
-    const min = Math.floor(t / 60);
-    const sec = Math.floor(t % 60);
-    ctx.fillText(`${min}:${String(sec).padStart(2, '0')}`, x, RULER_HEIGHT - 12);
+    ctx.fillText(formatTime(t), x, RULER_HEIGHT - 12);
   }
 
   // BPM bar markers
   if (projectBpm) {
-    const barDur = (4 * 60) / projectBpm;
+    const barDur = barDuration(projectBpm);
     const startBar = Math.floor(xToTime(TRACK_HEADER_WIDTH) / barDur);
     const endBar = Math.ceil(endTime / barDur);
     ctx.strokeStyle = '#444';
@@ -699,9 +665,8 @@ function drawTrack(track, index, displayW) {
 }
 
 function drawClip(clip, track, trackY) {
-  const totalDur = clip.duration * clip.loopCount;
   const x1 = timeToX(clip.startTime);
-  const x2 = timeToX(clip.startTime + totalDur);
+  const x2 = timeToX(clipEnd(clip));
   const clipW = x2 - x1;
   if (clipW < 1) return;
 
@@ -951,7 +916,7 @@ function onMouseDown(e) {
     const autoHit = automationPointAtPos(pos.x, pos.y);
     if (autoHit) {
       if (e.button === 2) {
-        autoHit.track.automation.points.splice(autoHit.pointIndex, 1);
+        deletePoint(autoHit.track.automation.points, autoHit.pointIndex);
         if (selectedAutomationPoint?.trackId === autoHit.track.id && selectedAutomationPoint?.pointIndex === autoHit.pointIndex) {
           selectedAutomationPoint = null;
         }
@@ -979,9 +944,7 @@ function onMouseDown(e) {
       const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
       const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
 
-      clickTrack.automation.points.push({ time, value });
-      clickTrack.automation.points.sort((a, b) => a.time - b.time);
-      const newIdx = clickTrack.automation.points.findIndex(p => p.time === time && p.value === value);
+      const newIdx = insertPoint(clickTrack.automation.points, time, value);
       selectedAutomationPoint = { trackId: clickTrack.id, pointIndex: newIdx };
       selectedClip = null;
       notifyChange();
@@ -1013,7 +976,7 @@ function onMouseDown(e) {
       selectedTrack = track;
 
       // Check if clicking on resize handle (right edge)
-      const clipEndX = timeToX(clip.startTime + clip.duration * clip.loopCount);
+      const clipEndX = timeToX(clipEnd(clip));
       if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
         dragState = {
           type: 'loop',
@@ -1065,11 +1028,8 @@ function onMouseMove(e) {
       draw();
     } else if (dragState.type === 'loop') {
       const deltaX = pos.x - dragState.startX;
-      const deltaSec = deltaX / pixelsPerSecond;
-      const originalTotalDur = dragState.clip.duration * dragState.originalLoopCount;
       // Minimum 0.5s, no maximum — audio loops to fill
-      const newTotalDur = Math.max(0.5, originalTotalDur + deltaSec);
-      dragState.clip.loopCount = newTotalDur / dragState.clip.duration;
+      dragState.clip.loopCount = resizeLoopCount(dragState.clip, dragState.originalLoopCount, deltaX / pixelsPerSecond);
       draw();
     } else if (dragState.type === 'automation') {
       const track = tracks.find(t => t.id === dragState.trackId);
@@ -1082,8 +1042,9 @@ function onMouseMove(e) {
         const laneBottom = autoY + AUTOMATION_LANE_HEIGHT - 2;
         const value = Math.max(0, Math.min(1, (laneBottom - pos.y) / (laneBottom - laneTop)));
 
-        track.automation.points[dragState.pointIndex].time = Math.max(0, time);
-        track.automation.points[dragState.pointIndex].value = value;
+        const pt = track.automation.points[dragState.pointIndex];
+        pt.time = Math.max(0, time);
+        pt.value = value;
         draw();
       }
     }
@@ -1105,7 +1066,7 @@ function onMouseMove(e) {
       if (mode === 'move') {
         const clip = clipAtPos(pos.x, pos.y);
         if (clip) {
-          const clipEndX = timeToX(clip.startTime + clip.duration * clip.loopCount);
+          const clipEndX = timeToX(clipEnd(clip));
           if (pos.x >= clipEndX - RESIZE_HANDLE_WIDTH && pos.x <= clipEndX) {
             canvas.style.cursor = 'ew-resize';
           } else {
