@@ -10,10 +10,11 @@ import { initContextMenu, showContextMenu, setItemText } from './context-menu.js
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
-import { initAudioTools } from './features/audio-tools.js';
+import { initAudioTools, refreshClipBadges } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
+import { projectKey } from './model/musickey.js';
 import { clipEnd, contentEnd } from './model/loop.js';
 import {
   initEngine,
@@ -62,7 +63,7 @@ const savedView = { ...legacyView(saved), ...(readJson(VIEW_KEY) || {}) };
 // Project-level values read by the sidebar (bpm, key) and saved as top-level extras.
 const projectState = {
   bpm: 120,
-  keyNote: 'C',
+  keyNote: '',          // '' = no project key: no key-clash tints, generators pick the key
   keyScale: 'minor',
   masterVolume: 1,
   targetLength: null,
@@ -119,10 +120,12 @@ bpmInput.addEventListener('input', () => {
 // ── Key sync ──────────────────────────────────────────────────────────────────
 document.getElementById('select-key-note').addEventListener('change', (e) => {
   projectState.keyNote = e.target.value;
+  refreshClipBadges();
   autoSave();
 });
 document.getElementById('select-key-scale').addEventListener('change', (e) => {
   projectState.keyScale = e.target.value;
+  refreshClipBadges();
   autoSave();
 });
 
@@ -202,7 +205,7 @@ document.getElementById('btn-clip-sort').addEventListener('click', () => cycleCl
 refreshClipLibrary();
 initJobs();
 initServerPeaks();
-initAudioTools({ getProjectKey: () => `${projectState.keyNote} ${projectState.keyScale}` });
+initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
 
 // ── Project new / save / load / export ────────────────────────────────────────
 document.getElementById('btn-new').addEventListener('click', async () => {

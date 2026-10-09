@@ -67,10 +67,12 @@ test('library badges warn against the project tempo and key', async ({ page, pag
   await page.goto('/');
   const badges = page.locator('#clip-list li .clip-badge');
   await expect(badges).toHaveText(['120', 'Am']);
-  // Project defaults: 120 BPM, C minor. Am is not C minor's pitch set -> key warns, tempo doesn't.
+  // Project defaults: 120 BPM, no key -> nothing warns.
   await expect(badges.nth(0)).not.toHaveClass(/warn/);
-  await expect(badges.nth(1)).toHaveClass(/warn/);
+  await expect(badges.nth(1)).not.toHaveClass(/warn/);
+  // C minor: Am is not its pitch set -> key warns, tempo doesn't.
   await page.selectOption('#select-key-note', 'C');
+  await expect(badges.nth(1)).toHaveClass(/warn/);
   await page.selectOption('#select-key-scale', 'major');
   await expect(badges.nth(1)).not.toHaveClass(/warn/); // relative major
   await page.fill('#input-bpm', '128');

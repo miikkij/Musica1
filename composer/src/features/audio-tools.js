@@ -94,6 +94,11 @@ function decorateRow(li, clip) {
   li.querySelector('.clip-meta')?.appendChild(wrap);
 }
 
+/** Re-evaluate the tempo/key tints (e.g. after the project key changed). */
+export function refreshClipBadges() {
+  refreshBadges();
+}
+
 function refreshBadges() {
   setClipRowDecorator(decorateRow); // re-renders the library rows
   requestDraw();

@@ -94,7 +94,8 @@ export function coerce(prop, raw) {
 /** Project value for an x-project field. `project` = {bpm, keyNote, keyScale, timeSignature}. */
 export function projectValue(kind, project) {
   if (kind === 'bpm') return project?.bpm ?? null;
-  if (kind === 'key') return `${project?.keyNote || 'C'} ${project?.keyScale || 'minor'}`;
+  // No project key: send none (RC Gradio then uses its own default, ACE-Step picks freely).
+  if (kind === 'key') return project?.keyNote ? `${project.keyNote} ${project.keyScale || 'minor'}` : null;
   if (kind === 'timeSignature') {
     const ts = project?.timeSignature;
     return Array.isArray(ts) ? `${ts[0]}/${ts[1]}` : null;

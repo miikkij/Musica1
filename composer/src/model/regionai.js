@@ -112,7 +112,7 @@ export function projectParams(project) {
   const ts = project.timeSignature || [4, 4];
   return {
     bpm: Math.round(project.bpm),
-    key: `${project.keyNote || 'C'} ${project.keyScale || 'minor'}`,
+    ...(project.keyNote ? { key: `${project.keyNote} ${project.keyScale || 'minor'}` } : {}),
     time_signature: `${ts[0]}/${ts[1]}`,
   };
 }

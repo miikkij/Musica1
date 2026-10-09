@@ -38,3 +38,18 @@ test('closing dialogs removes their keydown listeners', async ({ page, pageError
   }
   expect(await page.evaluate(() => window.__keydown)).toBe(before);
 });
+
+test('a new project has no key, so key badges are not tinted', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.route('**/api/clips', (route) => route.fulfill({ json: [{
+    filename: 'Loops/fs.wav', name: 'fs', folder: 'Loops', duration: 2, sampleRate: 44100, modified: 0,
+    meta: { bpm: 120, key: 'F# major', keyConfidence: 0.9 } }] }));
+  await page.goto('/');
+  await expect(page.locator('#select-key-note')).toHaveValue('');
+  const badge = page.locator('#clip-list .clip-badge', { hasText: 'F#' });
+  await expect(badge).toBeVisible();
+  await expect(badge).not.toHaveClass(/warn/);
+  // Choosing a project key turns the clash check on.
+  await page.selectOption('#select-key-note', 'C');
+  await expect(page.locator('#clip-list .clip-badge', { hasText: 'F#' })).toHaveClass(/warn/);
+});

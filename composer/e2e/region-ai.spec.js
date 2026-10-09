@@ -58,7 +58,7 @@ test('regenerate region: repaint job, result on a new track, only the original c
   await expect.poll(() => gen.posts.length).toBe(1);
   expect(gen.posts[0]).toMatchObject({
     generator: 'ace_step', mode: 'repaint',
-    params: { prompt: 'brighter keys', region_start: 0.5, region_end: 1.5, bpm: 120, key: 'C minor', time_signature: '4/4',
+    params: { prompt: 'brighter keys', region_start: 0.5, region_end: 1.5, bpm: 120, time_signature: '4/4',
       source: { start: 0, end: 2 } },
   });
 

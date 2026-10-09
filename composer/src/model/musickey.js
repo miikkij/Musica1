@@ -81,3 +81,8 @@ export function clipBadge(meta, { projectBpm, projectKey, minKeyConfidence = 0.5
     keyWarn: key && confident ? !keysCompatible(key, projectKey) : false,
   };
 }
+
+/** The project key for comparisons ("A minor"), or null when the project has no key set. */
+export function projectKey(keyNote, keyScale) {
+  return keyNote ? `${keyNote} ${keyScale || 'minor'}` : null;
+}

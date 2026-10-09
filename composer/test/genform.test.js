@@ -174,3 +174,28 @@ describe('project tempo the model does not support', () => {
     expect(body.params.bpm).toBeUndefined();
   });
 });
+
+describe('optional project key', () => {
+  it('sends no key when the project has none, the key when it has one', async () => {
+    const { projectValue: pv } = await import('../src/model/genform.js');
+    expect(pv('key', { keyNote: '', keyScale: 'minor' })).toBeNull();
+    expect(pv('key', { keyNote: null })).toBeNull();
+    expect(pv('key', { keyNote: 'A', keyScale: 'minor' })).toBe('A minor');
+    const { body } = buildRequest(RC, 'loop', { prompt: 'pad' }, { bpm: 120, keyNote: '', keyScale: 'minor' });
+    expect('key' in body.params).toBe(false);
+  });
+
+  it('timeline actions omit the key too', async () => {
+    const { projectParams } = await import('../src/model/regionai.js');
+    expect(projectParams({ bpm: 120, keyNote: '', keyScale: 'minor', timeSignature: [4, 4] }))
+      .toEqual({ bpm: 120, time_signature: '4/4' });
+  });
+
+  it('projectKey() builds the badge reference key, null when unset', async () => {
+    const { projectKey, clipBadge } = await import('../src/model/musickey.js');
+    expect(projectKey('', 'minor')).toBeNull();
+    expect(projectKey('F#', 'major')).toBe('F# major');
+    expect(clipBadge({ key: 'F# major', keyConfidence: 0.9 }, { projectKey: projectKey('', 'minor') }).keyWarn).toBe(false);
+    expect(clipBadge({ key: 'F# major', keyConfidence: 0.9 }, { projectKey: projectKey('C', 'minor') }).keyWarn).toBe(true);
+  });
+});

@@ -99,8 +99,9 @@ test('generate a loop: job progress, clip appears, meta travels to the timeline'
   await expect.poll(() => gen.posts.length).toBe(1);
   expect(gen.posts[0]).toMatchObject({
     generator: 'rc_gradio', mode: 'loop',
-    params: { prompt: 'Rhodes Piano, Warm', bars: 8, bpm: 120, key: 'C minor', generate_midi: true },
+    params: { prompt: 'Rhodes Piano, Warm', bars: 8, bpm: 120, generate_midi: true },
   });
+  expect(gen.posts[0].params.key).toBeUndefined();   // no project key set
 
   await expect(page.locator('#gen-status')).toHaveText(/Done: gen_take1\.wav/, { timeout: 10000 });
   await expect(page.locator('#gen-history li').first()).toContainText('Loop: Rhodes Piano, Warm');

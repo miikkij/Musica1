@@ -64,7 +64,7 @@ export async function applyProject(json, projectState, { label = 'Project' } = {
 
     projectState.bpm = doc.bpm;
     projectState.masterVolume = doc.masterVolume;
-    projectState.keyNote = doc.extras.keyNote ?? projectState.keyNote ?? 'C';
+    projectState.keyNote = doc.extras.keyNote ?? '';   // projects without a key stay keyless
     projectState.keyScale = doc.extras.keyScale ?? projectState.keyScale ?? 'minor';
     projectState.targetLength = doc.extras.targetLength ?? null;
     if (doc.generationOpts && Object.keys(doc.generationOpts).length) setGenOpts(doc.generationOpts);
@@ -87,7 +87,7 @@ export async function applyProject(json, projectState, { label = 'Project' } = {
 export function resetProject(projectState) {
   projectName = '';
   docExtras = {};
-  Object.assign(projectState, { bpm: 120, keyNote: 'C', keyScale: 'minor', masterVolume: 1, targetLength: null });
+  Object.assign(projectState, { bpm: 120, keyNote: '', keyScale: 'minor', masterVolume: 1, targetLength: null });
   player.stop();
   player.seek(0);
   clearDocument();
