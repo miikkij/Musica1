@@ -1,6 +1,11 @@
 {
     "models_directory": "models",
     "generations_directory": "generations",
+    "ace_step_url": "http://127.0.0.1:8011",
+    "ace_step_dir": "../ACE-Step-1.5",
+    "ace_step_autostart": false,
+    "enable_sa3": false,
+    "sa3_url": "http://127.0.0.1:8012",
     "hffs": [{
         "path": "models",
         "options": [

@@ -246,3 +246,18 @@ def time_stretch_clip(filepath: Path, original_bpm: float, target_bpm: float, ou
     output_path = output_dir / output_name
     sf.write(str(output_path), stretched.T if stretched.ndim > 1 else stretched, sr)
     return output_path
+
+
+def crop_mix(result: MixResult, start: float | None = None, end: float | None = None) -> MixResult:
+    """Cut a rendered mix to [start, end) seconds; past the end is padded with silence.
+
+    Used by export's start/end range and by generators that send a region of the
+    arrangement as context (Session 4). Peak/clip flags describe the full render.
+    """
+    sr = result.sample_rate
+    a = max(0, int(round((start or 0.0) * sr)))
+    b = len(result.audio) if end is None else max(a, int(round(end * sr)))
+    audio = result.audio[a:b]
+    if len(audio) < b - a:
+        audio = np.concatenate([audio, np.zeros((b - a - len(audio), result.audio.shape[1]), dtype=np.float32)])
+    return MixResult(audio, sr, result.peak_dbfs, result.clipped, result.normalized)

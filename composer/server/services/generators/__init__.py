@@ -33,6 +33,8 @@ _defaults_loaded = False
 
 
 def register(gen: Generator) -> Generator:
+    """Add or replace a generator (same id). Built-ins load first, so this always wins."""
+    _ensure_defaults()
     unknown = set(gen.capabilities) - CAPABILITIES
     if unknown:
         raise ValueError(f"{gen.id}: unknown capabilities {sorted(unknown)}")

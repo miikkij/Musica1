@@ -8,7 +8,7 @@
  *   x-advanced: shown under "More"
  *   x-project: filled from the project ("bpm" | "key" | "timeSignature"), not shown
  *   x-widget:  "prompt" (the main textarea), "options" (the Options dialog),
- *              "clip" (a clip picker), "textarea"
+ *              "clip" (a clip picker), "textarea", "hidden" (filled by timeline actions)
  */
 
 /** Modes the Generate panel offers; the others need source audio (timeline actions). */
@@ -54,7 +54,7 @@ export function fieldsFor(schema, mode) {
   const props = schema?.properties || {};
   return Object.entries(props)
     .filter(([, p]) => appliesTo(p, mode))
-    .filter(([, p]) => !p['x-project'] && p['x-widget'] !== 'prompt' && p['x-widget'] !== 'options')
+    .filter(([, p]) => !p['x-project'] && !['prompt', 'options', 'hidden'].includes(p['x-widget']))
     .map(([name, p]) => ({ name, ...p }));
 }
 

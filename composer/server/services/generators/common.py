@@ -55,6 +55,63 @@ def publish_clip(filename: str, *, generator: str, midi: str | None = None, **ex
                     "generator": generator, "midi": midi, **extra})
 
 
+MAX_SOURCE_SECONDS = 600.0
+
+
+def check_source(source: Any) -> float:
+    """Validate a generator ``source`` and return its length in seconds.
+
+    ``{"clip": "Loops/x.wav"}`` uses a clip file as is; ``{"project": {...}, "start": s,
+    "end": e}`` renders that range of an arrangement (contract 2 gain law), e.g. one
+    clip as placed on the timeline, or a region of the whole mix.
+    """
+    import soundfile as sf
+
+    if not isinstance(source, dict):
+        raise GeneratorInputError("source must be {clip} or {project, start, end}")
+    if source.get("clip"):
+        path = resolve_clip(str(source["clip"]))
+        try:
+            info = sf.info(str(path))
+        except Exception as e:
+            raise GeneratorInputError(f"Can't read {source['clip']}: {e}") from e
+        length = info.frames / info.samplerate
+    elif isinstance(source.get("project"), dict):
+        try:
+            start, end = float(source.get("start", 0)), float(source["end"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise GeneratorInputError("source needs numeric start and end (seconds)") from e
+        if start < 0 or end <= start:
+            raise GeneratorInputError("source end must be after start")
+        for track in source["project"].get("tracks") or []:
+            for clip in (track or {}).get("clips") or []:
+                if clip.get("filename"):
+                    resolve_clip(clip["filename"])
+        length = end - start
+    else:
+        raise GeneratorInputError("source must be {clip} or {project, start, end}")
+    if length > MAX_SOURCE_SECONDS:
+        raise GeneratorInputError(f"source is {length:.0f} s; the limit is {MAX_SOURCE_SECONDS:.0f} s")
+    if length < 1.0:
+        raise GeneratorInputError("source is shorter than 1 s")
+    return length
+
+
+def render_source(source: dict, folder: Path) -> Path:
+    """Write the source audio to a WAV in ``folder`` (a temp dir) and return its path."""
+    import soundfile as sf
+
+    from composer.server.services.audio import crop_mix, mix_down
+
+    if source.get("clip"):
+        return resolve_clip(str(source["clip"]))
+    mix = crop_mix(mix_down(source["project"], _config.GENERATIONS_DIR),
+                   float(source.get("start", 0)), float(source["end"]))
+    path = folder / "source.wav"
+    sf.write(str(path), mix.audio, mix.sample_rate, subtype="PCM_16")
+    return path
+
+
 class ProgressReporter:
     """Forward progress to a JobContext only when it changes (avoids flooding the SSE channel)."""
 
