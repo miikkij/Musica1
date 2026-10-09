@@ -1,4 +1,5 @@
 import './style.css';
+import './chrome.css';
 import { refreshClipLibrary, initGeneratePanel, cycleClipSort } from './sidebar.js';
 import { initToolbar, setMode as setToolbarMode, setHistoryState, setSnapSelect } from './toolbar.js';
 import {
@@ -6,12 +7,15 @@ import {
   syncTransportInputs, isApplyingProject,
 } from './project.js';
 import { legacyView } from './model/project.js';
-import { initContextMenu, showContextMenu, setItemText } from './context-menu.js';
+import { initContextMenu, showContextMenu, hideContextMenu, setItemText } from './context-menu.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
+import {
+  promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
+} from './features/markers.js';
 import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { projectKey } from './model/musickey.js';
@@ -47,11 +51,16 @@ import {
   getSnap,
   confirmDeleteTrack,
   promptRenameTrack,
+  setRulerMode,
+  getRulerMode,
+  setOnRulerModeChange,
+  setOnMarkerDblClick,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
   setBpm, setMasterVolume, moveTrack, findTrack, findClip,
   setTimeSignature, splitClips, setClipsMute, setClipsLoopCount, loopClipsUntil,
+  findMarker, deleteMarker, setMarkerColor,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -102,6 +111,7 @@ function viewPrefs() {
     metronome: player.isMetronomeOn(),
     countIn: player.isCountInOn(),
     snap: getSnapDivision(),
+    rulerMode: getRulerMode(),
   };
 }
 
@@ -167,6 +177,22 @@ lengthInput.addEventListener('change', () => {
     projectState.targetLength = seconds;
   }
 });
+
+// ── Ruler mode (view pref): bars/beats or time ───────────────────────────────
+const rulerBtn = document.getElementById('btn-ruler-mode');
+function showRulerMode(mode) {
+  rulerBtn.textContent = mode === 'time' ? 'Ruler: Time' : 'Ruler: Bars';
+}
+function toggleRulerMode() {
+  setRulerMode(getRulerMode() === 'bars' ? 'time' : 'bars');
+  showRulerMode(getRulerMode());
+  autoSave();
+}
+setRulerMode(savedView.rulerMode);
+showRulerMode(getRulerMode());
+rulerBtn.addEventListener('click', toggleRulerMode);
+setOnRulerModeChange((mode) => { showRulerMode(mode); autoSave(); });
+setOnMarkerDblClick((marker) => promptRenameMarker(marker));
 
 // ── Snap grid (view pref, not undoable) ──────────────────────────────────────
 setSnapDivision(savedView.snap);
@@ -292,15 +318,32 @@ function doRedo() {
 let menuTrackId = null;
 let menuClipId = null;
 let menuClipIds = [];  // the clips the clip menu acts on (the selection when the clicked clip is in it)
-let menuTime = null;   // snapped timeline time under the right-click (Split Here)
+let menuTime = null;   // snapped timeline time under the right-click (Split Here, Add Marker)
+let menuMarkerId = null;
+initMarkerSwatches(document.getElementById('ctx-marker-colors'), (color) => {
+  hideContextMenu();
+  if (menuMarkerId && findMarker(menuMarkerId)) setMarkerColor(menuMarkerId, color);
+});
 playlistContainer.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const hit = hitTest(e.clientX, e.clientY);
   menuClipId = null;
   menuClipIds = [];
+  menuMarkerId = null;
   menuTime = hit.time != null ? getSnap()(hit.time, e.altKey) : null;
   refreshRegionMenu();
-  if (hit.area === 'header') {
+  if (hit.area === 'ruler') {
+    if (hit.marker) {
+      menuMarkerId = hit.marker.id;
+      const title = document.getElementById('ctx-marker-title');
+      title.textContent = hit.marker.name; // text, never HTML
+      showContextMenu(e.clientX, e.clientY, 'marker');
+    } else {
+      showContextMenu(e.clientX, e.clientY, 'ruler');
+    }
+  } else if (hit.area === null) {
+    // Outside the timeline (e.g. the ruler corner): no menu.
+  } else if (hit.area === 'header') {
     menuTrackId = hit.track.id;
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
@@ -338,7 +381,31 @@ initContextMenu(async (action) => {
     return;
   }
 
+  const menuMarker = menuMarkerId ? findMarker(menuMarkerId) : null;
+
   switch (action) {
+    case 'marker-add':
+      if (menuTime != null) await promptAddMarker(menuTime);
+      break;
+    case 'marker-rename':
+      if (menuMarker) await promptRenameMarker(menuMarker);
+      break;
+    case 'marker-delete':
+      if (menuMarker) deleteMarker(menuMarker.id);
+      break;
+    case 'section-select':
+      if (menuMarker) {
+        setToolbarMode('move'); // the selection is edited in Move mode
+        selectSectionClips(menuMarker.id);
+      }
+      break;
+    case 'section-duplicate':
+      if (menuMarker) duplicateSectionUI(menuMarker.id);
+      break;
+    case 'section-loop':
+      if (menuMarker) loopSection(menuMarker.id, () => { if (!player.isLoopEnabled()) setLoop(true); });
+      break;
+
     case 'track-rename':
       if (menuTrack) promptRenameTrack(menuTrack);
       break;

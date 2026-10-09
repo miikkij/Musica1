@@ -45,9 +45,10 @@ export function toast(message, type = 'info', durationMs = 4000) {
  * Show a modal dialog with an input field (replaces prompt()).
  * @param {string} title
  * @param {string} defaultValue
+ * @param {{suggestions?: string[]}} [opts] — clickable presets shown under the input (fill it in)
  * @returns {Promise<string|null>} — resolved with input value, or null if cancelled
  */
-export function dialogPrompt(title, defaultValue = '') {
+export function dialogPrompt(title, defaultValue = '', { suggestions = [] } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'dialog-overlay';
@@ -79,6 +80,23 @@ export function dialogPrompt(title, defaultValue = '') {
     btnRow.appendChild(okBtn);
     dialog.appendChild(label);
     dialog.appendChild(input);
+    if (suggestions.length) {
+      const chips = document.createElement('div');
+      chips.className = 'dialog-chips';
+      for (const text of suggestions) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'dialog-chip';
+        chip.textContent = text;
+        chip.addEventListener('click', () => {
+          input.value = text;
+          input.focus();
+          input.select();
+        });
+        chips.appendChild(chip);
+      }
+      dialog.appendChild(chips);
+    }
     dialog.appendChild(btnRow);
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);

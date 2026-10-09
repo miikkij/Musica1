@@ -77,7 +77,7 @@ export async function mockApi(page, { clips = ['Loops/beat.wav', 'pad.wav'], pro
 }
 
 /** Layout constants mirrored from engine.js (canvas CSS px). */
-export const LAYOUT = { ruler: 28, header: 160, track: 90, gap: 2, pps: 80 };
+export const LAYOUT = { ruler: 40, header: 160, track: 90, gap: 2, pps: 80 };
 
 /** Canvas-relative y of the middle of track `i` (no automation lanes, no scroll). */
 export const trackY = (i) => LAYOUT.ruler + i * (LAYOUT.track + LAYOUT.gap) + 45;

@@ -220,3 +220,37 @@ describe('clip fades', () => {
     expect(serializeProject(model, { history: true }).tracks[0].clips[0].fadeOut).toBe(1);
   });
 });
+
+describe('section markers', () => {
+  it('round-trips markers sorted by time, in saves and history snapshots', () => {
+    const json = {
+      version: 2, bpm: 120, tracks: [],
+      markers: [
+        { id: 'm2', time: 8, name: 'Chorus', color: '#e94560' },
+        { id: 'm1', time: 0, name: 'Intro', color: '#fbbc04' },
+      ],
+    };
+    const model = deserializeProject(json);
+    expect(model.markers.map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(model.extras.markers).toBeUndefined();
+    const out = serializeProject(model);
+    expect(out.markers).toEqual([
+      { id: 'm1', time: 0, name: 'Intro', color: '#fbbc04' },
+      { id: 'm2', time: 8, name: 'Chorus', color: '#e94560' },
+    ]);
+    expect(serializeProject(model, { history: true }).markers).toHaveLength(2);
+  });
+
+  it('migrates absent markers to [] and omits an empty list when saving', () => {
+    const model = deserializeProject({ version: 2, bpm: 120, tracks: [] });
+    expect(model.markers).toEqual([]);
+    expect('markers' in serializeProject(model)).toBe(false);
+  });
+
+  it('sanitises untrusted markers', () => {
+    const model = deserializeProject({ markers: [{ time: 'x' }, { id: 'a', time: 2, name: '<b>', color: 'javascript:' }] });
+    expect(model.markers).toHaveLength(1);
+    expect(model.markers[0].name).toBe('<b>'); // kept as text; the UI never renders it as HTML
+    expect(model.markers[0].color).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});

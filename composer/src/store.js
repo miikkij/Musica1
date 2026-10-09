@@ -14,23 +14,26 @@
 import { History } from './model/history.js';
 import { serializeProject, deserializeProject, TRACK_COLORS, FALLBACK_CLIP_BARS } from './model/project.js';
 import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
-import { clipEnd, loopCountForLength } from './model/loop.js';
+import { clipEnd, contentEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
 import { splitClipFields } from './model/clipedit.js';
 import { AI_SEAM_FADE } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
+import { planDuplicateSection, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME } from './model/markers.js';
 import { newId } from './model/ids.js';
 import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
 
 // Document model (project format v2, see model/project.js):
 //   track: { id, name, color, volume, pan, mute, solo, automation: [{time, value}], automationVisible, extra, clips[] }
 //   clip:  { id, filename, startTime, offset, duration, loopCount, phase, fadeIn, fadeOut, mute, meta, extra }
+//   marker: { id, time, name, color } (doc.markers, kept sorted by time)
 // Runtime-only clip fields (never saved): trackId, buffer, missing.
 export const doc = {
   bpm: 120,
   timeSignature: [...DEFAULT_TIME_SIGNATURE],
   masterVolume: 1,
   loopRegion: null,
+  markers: [],
   tracks: [],
 };
 
@@ -77,6 +80,7 @@ export function getState() {
     timeSignature: [...doc.timeSignature],
     masterVolume: doc.masterVolume,
     loopRegion: doc.loopRegion ? { ...doc.loopRegion } : null,
+    markers: doc.markers.map(m => ({ ...m })),
     tracks: doc.tracks,
   };
 }
@@ -163,6 +167,7 @@ function applySnapshot(snap) {
   doc.timeSignature = model.timeSignature;
   doc.masterVolume = model.masterVolume;
   doc.loopRegion = model.loopRegion;
+  doc.markers = model.markers || [];
   doc.tracks = model.tracks.map(t => {
     t.automationVisible = prevVisible.get(t.id) ?? false;
     for (const c of t.clips) {
@@ -208,6 +213,7 @@ export async function loadDocument(model) {
     doc.timeSignature = [...(model.timeSignature || DEFAULT_TIME_SIGNATURE)];
     doc.masterVolume = model.masterVolume ?? 1;
     doc.loopRegion = model.loopRegion ? { ...model.loopRegion } : null;
+    doc.markers = (model.markers || []).map(m => ({ ...m }));
 
     for (const t of tracks) {
       for (const c of t.clips) {
@@ -241,6 +247,7 @@ export function clearDocument() {
   doc.timeSignature = [...DEFAULT_TIME_SIGNATURE];
   doc.masterVolume = 1;
   doc.loopRegion = null;
+  doc.markers = [];
   doc.tracks = [];
   missingFiles.clear();
   clearBufferCache();
@@ -638,4 +645,73 @@ export function toggleAutomationLane(trackId) {
   if (!t) return;
   t.automationVisible = !t.automationVisible;
   emit('change', { view: true });
+}
+
+// ── Section markers ──────────────────────────────────────────────────────────
+export function findMarker(id) { return doc.markers.find(m => m.id === id) || null; }
+
+/** Re-sort after a live marker drag (call before committing). */
+export function sortMarkersInPlace() {
+  doc.markers = sortMarkers(doc.markers);
+}
+
+const markerName = (name) => String(name || '').trim().slice(0, MAX_MARKER_NAME) || 'Marker';
+
+/** Add a section marker at timeline time `time`. One undo entry. */
+export function addMarker(time, name, color = null) {
+  const marker = {
+    id: newId(),
+    time: Math.max(0, time),
+    name: markerName(name),
+    color: color || MARKER_COLORS[doc.markers.length % MARKER_COLORS.length],
+  };
+  doc.markers = sortMarkers([...doc.markers, marker]);
+  commit('Add marker');
+  return marker;
+}
+
+export function renameMarker(id, name) {
+  const m = findMarker(id);
+  if (!m || !String(name || '').trim()) return;
+  m.name = markerName(name);
+  commit('Rename marker');
+}
+
+export function setMarkerColor(id, color) {
+  const m = findMarker(id);
+  if (!m || !/^#[0-9a-f]{6}$/i.test(color)) return;
+  m.color = color;
+  commit('Marker color');
+}
+
+export function deleteMarker(id) {
+  const before = doc.markers.length;
+  doc.markers = doc.markers.filter(m => m.id !== id);
+  if (doc.markers.length !== before) commit('Delete marker');
+}
+
+/**
+ * Duplicate the section that starts at marker `id` (model/markers.js planDuplicateSection):
+ * its clips and markers are copied right after it, everything later shifts right by the
+ * section length. One undo entry. Returns { copies, plan } or null.
+ */
+export function duplicateSection(id) {
+  const marker = findMarker(id);
+  if (!marker) return null;
+  const minLength = barDuration(doc.bpm, doc.timeSignature);
+  const plan = planDuplicateSection(doc.tracks, doc.markers, id, contentEnd(doc.tracks), minLength);
+  if (!plan || !(plan.length > 0)) return null;
+  const sources = plan.copyClipIds.map(cid => ({ clip: findClip(cid), track: trackOfClip(cid) }));
+  const shift = new Set(plan.shiftClipIds);
+  for (const t of doc.tracks) for (const c of t.clips) if (shift.has(c.id)) c.startTime += plan.length;
+  const copies = sources.map(({ clip, track }) => {
+    const copy = copyOfClip(clip, clip.startTime + plan.length);
+    track.clips.push(copy);
+    return copy;
+  });
+  const shiftMarkers = new Set(plan.shiftMarkerIds);
+  for (const m of doc.markers) if (shiftMarkers.has(m.id)) m.time += plan.length;
+  doc.markers = sortMarkers([...doc.markers, ...plan.copyMarkers.map(m => ({ id: newId(), ...m }))]);
+  commit(`Duplicate section "${marker.name}"`);
+  return { copies, plan };
 }

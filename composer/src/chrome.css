@@ -1,0 +1,40 @@
+/*
+ * UI chrome: ruler/markers, track headers, meters, transport readouts, menus, command
+ * palette, dialogs, onboarding and the accessibility pass for the non-sidebar areas.
+ * Loaded after style.css (main.js), so rules here may refine earlier ones.
+ */
+
+/* ── Marker menu: colour swatches ─────────────────────────────────────────── */
+.ctx-swatches {
+  display: flex;
+  gap: 4px;
+  padding: 4px 14px 6px;
+}
+
+.ctx-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+}
+
+.ctx-swatch:hover,
+.ctx-swatch:focus-visible {
+  border-color: #fff;
+}
+
+/* ── dialogPrompt suggestions (e.g. marker presets) ───────────────────────── */
+.dialog-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 12px;
+}
+
+.dialog-chip {
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: 12px;
+  background: var(--bg-dark);
+}

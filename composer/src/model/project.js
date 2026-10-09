@@ -14,13 +14,14 @@
 
 import { newId } from './ids.js';
 import { barDuration, DEFAULT_TIME_SIGNATURE } from './timebase.js';
+import { cleanMarkers } from './markers.js';
 
 export const PROJECT_VERSION = 2;
 export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
 /** Bars assumed for a clip whose length is unknown (v1 file + missing audio). */
 export const FALLBACK_CLIP_BARS = 4;
 
-const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'generationOpts', 'tracks'];
+const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
 const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'automation', 'clips'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
@@ -156,6 +157,8 @@ export function deserializeProject(json) {
     timeSignature,
     masterVolume: clamp(num(src.masterVolume, 1), 0, 1),
     loopRegion: cleanLoopRegion(src.loopRegion),
+    // Section markers on the ruler (model/markers.js); absent in older files.
+    markers: cleanMarkers(src.markers),
     generationOpts: isObj(src.generationOpts) ? { ...src.generationOpts } : {},
     extras: pickExtra(src, PROJECT_KEYS, LEGACY_PROJECT_KEYS),
     tracks: rawTracks.filter(isObj).map((t, i) => migrateTrack(t, i, ctx)),
@@ -218,6 +221,11 @@ export function serializeProject(state, { history = false } = {}) {
     timeSignature: [...(state.timeSignature || DEFAULT_TIME_SIGNATURE)],
     masterVolume: state.masterVolume ?? 1,
     loopRegion: state.loopRegion ? { start: state.loopRegion.start, end: state.loopRegion.end } : null,
+    // Section markers, sorted by time; omitted when there are none.
+    ...(state.markers?.length ? {
+      markers: [...state.markers].sort((a, b) => a.time - b.time)
+        .map(m => ({ id: m.id, time: m.time, name: m.name, color: m.color })),
+    } : {}),
     tracks,
   };
   if (history) return base;

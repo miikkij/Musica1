@@ -1,0 +1,121 @@
+import { describe, it, expect } from 'vitest';
+import {
+  cleanMarkers, sortMarkers, sectionBounds, sectionAt, sectionList, clipsInSection,
+  planDuplicateSection, nextPresetName, MARKER_PRESETS, MARKER_COLORS,
+} from '../src/model/markers.js';
+
+const m = (id, time, name = id, color = '#4dabf7') => ({ id, time, name, color });
+const clip = (id, startTime, duration = 2, loopCount = 1) => ({ id, startTime, duration, loopCount, offset: 0 });
+
+describe('cleanMarkers', () => {
+  it('migrates absent or invalid input to an empty list', () => {
+    expect(cleanMarkers(undefined)).toEqual([]);
+    expect(cleanMarkers(null)).toEqual([]);
+    expect(cleanMarkers({ a: 1 })).toEqual([]);
+  });
+
+  it('drops entries without a finite time, sorts, and fills defaults', () => {
+    const out = cleanMarkers([
+      { id: 'b', time: 8, name: 'Chorus', color: '#e94560' },
+      { id: 'x', time: 'soon' },
+      null,
+      { time: -3, name: '' },
+      { id: 'a', time: 0, name: 'Intro', color: 'red' },
+    ]);
+    expect(out.map(x => x.time)).toEqual([0, 0, 8]);
+    expect(out[2]).toEqual({ id: 'b', time: 8, name: 'Chorus', color: '#e94560' });
+    // invalid colours and names get defaults, negative times clamp to 0
+    const intro = out.find(x => x.id === 'a');
+    expect(intro.color).toMatch(/^#[0-9a-f]{6}$/i);
+    const unnamed = out.find(x => x.id !== 'a' && x.id !== 'b');
+    expect(unnamed.name).toBe('Marker');
+    expect(typeof unnamed.id).toBe('string');
+  });
+
+  it('keeps ids unique and truncates long names', () => {
+    const out = cleanMarkers([{ id: 'a', time: 1, name: 'x'.repeat(200) }, { id: 'a', time: 2 }]);
+    expect(new Set(out.map(x => x.id)).size).toBe(2);
+    expect(out[0].name.length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe('sections', () => {
+  const markers = [m('v', 8, 'Verse'), m('i', 0, 'Intro'), m('c', 16, 'Chorus')];
+
+  it('sorts by time without mutating', () => {
+    expect(sortMarkers(markers).map(x => x.id)).toEqual(['i', 'v', 'c']);
+    expect(markers[0].id).toBe('v');
+  });
+
+  it('a section spans until the next marker; the last one until the arrangement end', () => {
+    expect(sectionBounds(markers, 'i', 30)).toMatchObject({ start: 0, end: 8 });
+    expect(sectionBounds(markers, 'v', 30)).toMatchObject({ start: 8, end: 16 });
+    expect(sectionBounds(markers, 'c', 30)).toMatchObject({ start: 16, end: 30 });
+    expect(sectionBounds(markers, 'nope', 30)).toBeNull();
+  });
+
+  it('the last section is at least minLength long when the arrangement ends before it', () => {
+    expect(sectionBounds(markers, 'c', 10, 2)).toMatchObject({ start: 16, end: 18 });
+  });
+
+  it('markers at the same time: the earlier one has an empty section skipped to the next distinct time', () => {
+    const same = [m('a', 4), m('b', 4), m('c', 12)];
+    expect(sectionBounds(same, 'a', 20)).toMatchObject({ start: 4, end: 12 });
+  });
+
+  it('sectionAt finds the section under a time', () => {
+    expect(sectionAt(markers, 3, 30).marker.id).toBe('i');
+    expect(sectionAt(markers, 8, 30).marker.id).toBe('v');
+    expect(sectionAt(markers, 29, 30).marker.id).toBe('c');
+    expect(sectionAt([m('v', 8)], 3, 30)).toBeNull();
+  });
+
+  it('sectionList lists every section in order', () => {
+    expect(sectionList(markers, 30).map(s => [s.name, s.start, s.end])).toEqual([
+      ['Intro', 0, 8], ['Verse', 8, 16], ['Chorus', 16, 30],
+    ]);
+  });
+
+  it('clipsInSection returns clips that start inside [start, end)', () => {
+    const tracks = [{ clips: [clip('a', 0), clip('b', 8), clip('c', 15.9)] }, { clips: [clip('d', 16), clip('e', 7.9999999999)] }];
+    expect(clipsInSection(tracks, { start: 8, end: 16 }).sort()).toEqual(['b', 'c', 'e']);
+  });
+});
+
+describe('planDuplicateSection', () => {
+  it('copies the section clips and markers after it and shifts everything later', () => {
+    const markers = [m('i', 0, 'Intro'), m('v', 4, 'Verse'), m('fill', 6, 'Fill', '#fbbc04'), m('c', 8, 'Chorus')];
+    const tracks = [
+      { clips: [clip('a', 0), clip('b', 4), clip('x', 9)] },
+      { clips: [clip('d', 6, 1), clip('e', 12)] },
+    ];
+    const plan = planDuplicateSection(tracks, markers, 'v', 14);
+    expect(plan).toMatchObject({ start: 4, end: 6, length: 2 });
+    // The section of "v" ends at the next marker (Fill at 6).
+    expect(plan.copyClipIds).toEqual(['b']);
+    expect(plan.shiftClipIds.sort()).toEqual(['d', 'e', 'x']);
+    expect(plan.copyMarkers).toEqual([{ name: 'Verse', color: '#4dabf7', time: 6 }]);
+    expect(plan.shiftMarkerIds).toEqual(['fill', 'c']);
+  });
+
+  it('duplicating the last section uses the arrangement end', () => {
+    const plan = planDuplicateSection([{ clips: [clip('a', 8, 4)] }], [m('c', 8, 'Chorus')], 'c', 12);
+    expect(plan).toMatchObject({ start: 8, end: 12, length: 4, copyClipIds: ['a'], shiftClipIds: [], shiftMarkerIds: [] });
+  });
+
+  it('returns null for an unknown marker', () => {
+    expect(planDuplicateSection([], [m('a', 0)], 'z', 10)).toBeNull();
+  });
+});
+
+describe('presets', () => {
+  it('suggests the next unused preset name', () => {
+    expect(nextPresetName([])).toBe('Intro');
+    expect(nextPresetName([m('a', 0, 'Intro')])).toBe('Verse');
+    expect(nextPresetName(MARKER_PRESETS.map((n, i) => m(String(i), i, n)))).toBe('Intro');
+  });
+
+  it('has a palette of hex colours', () => {
+    for (const c of MARKER_COLORS) expect(c).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});

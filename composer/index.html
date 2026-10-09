@@ -126,6 +126,9 @@
                 <option value="off">Off</option>
               </select>
             </label>
+            <!-- UI chrome: ruler mode -->
+            <button class="toolbar-btn" id="btn-ruler-mode" title="Ruler: bars and beats, or minutes and seconds (click the ruler corner too)">Ruler: Bars</button>
+            <!-- /UI chrome -->
             <span class="toolbar-label">Zoom:</span>
             <button class="toolbar-btn" id="btn-zoom-out">-</button>
             <button class="toolbar-btn" id="btn-zoom-in">+</button>
@@ -161,6 +164,18 @@
     <div class="ctx-item danger" data-kind="track" data-action="track-delete">Delete Track...</div>
     <div class="ctx-item ctx-ai" data-kind="timeline" data-action="ai-add-part">AI: Add Part Over Region...</div>
     <div class="ctx-item ctx-ai" data-kind="timeline" data-action="ai-song">AI: Full Song Draft...</div>
+    <!-- UI chrome: ruler and section-marker menus -->
+    <div class="ctx-item" data-kind="ruler" data-action="marker-add">Add Marker...</div>
+    <div class="ctx-header" data-kind="marker" id="ctx-marker-title"></div>
+    <div class="ctx-item" data-kind="marker" data-action="marker-rename">Rename Marker...</div>
+    <div class="ctx-swatches" data-kind="marker" id="ctx-marker-colors" role="group" aria-label="Marker colour"></div>
+    <div class="ctx-separator" data-kind="marker"></div>
+    <div class="ctx-item" data-kind="marker" data-action="section-select">Select Section Clips</div>
+    <div class="ctx-item" data-kind="marker" data-action="section-duplicate">Duplicate Section</div>
+    <div class="ctx-item" data-kind="marker" data-action="section-loop">Loop Section</div>
+    <div class="ctx-separator" data-kind="marker"></div>
+    <div class="ctx-item danger" data-kind="marker" data-action="marker-delete">Delete Marker</div>
+    <!-- /UI chrome -->
   </div>
 </body>
 </html>

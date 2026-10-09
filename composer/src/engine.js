@@ -5,7 +5,7 @@
 
 import { toast, dialogPrompt, showDialog } from './toast.js';
 import {
-  snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, formatTime, rulerTickSeconds, barDuration,
+  snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, barDuration, beatDuration,
   DEFAULT_SNAP, isSnapDivision,
 } from './model/timebase.js';
 import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
@@ -14,6 +14,7 @@ import { effectiveFades, fadeGainAt } from './model/fades.js';
 import { planGroupMove, clipsInRect } from './model/selection.js';
 import { copyClips, pastePlan } from './model/clipboard.js';
 import { displayName } from './model/clipname.js';
+import { rulerTicks, isRulerMode } from './model/ruler.js';
 import { drawClipWaveform } from './view/waveform.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import { panLabel } from './model/mix.js';
@@ -21,7 +22,7 @@ import {
   doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
   removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades,
-  removeClips, duplicateClips, pasteClips, trackOfClip,
+  removeClips, duplicateClips, pasteClips, trackOfClip, sortMarkersInPlace,
 } from './store.js';
 import * as player from './audio/player.js';
 
@@ -46,6 +47,9 @@ let hoveredAutomationPoint = null;  // { trackId, pointIndex } or null
 let hoveredEdge = null;             // { clipId, edge: 'start' | 'end' } under the pointer (Move mode)
 let hoveredClipId = null;           // clip under the pointer in Move mode (shows its fade handles)
 let hoveredFade = null;             // { clipId, which: 'in' | 'out' } fade handle under the pointer
+let rulerMode = 'bars'; // 'bars' | 'time' (view pref)
+let onMarkerDblClick = null;
+let onRulerModeChange = null;
 let onSelectCallback = null;
 let onChangeCallback = null;
 let clipDecorator = null; // features can draw extras (badges) on top of each clip
@@ -54,7 +58,9 @@ let clipDecorator = null; // features can draw extras (badges) on top of each cl
 const TRACK_HEIGHT = 90;
 const TRACK_HEADER_WIDTH = 160;
 const TRACK_GAP = 2;
-const RULER_HEIGHT = 28;
+const RULER_HEIGHT = 40;
+const MARKER_LANE_H = 15;  // top strip of the ruler: section marker flags
+const LOOP_BAND_TOP = MARKER_LANE_H;
 const CLIP_PADDING = 2;
 const RESIZE_HANDLE_WIDTH = 8;
 const LOOP_BAND_HEIGHT = 6;
@@ -238,6 +244,20 @@ export function getSnap() { return snap; }
 export function getIsPlaying() { return player.isPlaying(); }
 export function setOnSelect(cb) { onSelectCallback = cb; }
 export function setOnChange(cb) { onChangeCallback = cb; }
+/** fn(marker) on double-click of a marker flag (rename). */
+export function setOnMarkerDblClick(cb) { onMarkerDblClick = cb; }
+/** fn(mode) when the ruler corner toggles bars/time. */
+export function setOnRulerModeChange(cb) { onRulerModeChange = cb; }
+export function getRulerMode() { return rulerMode; }
+export function setRulerMode(m) { rulerMode = isRulerMode(m) ? m : 'bars'; requestDraw(); }
+
+/** Replace the clip selection with `ids` (e.g. Select Section Clips). */
+export function selectClips(ids) {
+  selection = new Set(ids.filter(id => findClip(id)));
+  primaryClipId = [...selection].pop() ?? null;
+  requestDraw();
+  return selection.size;
+}
 /** fn(ctx, clip, {x, y, w, h}) draws over a (non-missing) clip after the waveform and label. */
 export function setClipDecorator(fn) { clipDecorator = fn; requestDraw(); }
 
@@ -495,6 +515,7 @@ function draw() {
 
   drawRuler(displayW);
   drawLoopRegion(displayW, displayH);
+  drawMarkers(displayW, displayH);
   drawVScrollbar(displayW, displayH);
 
   // Rubber band (Move mode on empty timeline)
@@ -540,11 +561,11 @@ function drawLoopRegion(displayW, displayH) {
   ctx.fillStyle = on ? 'rgba(251, 188, 4, 0.10)' : 'rgba(251, 188, 4, 0.04)';
   ctx.fillRect(x1, RULER_HEIGHT, x2 - x1, displayH - RULER_HEIGHT);
   ctx.fillStyle = on ? 'rgba(251, 188, 4, 0.55)' : 'rgba(251, 188, 4, 0.25)';
-  ctx.fillRect(x1, 0, x2 - x1, LOOP_BAND_HEIGHT);
+  ctx.fillRect(x1, LOOP_BAND_TOP, x2 - x1, LOOP_BAND_HEIGHT);
   ctx.fillStyle = on ? '#fbbc04' : '#8a6d1a';
   for (const x of [timeToX(r.start), timeToX(r.end)]) {
     if (x < TRACK_HEADER_WIDTH || x > displayW) continue;
-    ctx.fillRect(x - 1, 0, 2, RULER_HEIGHT);
+    ctx.fillRect(x - 1, LOOP_BAND_TOP, 2, RULER_HEIGHT - LOOP_BAND_TOP);
     ctx.globalAlpha = 0.5;
     ctx.fillRect(x - 0.5, RULER_HEIGHT, 1, displayH - RULER_HEIGHT);
     ctx.globalAlpha = 1;
@@ -563,32 +584,111 @@ function loopEdgeAt(x) {
 function drawRuler(displayW) {
   ctx.fillStyle = '#0d0d1a';
   ctx.fillRect(0, 0, displayW, RULER_HEIGHT);
+  ctx.fillStyle = '#121a2e';
+  ctx.fillRect(TRACK_HEADER_WIDTH, 0, displayW - TRACK_HEADER_WIDTH, MARKER_LANE_H);
+
+  // Corner: lane captions and the ruler mode (click toggles bars / time).
+  ctx.fillStyle = '#121a30';
+  ctx.fillRect(0, 0, TRACK_HEADER_WIDTH, RULER_HEIGHT);
+  ctx.fillStyle = '#a3abbd';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Markers', 10, MARKER_LANE_H - 3);
+  ctx.fillText(rulerMode === 'bars' ? 'Bars ⇄ Time' : 'Time ⇄ Bars', 10, RULER_HEIGHT - 6);
 
   ctx.strokeStyle = '#333';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(0, RULER_HEIGHT);
-  ctx.lineTo(displayW, RULER_HEIGHT);
+  ctx.moveTo(0, RULER_HEIGHT - 0.5);
+  ctx.lineTo(displayW, RULER_HEIGHT - 0.5);
   ctx.stroke();
 
-  ctx.fillStyle = '#888';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'center';
-
-  const secPerTick = rulerTickSeconds(pixelsPerSecond);
-  const startTime = Math.floor(xToTime(TRACK_HEADER_WIDTH) / secPerTick) * secPerTick;
-  const endTime = xToTime(displayW);
-
-  for (let t = Math.max(0, startTime); t <= endTime; t += secPerTick) {
-    const x = timeToX(t);
+  const ticks = rulerTicks({
+    mode: rulerMode, bpm: doc.bpm, timeSignature: doc.timeSignature, pixelsPerSecond,
+    t0: xToTime(TRACK_HEADER_WIDTH), t1: xToTime(displayW),
+  });
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'left';
+  for (const tk of ticks) {
+    const x = Math.round(timeToX(tk.time)) + 0.5;
     if (x < TRACK_HEADER_WIDTH) continue;
+    ctx.strokeStyle = tk.major ? '#8b93a7' : '#4a5068';
     ctx.beginPath();
-    ctx.moveTo(x, RULER_HEIGHT - 8);
+    ctx.moveTo(x, tk.major ? RULER_HEIGHT - 13 : RULER_HEIGHT - 5);
     ctx.lineTo(x, RULER_HEIGHT);
     ctx.stroke();
-    ctx.fillText(formatTime(t), x, RULER_HEIGHT - 12);
+    if (tk.label) {
+      ctx.fillStyle = tk.major ? '#d0d5e0' : '#959db0';
+      ctx.fillText(tk.label, x + 3, RULER_HEIGHT - 4);
+    }
   }
+}
 
+/**
+ * Section markers: a coloured flag with the name in the ruler's top strip and a thin line
+ * through the tracks. Flags never run into the next marker. Records hit boxes.
+ */
+function drawMarkers(displayW, displayH) {
+  const list = doc.markers;
+  if (!list.length) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(TRACK_HEADER_WIDTH, 0, displayW - TRACK_HEADER_WIDTH, displayH);
+  ctx.clip();
+  ctx.font = MARKER_FONT;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    const x = timeToX(m.time);
+    if (x > displayW) break;
+    const w = markerFlagWidth(i);
+    if (x + w < TRACK_HEADER_WIDTH) continue;
+    const dragging = dragState?.type === 'marker' && dragState.marker === m;
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = m.color;
+    ctx.fillRect(Math.round(x), MARKER_LANE_H, 1, displayH - MARKER_LANE_H);
+    ctx.globalAlpha = 1;
+    ctx.fillRect(x, 1, w, MARKER_LANE_H - 2);
+    if (dragging) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, 1.5, w - 1, MARKER_LANE_H - 3);
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, 0, w - 2, MARKER_LANE_H);
+    ctx.clip();
+    ctx.fillStyle = '#0d0d1a';
+    ctx.fillText(m.name, x + 4, MARKER_LANE_H - 3.5);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+const MARKER_FONT = 'bold 11px sans-serif';
+
+/** Width of marker i's flag: its name, but never running into the next marker. */
+function markerFlagWidth(i) {
+  const list = doc.markers;
+  const m = list[i];
+  const next = list[i + 1];
+  const room = next ? (next.time - m.time) * pixelsPerSecond - 2 : Infinity;
+  ctx.save();
+  ctx.font = MARKER_FONT;
+  const text = ctx.measureText(m.name).width;
+  ctx.restore();
+  return Math.max(10, Math.min(text + 10, room));
+}
+
+/** The marker whose flag is at canvas (x, y), or null (computed live, never from a stale frame). */
+function markerAt(x, y) {
+  if (!ctx || y < 0 || y > MARKER_LANE_H || x < TRACK_HEADER_WIDTH) return null;
+  const list = doc.markers;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const x1 = timeToX(list[i].time);
+    if (x >= x1 - 3 && x <= x1 + markerFlagWidth(i)) return list[i];
+  }
+  return null;
 }
 
 /** Bar lines behind the tracks (content coordinates). */
@@ -597,6 +697,23 @@ function drawBarLines(displayW) {
   const barDur = barDuration(doc.bpm, doc.timeSignature);
   const startBar = Math.floor(xToTime(TRACK_HEADER_WIDTH) / barDur);
   const endBar = Math.ceil(xToTime(displayW) / barDur);
+  const bottom = RULER_HEIGHT + trackYOffset(tracks().length);
+  const beat = beatDuration(doc.bpm, doc.timeSignature);
+  if (beat * pixelsPerSecond >= 14) {
+    // Faint beat lines when zoomed in.
+    ctx.strokeStyle = '#262b3d';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let b = Math.max(0, startBar); b <= endBar; b++) {
+      for (let k = 1; k < doc.timeSignature[0]; k++) {
+        const x = Math.round(timeToX(b * barDur + k * beat)) + 0.5;
+        if (x < TRACK_HEADER_WIDTH) continue;
+        ctx.moveTo(x, RULER_HEIGHT);
+        ctx.lineTo(x, bottom);
+      }
+    }
+    ctx.stroke();
+  }
   ctx.strokeStyle = '#444';
   ctx.lineWidth = 1;
   for (let b = Math.max(0, startBar); b <= endBar; b++) {
@@ -1115,7 +1232,10 @@ export function hitTest(clientX, clientY) {
   const x = clientX - r.left;
   const y = clientY - r.top;
   if (x < 0 || y < 0 || x > r.width || y > r.height) return { area: null };
-  if (y < RULER_HEIGHT) return { area: 'ruler' };
+  if (y < RULER_HEIGHT) {
+    if (x < TRACK_HEADER_WIDTH) return { area: null };
+    return { area: 'ruler', time: Math.max(0, xToTime(x)), marker: markerAt(x, y) };
+  }
   const { track } = trackAtY(y);
   if (x < TRACK_HEADER_WIDTH) return track ? { area: 'header', track } : { area: 'empty' };
   const time = Math.max(0, xToTime(x));
@@ -1142,6 +1262,15 @@ function onMouseDown(e) {
     }
     dragState = { type: 'vscroll', startY: pos.y, startScroll: scrollY, thumbH: vScrollThumb(displayH).h };
     requestDraw();
+    return;
+  }
+
+  // Ruler corner: toggle bars / time.
+  if (pos.x < TRACK_HEADER_WIDTH && pos.y < RULER_HEIGHT) {
+    if (left) {
+      setRulerMode(rulerMode === 'bars' ? 'time' : 'bars');
+      if (onRulerModeChange) onRulerModeChange(rulerMode);
+    }
     return;
   }
 
@@ -1182,7 +1311,14 @@ function onMouseDown(e) {
   // Ruler: drag a loop edge, otherwise seek (and start a region in Select mode)
   if (pos.y < RULER_HEIGHT) {
     if (!left) return;
-    const edge = loopEdgeAt(pos.x);
+    const marker = markerAt(pos.x, pos.y);
+    if (marker) {
+      // Drag a marker (snapped, Alt: free); a click without moving seeks to it.
+      dragState = { type: 'marker', marker, before: marker.time, grabDX: pos.x - timeToX(marker.time), startX: pos.x, moved: false };
+      requestDraw();
+      return;
+    }
+    const edge = pos.y >= MARKER_LANE_H ? loopEdgeAt(pos.x) : null;
     if (edge) {
       dragState = { type: 'loopEdge', edge, before: { ...doc.loopRegion } };
       return;
@@ -1392,6 +1528,12 @@ function onDragMove(e) {
         clampScrollY();
       }
       requestDraw();
+    } else if (dragState.type === 'marker') {
+      const d = dragState;
+      if (!d.moved && Math.abs(pos.x - d.startX) < 3) return;
+      d.moved = true;
+      d.marker.time = snap(Math.max(0, xToTime(pos.x - d.grabDX)), e.altKey);
+      touch();
     } else if (dragState.type === 'loopEdge') {
       const t = snap(Math.max(0, xToTime(pos.x)), e.altKey);
       const r = { ...dragState.before };
@@ -1423,7 +1565,13 @@ function onHover(e) {
   const pos = getCanvasPos(e);
   updateClipTooltip(pos);
   if (pos.y < RULER_HEIGHT && pos.x >= TRACK_HEADER_WIDTH) {
-    canvas.style.cursor = loopEdgeAt(pos.x) ? 'ew-resize' : 'pointer';
+    const marker = markerAt(pos.x, pos.y);
+    if (marker) canvas.title = `${marker.name}: drag to move, double-click to rename, right-click for section actions`;
+    canvas.style.cursor = marker ? 'grab' : (pos.y >= MARKER_LANE_H && loopEdgeAt(pos.x)) ? 'ew-resize' : 'pointer';
+    return;
+  }
+  if (pos.y < RULER_HEIGHT) {
+    canvas.style.cursor = 'pointer';
     return;
   }
   const autoHit = (mode === 'move') ? automationPointAtPos(pos.x, pos.y) : null;
@@ -1499,6 +1647,14 @@ function onMouseUp(e) {
       commit('Track pan', { coalesceKey: `pan:${d.track.id}` });
     } else if (d.type === 'loopEdge') {
       commit('Adjust loop region');
+    } else if (d.type === 'marker') {
+      if (d.moved && Math.abs(d.marker.time - d.before) > 1e-9) {
+        sortMarkersInPlace();
+        commit('Move marker');
+      } else {
+        d.marker.time = d.before;
+        if (!d.moved) seek(d.marker.time);
+      }
     }
     requestDraw();
   }
@@ -1528,6 +1684,12 @@ function onDblClick(e) {
       if (fade.which === 'out' && fade.clip.fadeOut > 0) setClipFades(fade.clip.id, { fadeOut: 0 }, 'Remove fade out');
       return;
     }
+  }
+  // Double-click a marker flag: rename it.
+  if (pos.y < MARKER_LANE_H && pos.x >= TRACK_HEADER_WIDTH) {
+    const marker = markerAt(pos.x, pos.y);
+    if (marker && onMarkerDblClick) onMarkerDblClick(marker);
+    return;
   }
   // Double-click inside the loop band on the ruler clears the loop region.
   if (pos.y < RULER_HEIGHT && pos.x >= TRACK_HEADER_WIDTH && doc.loopRegion) {
