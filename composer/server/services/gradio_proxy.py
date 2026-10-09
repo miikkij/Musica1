@@ -237,9 +237,12 @@ def _coerce(spec: ParamSpec, value: Any) -> Any:
     if t in ("float", "int"):
         # Sliders report "float" but pass values through untouched, and
         # generate_cond needs an int for steps, so never turn an int into a float.
-        if t == "int" or (isinstance(value, int) and not isinstance(value, bool)):
-            return int(value)
-        return float(value)
+        try:
+            if t == "int" or (isinstance(value, int) and not isinstance(value, bool)):
+                return int(value)
+            return float(value)
+        except (TypeError, ValueError):
+            raise GenerationInputError(f"{spec.name}={value!r} is not a number") from None
     if t == "str":
         if spec.name == "seed" and isinstance(value, float) and value.is_integer():
             value = int(value)

@@ -341,3 +341,23 @@ def test_a_take_that_never_finishes_times_out(client, generated, monkeypatch):
         jobs.wait(job_id, 10)
     job = jobs.get(job_id)
     assert job.state == "error" and "timed out" in job.error
+
+
+def test_variations_seed_zero_is_kept(client, generated):
+    mc = mock_client()
+    with patch.object(gp, "Client", return_value=mc):
+        finish(client, client.post("/api/generate", json={"mode": "variations", "count": 2,
+                                                          "params": {"prompt": "pad", "seed": 0}}))
+    assert [named(c)["seed"] for c in mc.submit.call_args_list] == ["0", "1"]
+
+
+@pytest.mark.parametrize("body", [
+    {"mode": "variations", "count": "lots", "params": {"prompt": "x"}},
+    {"mode": "variations", "params": {"prompt": "x", "seed": "abc"}},
+    {"mode": "variations", "params": {"prompt": "x", "count": [2]}},
+    {"params": {"prompt": "x", "steps": "many"}},
+])
+def test_bad_numbers_are_422_not_500(client, generated, body):
+    with patch.object(gp, "Client", return_value=mock_client()):
+        resp = client.post("/api/generate", json=body)
+    assert resp.status_code == 422, resp.text

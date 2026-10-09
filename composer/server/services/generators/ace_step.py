@@ -46,6 +46,8 @@ from composer.server.services.generators.base import (
 )
 from composer.server.services.generators.common import (
     ProgressReporter,
+    as_float,
+    as_int,
     check_source,
     output_dir,
     publish_clip,
@@ -96,7 +98,9 @@ def unwrap(resp: httpx.Response) -> Any:
         body = None
     if resp.status_code >= 400:
         detail = body.get("detail") if isinstance(body, dict) else resp.text[:300]
-        raise GenerationFailed(f"ACE-Step HTTP {resp.status_code}: {detail}")
+        error = GenerationFailed(f"ACE-Step HTTP {resp.status_code}: {detail}")
+        error.status = resp.status_code
+        raise error
     if not isinstance(body, dict) or "data" not in body:
         raise GenerationFailed(f"Unexpected ACE-Step response: {resp.text[:300]}")
     if body.get("code") not in (None, 200) or body.get("error"):
@@ -202,7 +206,7 @@ class AceStepGenerator:
             "use_cot_language": False,
         }
         if p.get("bpm") is not None:
-            bpm = int(round(float(p["bpm"])))  # ACE drops "120.0"; it must be an int
+            bpm = int(round(as_float(p["bpm"], "bpm")))  # ACE drops "120.0"; it must be an int
             if not 30 <= bpm <= 300:
                 raise GeneratorInputError("bpm must be 30..300")
             form["bpm"] = bpm
@@ -211,16 +215,16 @@ class AceStepGenerator:
         ts = time_signature_numerator(p.get("time_signature"))
         if ts:
             form["time_signature"] = ts
-        seed = int(p.get("seed", -1) if p.get("seed") is not None else -1)
+        seed = -1 if p.get("seed") is None else as_int(p["seed"], "seed")   # 0 is a real seed
         form.update(use_random_seed=seed < 0, seed=seed)
         if p.get("inference_steps") is not None:
-            form["inference_steps"] = int(p["inference_steps"])
+            form["inference_steps"] = as_int(p["inference_steps"], "inference_steps")
         if p.get("guidance_scale") is not None:
-            form["guidance_scale"] = float(p["guidance_scale"])
+            form["guidance_scale"] = as_float(p["guidance_scale"], "guidance_scale")
 
         source_len = None
         if mode == "song":
-            duration = float(p.get("duration") or 60)
+            duration = 60.0 if p.get("duration") in (None, "") else as_float(p["duration"], "duration")
             if not 10 <= duration <= 600:
                 raise GeneratorInputError("duration must be 10..600 s")
             form["audio_duration"] = duration
@@ -234,14 +238,14 @@ class AceStepGenerator:
 
         if mode == "repaint":
             try:
-                start, end = float(p["region_start"]), float(p["region_end"])
-            except (KeyError, TypeError, ValueError) as e:
+                start, end = as_float(p["region_start"], "region_start"), as_float(p["region_end"], "region_end")
+            except KeyError as e:
                 raise GeneratorInputError("repaint needs region_start and region_end (seconds into the source)") from e
             if not (0 <= start < end <= source_len + 1e-3):
                 raise GeneratorInputError(f"region must lie inside the source (0..{source_len:.2f} s)")
             form.update(repainting_start=start, repainting_end=end)
         elif mode == "extend":
-            seconds = float(p.get("extend_seconds") or 0)
+            seconds = 0.0 if p.get("extend_seconds") is None else as_float(p["extend_seconds"], "extend_seconds")
             if not 1 <= seconds <= 240:
                 raise GeneratorInputError("extend_seconds must be 1..240")
             form.update(repainting_start=round(source_len, 3), repainting_end=round(source_len + seconds, 3))
@@ -253,7 +257,7 @@ class AceStepGenerator:
             if mode == "add_part":
                 form.update(repainting_start=0, repainting_end=-1)
         if mode in ("repaint", "extend") and p.get("repaint_strength") is not None:
-            form["repaint_strength"] = float(p["repaint_strength"])
+            form["repaint_strength"] = as_float(p["repaint_strength"], "repaint_strength")
 
         # Reachability (and the base model for lego/extract) before queuing a job.
         try:
@@ -359,7 +363,9 @@ class AceStepGenerator:
                 try:
                     q = self._query(c, task_id)
                     failing_since = None
-                except httpx.HTTPError as e:
+                except (httpx.HTTPError, GenerationFailed) as e:
+                    if isinstance(e, GenerationFailed) and getattr(e, "status", 0) < 500:
+                        raise
                     now = self.clock()
                     failing_since = failing_since or now
                     if now - failing_since > POLL_ERROR_GRACE:

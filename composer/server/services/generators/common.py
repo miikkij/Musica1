@@ -12,6 +12,27 @@ from composer.server.services.generators.base import GenerationCancelled, Genera
 from composer.server.services.paths import rel_posix, safe_join
 
 
+def as_float(value: Any, name: str) -> float:
+    """A finite number from JSON (number or numeric string); anything else is a 422."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise GeneratorInputError(f"{name} must be a number")
+    try:
+        number = float(value)
+    except ValueError:
+        raise GeneratorInputError(f"{name} must be a number, not {value!r}") from None
+    if number != number or number in (float("inf"), float("-inf")):
+        raise GeneratorInputError(f"{name} must be a finite number")
+    return number
+
+
+def as_int(value: Any, name: str) -> int:
+    """A whole number (1, 1.0, "1"); 1.5 or "abc" is a 422."""
+    number = as_float(value, name)
+    if not number.is_integer():
+        raise GeneratorInputError(f"{name} must be a whole number")
+    return int(number)
+
+
 def resolve_clip(rel_path: str) -> Path:
     """Absolute path of an existing clip (contract 1 id). 400 on unsafe paths, 422 if missing."""
     path = safe_join(_config.GENERATIONS_DIR, rel_path)

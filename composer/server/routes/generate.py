@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from composer.server.services import generators, jobs
+from composer.server.services.generators.common import as_int
 from composer.server.services.generators import (
     GenerationCancelled,
     GenerationRequest,
@@ -52,7 +53,11 @@ def generate(req: GenerateRequest):
     params = {**(req.model_extra or {}), **req.params}
     count = req.count if req.count is not None else params.pop("count", None)
     params.pop("count", None)
-    request = GenerationRequest(mode=req.mode, params=params, count=int(count or 1))
+    try:
+        count = None if count is None else as_int(count, "count")
+    except GeneratorInputError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    request = GenerationRequest(mode=req.mode, params=params, count=count)
 
     try:
         request = gen.prepare(request)

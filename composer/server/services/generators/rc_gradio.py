@@ -30,7 +30,13 @@ from composer.server.services.generators.base import (
     check_mode,
     make_result,
 )
-from composer.server.services.generators.common import ProgressReporter, publish_clip, resolve_clip
+from composer.server.services.generators.common import (
+    ProgressReporter,
+    as_float,
+    as_int,
+    publish_clip,
+    resolve_clip,
+)
 
 POLL_SECONDS = 0.5
 TAKE_TIMEOUT = 20 * 60.0          # one take (queue + sampling); Gradio never answering = failure
@@ -50,6 +56,8 @@ PASS_THROUGH = (
     "generate_spectrogram", "init_noise_level",
 )
 EXTRA_KEYS = {"init_audio"}
+INT_PARAMS = {"bars", "bpm", "seed", "steps", "preview_every"}
+FLOAT_PARAMS = {"cfg_scale", "sigma_min", "sigma_max", "cfg_rescale", "init_noise_level"}
 
 
 def _choices(name: str, fallback: list) -> list:
@@ -169,6 +177,10 @@ class RCGradioGenerator:
             raise GeneratorInputError("prompt is required")
 
         gen = {k: v for k, v in params.items() if k in PASS_THROUGH and v is not None}
+        for name in INT_PARAMS & gen.keys():
+            gen[name] = as_int(gen[name], name)
+        for name in FLOAT_PARAMS & gen.keys():
+            gen[name] = as_float(gen[name], name)
         if mode == "oneshot":
             gen.update(sample_type_loop=False, sample_type_oneshot=True)
         else:
@@ -180,10 +192,11 @@ class RCGradioGenerator:
 
         count = 1
         if mode == "variations":
-            count = int(request.count or 4)
+            count = 4 if request.count is None else as_int(request.count, "count")
             if not 1 <= count <= MAX_VARIATIONS:
                 raise GeneratorInputError(f"count must be 1..{MAX_VARIATIONS}")
-            seed = int(gen.get("seed", -1) or -1)
+            seed = gen.get("seed")
+            seed = -1 if seed is None else seed          # 0 is a real seed, not "random"
             gen["seed"] = seed if seed >= 0 else random.randrange(0, 2**31 - count)
 
         try:

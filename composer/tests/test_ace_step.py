@@ -351,3 +351,36 @@ def test_cancel_waits_for_ace_to_finish_the_task(client, fake):
     fake.polls = 0                                    # the task finishes
     jobs.wait(job_id, 5)
     assert jobs.get(job_id).state == "cancelled"
+
+
+@pytest.mark.parametrize("params", [
+    {"prompt": "x", "bpm": "fast"},
+    {"prompt": "x", "seed": "lucky"},
+    {"prompt": "x", "inference_steps": "many"},
+    {"prompt": "x", "guidance_scale": [1]},
+    {"prompt": "x", "duration": "long"},
+])
+def test_bad_numbers_are_422(client, fake, params):
+    resp = client.post("/api/generate", json={"generator": "ace_step", "mode": "song", "params": params})
+    assert resp.status_code == 422, resp.text
+
+
+def test_seed_zero_is_a_fixed_seed(client, fake):
+    run_job(client, {"mode": "song", "params": {"prompt": "x", "seed": 0}})
+    assert fake.submissions[0]["seed"] == 0 and fake.submissions[0]["use_random_seed"] is False
+
+
+def test_transient_5xx_from_query_result_is_tolerated(client, fake):
+    real = fake.handler
+    calls = {"n": 0}
+
+    def flaky(request):
+        if request.url.path == "/query_result":
+            calls["n"] += 1
+            if calls["n"] in (1, 2):
+                return httpx.Response(503, json={"detail": "busy"})
+        return real(request)
+
+    fake.gen.transport = httpx.MockTransport(flaky)
+    job = run_job(client, {"mode": "song", "params": {"prompt": "x"}})
+    assert job["state"] == "done", job
