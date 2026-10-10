@@ -56,3 +56,35 @@ export function normalizeKey(s) {
 export function formatKey(canonical) {
   return String(canonical).split('+').map(p => DISPLAY[p] || p).join('+').replace(/\+\+$/, '++');
 }
+
+const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+
+/**
+ * What kind of text entry an element (duck-typed: tagName, type, isContentEditable) is:
+ * 'text' (typing, with the browser's own undo: text inputs, textarea, contenteditable),
+ * 'select' (a dropdown: keys pick options, no undo of its own), or null (anything else,
+ * where every shortcut works).
+ */
+export function textEntryKind(el) {
+  if (!el) return null;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return 'text';
+  if (el.tagName === 'SELECT') return 'select';
+  if (el.tagName !== 'INPUT') return null;
+  return NON_TEXT_INPUTS.has(String(el.type || 'text').toLowerCase()) ? null : 'text';
+}
+
+/** Shortcuts that work while a text field is focused (they have no meaning for typing). */
+export const TYPING_SHORTCUTS = Object.freeze(['Ctrl+S', 'Ctrl+K']);
+/** Document undo/redo: only from fields without an undo of their own (a select). */
+export const UNDO_SHORTCUTS = Object.freeze(['Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+Y']);
+
+/**
+ * Whether shortcut `key` (canonical) may run while an element of `kind` (textEntryKind)
+ * has focus. Outside text entry everything may; in a text field only TYPING_SHORTCUTS
+ * (native undo, copy/paste, Ctrl+A and Ctrl+B stay with the field); in a select also undo/redo.
+ */
+export function shortcutAllowedIn(kind, key) {
+  if (!kind) return true;
+  if (TYPING_SHORTCUTS.includes(key)) return true;
+  return kind === 'select' && UNDO_SHORTCUTS.includes(key);
+}

@@ -9,6 +9,7 @@
 import {
   SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX, dragWidth, keyboardWidth, clampSidebarWidth, parseSidebarPrefs,
 } from '../../model/sidebarlayout.js';
+import { textEntryKind } from '../../model/keys.js';
 
 const PREFS_KEY = 'composer_sidebar';
 
@@ -114,6 +115,7 @@ export function initSidebarLayout() {
   document.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key !== 'b' && e.key !== 'B')) return;
     if (document.querySelector('.dialog-overlay')) return;
+    if (textEntryKind(e.target)) return; // typing: Ctrl+B belongs to the field
     e.preventDefault();
     toggleSidebar();
   });

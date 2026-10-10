@@ -14,7 +14,7 @@ import {
   initContextMenu, showContextMenu, hideContextMenu, setItemText, setItemState, isContextMenuOpen, setShortcutResolver,
 } from './context-menu.js';
 import { registerActions, actionForEvent, shortcutHint, getAction, actionLabel } from './actions.js';
-import { formatKey } from './model/keys.js';
+import { formatKey, eventToKey, textEntryKind, shortcutAllowedIn } from './model/keys.js';
 import { openPalette } from './features/palette.js';
 import { toggleSidebar, isSidebarCollapsed, setSidebarCollapsed } from './features/library/sidebar-layout.js';
 import { initMinimap } from './minimap.js';
@@ -703,8 +703,9 @@ for (const [el, id] of [
 }
 
 document.addEventListener('keydown', (e) => {
-  // Skip while typing in text fields (checkboxes, sliders and buttons keep shortcuts working)
-  if (isTextEntry(e.target)) return;
+  // While typing only a whitelist works (Ctrl+S, Ctrl+K; undo/redo only from a select,
+  // text fields keep their own undo). Checkboxes, sliders and buttons keep every shortcut.
+  if (!shortcutAllowedIn(textEntryKind(e.target), eventToKey(e))) return;
   if (document.querySelector('.dialog-overlay')) return;
   if (isTrackColorPopoverOpen() || isContextMenuOpen()) return; // they handle their own keys
   const action = actionForEvent(e);
@@ -723,13 +724,6 @@ function splitAtPlayhead() {
   if (!splitClips(sel.map(c => c.id), player.getPlayhead()).length) {
     toast('The playhead is not over a selected clip', 'info', 2500);
   }
-}
-
-function isTextEntry(el) {
-  if (!el) return false;
-  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
-  if (el.tagName !== 'INPUT') return false;
-  return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color'].includes(el.type);
 }
 
 /** <kbd> tags for an action's shortcuts, straight from the registry (src/actions.js). */
