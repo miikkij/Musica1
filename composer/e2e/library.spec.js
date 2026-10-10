@@ -213,15 +213,17 @@ test('sidebar: drag to resize, double-click resets, Ctrl+B collapses; persisted;
   await expect(sidebar).toBeVisible();
   expect(await width(sidebar)).toBe(280);
   await expect.poll(canvasWidth).toBe(canvas0);
-  // The « button collapses too; Ctrl+B also works while typing in the prompt.
+  // The « button collapses too; Ctrl+B re-opens. While typing in the prompt Ctrl+B belongs
+  // to the text field and leaves the sidebar alone.
   await page.click('#btn-sidebar-collapse');
   await expect(sidebar).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('composer_sidebar')))).toEqual({ width: 280, collapsed: true });
   await page.keyboard.press('Control+b');
   await expect(sidebar).toBeVisible();
   await page.focus('#gen-prompt');
   await page.keyboard.press('Control+b');
-  await expect(sidebar).toBeHidden();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('composer_sidebar')))).toEqual({ width: 280, collapsed: true });
+  await expect(sidebar).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('composer_sidebar')))).toEqual({ width: 280, collapsed: false });
 });
 
 test('key badges: conventional spelling, tooltip, correction dialog posts the override (library and timeline)', async ({ page, pageErrors }) => {
