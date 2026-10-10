@@ -1,7 +1,8 @@
 /**
  * Section markers on the ruler: sanitising, section math and the Duplicate Section plan.
  *
- * A marker is { id, time, name, color }. Its section spans from its time until the next
+ * A marker is { id, time, name, color } plus, in memory, `extra` (unknown fields from the
+ * file, kept and saved back like tracks' and clips'). Its section spans from its time until the next
  * marker at a later time; the last section runs to the arrangement end (at least
  * `minLength`, so a marker after the last clip still has a usable section).
  * Pure module: no DOM, no audio.
@@ -14,6 +15,7 @@ export const MAX_MARKER_NAME = 40;
 
 const EPS = 1e-6;
 const HEX = /^#[0-9a-f]{6}$/i;
+const MARKER_KEYS = new Set(['id', 'time', 'name', 'color']);
 
 /** Sanitise untrusted marker data (project files, autosaves). Always returns a sorted array. */
 export function cleanMarkers(raw) {
@@ -28,7 +30,14 @@ export function cleanMarkers(raw) {
     seen.add(id);
     const name = typeof x.name === 'string' && x.name.trim() ? x.name.trim().slice(0, MAX_MARKER_NAME) : 'Marker';
     const color = typeof x.color === 'string' && HEX.test(x.color) ? x.color : MARKER_COLORS[i % MARKER_COLORS.length];
-    out.push({ id, time: Math.max(0, x.time), name, color });
+    const marker = { id, time: Math.max(0, x.time), name, color };
+    // Unknown fields survive (in memory as `extra`, like tracks and clips).
+    const extra = {};
+    for (const [k, v] of Object.entries(x)) {
+      if (!MARKER_KEYS.has(k)) extra[k] = v;
+    }
+    if (Object.keys(extra).length) marker.extra = extra;
+    out.push(marker);
   });
   return sortMarkers(out);
 }
@@ -103,7 +112,7 @@ export function planDuplicateSection(tracks, markers, id, arrangementEnd = 0, mi
   const sorted = sortMarkers(markers);
   const copyMarkers = sorted
     .filter(x => x.time >= start - EPS && x.time < end - EPS)
-    .map(x => ({ name: x.name, color: x.color, time: x.time + length }));
+    .map(x => ({ name: x.name, color: x.color, time: x.time + length, ...(x.extra ? { extra: structuredClone(x.extra) } : {}) }));
   const shiftMarkerIds = sorted.filter(x => x.time >= end - EPS).map(x => x.id);
   return { start, end, length, copyClipIds, shiftClipIds, copyMarkers, shiftMarkerIds };
 }

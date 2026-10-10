@@ -8,6 +8,23 @@ import {
 const m = (id, time, name = id, color = '#4dabf7') => ({ id, time, name, color });
 const clip = (id, startTime, duration = 2, loopCount = 1) => ({ id, startTime, duration, loopCount, offset: 0 });
 
+describe('cleanMarkers: unknown fields', () => {
+  it('keeps unknown fields in `extra` (only when there are any)', () => {
+    const [a, b] = cleanMarkers([
+      { id: 'a', time: 0, name: 'Intro', color: '#4dabf7', lyric: 'hey', cue: { midi: 36 } },
+      { id: 'b', time: 4, name: 'Verse', color: '#4dabf7' },
+    ]);
+    expect(a).toEqual({ id: 'a', time: 0, name: 'Intro', color: '#4dabf7', extra: { lyric: 'hey', cue: { midi: 36 } } });
+    expect(b).toEqual({ id: 'b', time: 4, name: 'Verse', color: '#4dabf7' });
+  });
+
+  it('copies extras into duplicated section markers', () => {
+    const markers = cleanMarkers([{ id: 'a', time: 0, name: 'Intro', color: '#4dabf7', lyric: 'hey' }, { id: 'b', time: 4, name: 'Verse', color: '#4dabf7' }]);
+    const plan = planDuplicateSection([], markers, 'a', 8);
+    expect(plan.copyMarkers).toEqual([{ name: 'Intro', color: '#4dabf7', time: 4, extra: { lyric: 'hey' } }]);
+  });
+});
+
 describe('cleanMarkers', () => {
   it('migrates absent or invalid input to an empty list', () => {
     expect(cleanMarkers(undefined)).toEqual([]);

@@ -279,6 +279,17 @@ describe('section markers', () => {
     expect(serializeProject(model, { history: true }).markers).toHaveLength(2);
   });
 
+  it('preserves unknown marker fields (like tracks and clips)', () => {
+    const json = {
+      version: 2, bpm: 120, tracks: [],
+      markers: [{ id: 'm1', time: 4, name: 'Drop', color: '#e94560', lyric: 'la la', cue: { midi: 36 } }],
+    };
+    const model = deserializeProject(json);
+    expect(model.markers[0].extra).toEqual({ lyric: 'la la', cue: { midi: 36 } });
+    expect(serializeProject(model).markers).toEqual(json.markers);
+    expect(serializeProject(model, { history: true }).markers).toEqual(json.markers);
+  });
+
   it('migrates absent markers to [] and omits an empty list when saving', () => {
     const model = deserializeProject({ version: 2, bpm: 120, tracks: [] });
     expect(model.markers).toEqual([]);

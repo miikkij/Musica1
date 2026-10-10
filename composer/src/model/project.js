@@ -234,7 +234,7 @@ export function serializeProject(state, { history = false } = {}) {
     // Section markers, sorted by time; omitted when there are none.
     ...(state.markers?.length ? {
       markers: [...state.markers].sort((a, b) => a.time - b.time)
-        .map(m => ({ id: m.id, time: m.time, name: m.name, color: m.color })),
+        .map(m => ({ ...(m.extra || {}), id: m.id, time: m.time, name: m.name, color: m.color })),
     } : {}),
     tracks,
   };
