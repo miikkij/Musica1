@@ -596,19 +596,23 @@ export function setTrackSolo(trackId, solo) {
   commit(solo ? 'Solo track' : 'Unsolo track');
 }
 
-/** Continuous control: consecutive calls coalesce into one undo entry. */
-export function setTrackVolume(trackId, volume) {
+/**
+ * Track volume / pan as one undo entry each. Pass a `coalesceKey` only for a burst of
+ * continuous input within one gesture (e.g. arrow keys on a slider); separate gestures
+ * and resets must not share a key, or they would merge into one undo step.
+ */
+export function setTrackVolume(trackId, volume, { label = 'Track volume', coalesceKey = null } = {}) {
   const t = findTrack(trackId);
   if (!t) return;
   t.volume = Math.max(0, Math.min(1, volume));
-  commit('Track volume', { coalesceKey: `vol:${trackId}` });
+  commit(label, { coalesceKey });
 }
 
-export function setTrackPan(trackId, pan) {
+export function setTrackPan(trackId, pan, { label = 'Track pan', coalesceKey = null } = {}) {
   const t = findTrack(trackId);
   if (!t) return;
   t.pan = Math.max(-1, Math.min(1, pan));
-  commit('Track pan', { coalesceKey: `pan:${trackId}` });
+  commit(label, { coalesceKey });
 }
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -631,9 +635,10 @@ export function setTrackHeight(trackId, height) {
   commit(next === undefined ? 'Reset track height' : 'Track height');
 }
 
-export function setMasterVolume(v) {
+/** Master volume; `coalesceKey` merges the input events of one slider gesture (see main.js). */
+export function setMasterVolume(v, { coalesceKey = null } = {}) {
   doc.masterVolume = Math.max(0, Math.min(1, v));
-  commit('Master volume', { coalesceKey: 'master' });
+  commit('Master volume', { coalesceKey });
 }
 
 export function setBpm(bpm) {

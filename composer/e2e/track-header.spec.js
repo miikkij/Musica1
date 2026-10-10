@@ -106,3 +106,52 @@ test('meters run while playing (track and master, loudness readout) and idle whe
   await expect.poll(async () => (await page.evaluate(() => window.__musica.getMeters())).active).toBe(false);
   await expect(page.locator('#master-lufs')).toHaveText('— LUFS');
 });
+
+test('separate pan/volume gestures are separate undo steps; double-click reset is its own', async ({ page, pageErrors }) => {
+  const { box, top } = await setup(page);
+  const size = async () => (await getHistory(page)).size;
+  const [px, py] = H.pan;
+  const panDrag = async (dy) => {
+    await page.mouse.move(box.x + px, top + py);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(box.x + px, top + py + (i * dy) / 4);
+    await page.mouse.up();
+  };
+  const before = await size();
+  await panDrag(-20);
+  const firstPan = (await getState(page)).tracks[0].pan;
+  await panDrag(-20); // right away: still a second gesture
+  expect(await size()).toBe(before + 2);
+  await page.keyboard.press('Control+z');
+  expect((await getState(page)).tracks[0].pan).toBeCloseTo(firstPan, 6);
+
+  // Volume click, then a double-click reset right after: undo goes back to the click's value.
+  const [vx, vy, vw] = H.volume;
+  await page.mouse.click(box.x + vx + vw / 2, top + vy);
+  await page.mouse.dblclick(box.x + vx + vw / 2, top + vy);
+  expect((await getState(page)).tracks[0].volume).toBe(1);
+  expect((await getHistory(page)).labels.slice(-1)).toEqual(['Reset track volume']);
+  await page.keyboard.press('Control+z');
+  expect((await getState(page)).tracks[0].volume).toBeCloseTo(0.5, 2);
+});
+
+test('master slider: two drags are two steps, an arrow-key burst is one', async ({ page, pageErrors }) => {
+  await setup(page);
+  const size = async () => (await getHistory(page)).size;
+  const slider = page.locator('#input-master-vol');
+  const sb = await slider.boundingBox();
+  const drag = async (fromF, toF) => {
+    await page.mouse.move(sb.x + sb.width * fromF, sb.y + sb.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(sb.x + sb.width * (fromF + ((toF - fromF) * i) / 4), sb.y + sb.height / 2);
+    await page.mouse.up();
+  };
+  const before = await size();
+  await drag(0.95, 0.7);
+  await drag(0.7, 0.4);
+  expect(await size()).toBe(before + 2);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  expect(await size()).toBe(before + 3);
+});

@@ -1794,9 +1794,9 @@ function onMouseUp(e) {
         commit(d.which === 'in' ? 'Fade in' : 'Fade out');
       }
     } else if (d.type === 'volume') {
-      commit('Track volume', { coalesceKey: `vol:${d.track.id}` });
+      commit('Track volume'); // one gesture = one undo step (never merged with the next)
     } else if (d.type === 'pan') {
-      if (d.moved) commit('Track pan', { coalesceKey: `pan:${d.track.id}` });
+      if (d.moved) commit('Track pan');
     } else if (d.type === 'height') {
       if (d.track.height === TRACK_HEIGHT && d.before === undefined) delete d.track.height;
       if (d.track.height !== d.before) commit('Track height');
@@ -1859,9 +1859,9 @@ function onDblClick(e) {
     if (control === 'resize') {
       setTrackHeight(track.id, null);
     } else if (control === 'pan') {
-      setTrackPan(track.id, 0);
+      setTrackPan(track.id, 0, { label: 'Reset track pan' });
     } else if (control === 'volume') {
-      setTrackVolume(track.id, 1);
+      setTrackVolume(track.id, 1, { label: 'Reset track volume' });
     } else if (control === 'name') {
       promptRenameTrack(track);
     }

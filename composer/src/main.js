@@ -177,9 +177,20 @@ document.getElementById('select-key-scale').addEventListener('change', (e) => {
 });
 
 // ── Master volume sync ────────────────────────────────────────────────────────
-document.getElementById('input-master-vol').addEventListener('input', (e) => {
+// The input events of one gesture coalesce into one undo step: every pointer press starts
+// a new gesture, so does the first key after a pointer gesture; further arrow keys within
+// the history's coalescing window stay one burst.
+let masterGesture = 0;
+let masterSource = null;
+const masterInput = document.getElementById('input-master-vol');
+masterInput.addEventListener('pointerdown', () => { masterGesture++; masterSource = 'pointer'; });
+masterInput.addEventListener('keydown', () => {
+  if (masterSource !== 'key') { masterGesture++; masterSource = 'key'; }
+});
+masterInput.addEventListener('input', (e) => {
   projectState.masterVolume = parseFloat(e.target.value);
-  setMasterVolume(projectState.masterVolume); // live: the mixer follows store changes
+  // live: the mixer follows store changes
+  setMasterVolume(projectState.masterVolume, { coalesceKey: `master:${masterGesture}` });
 });
 
 // ── Song length sync ─────────────────────────────────────────────────────────
