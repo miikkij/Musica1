@@ -12,7 +12,7 @@ import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
-import { envelopeEvents } from '../model/fades.js';
+import { envelopeEvents, seamEdges, declickOptions } from '../model/fades.js';
 import { scheduleEnvelope } from './envelope.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
   structureSignature as transportSignature } from '../model/transport.js';
@@ -114,6 +114,8 @@ function scheduleWindow(w) {
       else param.linearRampToValueAtTime(ev.value, ctxOf(ev.time));
     }
 
+    // Seamless seams (split halves, a loop continued by a copy) get no de-click ramp.
+    const seams = seamEdges(tr.clips);
     for (const clip of tr.clips) {
       if (clip.missing || clip.mute || !clip.buffer) continue;
       for (const pass of passesInWindow(clip, w.t0, w.t1, { fromStart: w.fromStart, limit: w.limit })) {
@@ -126,7 +128,7 @@ function scheduleWindow(w) {
         const src = audioCtx.createBufferSource();
         src.buffer = clip.buffer;
         const clipGain = audioCtx.createGain();
-        scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length), ctxOf, now);
+        scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length, declickOptions(seams, clip)), ctxOf, now);
         src.connect(clipGain);
         clipGain.connect(input);
         src.start(ctxOf(pass.time) + late, pass.bufferOffset + late, pass.length - late);

@@ -11,6 +11,7 @@
  * Pure functions, no DOM or audio. Functions return new field sets; callers assign them.
  */
 import { clipLength, clipEnd } from './loop.js';
+import { splitFadeFields } from './fades.js';
 
 /** Shortest clip a left-edge trim can leave (seconds). */
 export const MIN_TRIM_LENGTH = 0.05;
@@ -91,11 +92,14 @@ export function canSplitAt(clip, t, minLength = MIN_SPLIT_LENGTH) {
  * Split a clip at timeline time `t`. Returns the fields of the left and right halves
  * (placement + fades), or null when `t` isn't inside the clip. Played one after the other,
  * the halves map every sample to the same source position as the original
- * (sourcePositionAt). The left half keeps the fade-in, the right half the fade-out; the
- * new inner edges get no explicit fade (playback and export add a de-click ramp).
+ * (sourcePositionAt). Fades are split as curves (model/fades.js splitFadeFields): a cut
+ * inside a fade leaves the first part of the curve on the left half and the rest on the
+ * right (partial-fade progress fields), and the halves meet at a seamless seam (no
+ * de-click), so the split is transparent. `declickIn` / `declickOut` are the clip's own
+ * seams (seamEdges) so a scaled envelope is split as heard.
  * @returns {{left: object, right: object} | null}
  */
-export function splitClipFields(clip, t, { minLength = MIN_SPLIT_LENGTH } = {}) {
+export function splitClipFields(clip, t, { minLength = MIN_SPLIT_LENGTH, declickIn = true, declickOut = true } = {}) {
   if (!canSplitAt(clip, t, minLength)) return null;
   const start = clip.startTime;
   const end = clipEnd(clip);
@@ -114,9 +118,6 @@ export function splitClipFields(clip, t, { minLength = MIN_SPLIT_LENGTH } = {}) 
     left = normalizePlacement({ startTime: start, offset, duration: dur, loopCount: d / dur, phase });
     right = normalizePlacement({ startTime: t, offset, duration: dur, loopCount: (end - t) / dur, phase: phase + d });
   }
-  left.fadeIn = Math.min(clip.fadeIn || 0, d);
-  left.fadeOut = 0;
-  right.fadeIn = 0;
-  right.fadeOut = Math.min(clip.fadeOut || 0, end - t);
-  return { left, right };
+  const fades = splitFadeFields(clip, d, { declickIn, declickOut });
+  return { left: { ...left, ...fades.left }, right: { ...right, ...fades.right } };
 }

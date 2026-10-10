@@ -10,7 +10,7 @@ import {
 } from './model/timebase.js';
 import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
 import { trimStartFields } from './model/clipedit.js';
-import { effectiveFades, fadeGainAt } from './model/fades.js';
+import { clipEnvelope, fadeGainAt, plainFadeProgress } from './model/fades.js';
 import { planGroupMove, clipsInRect } from './model/selection.js';
 import { copyClips, pastePlan } from './model/clipboard.js';
 import { displayName } from './model/clipname.js';
@@ -405,8 +405,7 @@ function clipTopY(index) {
 
 /** Fade handle positions (x) of a clip: at the explicit fade lengths from each end. */
 function fadeHandleXs(clip) {
-  const len = clipEnd(clip) - clip.startTime;
-  const { fadeIn, fadeOut } = effectiveFades(clip.fadeIn, clip.fadeOut, len, 0);
+  const { fadeIn, fadeOut } = clipEnvelope(clip, 0);
   return { in: timeToX(clip.startTime + fadeIn), out: timeToX(clipEnd(clip) - fadeOut) };
 }
 
@@ -1097,7 +1096,8 @@ function drawClip(clip, track, trackY) {
  */
 function drawFades(clip, x1, x2, y, h, isSelected) {
   const len = clipEnd(clip) - clip.startTime;
-  const env = { ...effectiveFades(clip.fadeIn, clip.fadeOut, len, 0), length: len };
+  // Explicit fades only (no de-click), including partial fades left by a split.
+  const env = clipEnvelope(clip, 0);
   const drawCurve = (fromT, toT) => {
     const xa = timeToX(clip.startTime + fromT);
     const xb = timeToX(clip.startTime + toT);
@@ -1124,8 +1124,8 @@ function drawFades(clip, x1, x2, y, h, isSelected) {
   ctx.beginPath();
   ctx.rect(x1, y, x2 - x1, h);
   ctx.clip();
-  if (env.fadeIn > 0) drawCurve(0, env.fadeIn);
-  if (env.fadeOut > 0) drawCurve(len - env.fadeOut, len);
+  if (env.fadeIn > 0) drawCurve(0, env.inEnd);
+  if (env.fadeOut > 0) drawCurve(env.outStart, len);
   ctx.restore();
 
   const dragging = dragState?.type === 'fade' && dragState.clip === clip;
@@ -1530,6 +1530,7 @@ function onMouseDown(e) {
       if (!selection.has(fade.clip.id)) selectOnly(fade.clip);
       dragState = {
         type: 'fade', clip: fade.clip, which: fade.which, before: { in: fade.clip.fadeIn || 0, out: fade.clip.fadeOut || 0 },
+        progress: { fadeInFrom: fade.clip.fadeInFrom, fadeInTo: fade.clip.fadeInTo, fadeOutFrom: fade.clip.fadeOutFrom, fadeOutTo: fade.clip.fadeOutTo },
       };
     } else if (clip) {
       const wasSelected = selection.has(clip.id);
@@ -1628,6 +1629,9 @@ function onDragMove(e) {
       } else {
         c.fadeOut = Math.max(0, Math.min(len - (c.fadeIn || 0), (timeToX(clipEnd(c)) - pos.x) / pixelsPerSecond));
       }
+      // A dragged fade becomes a plain fade (a partial fade from a split loses its progress).
+      const changed = dragState.which === 'in' ? c.fadeIn !== dragState.before.in : c.fadeOut !== dragState.before.out;
+      Object.assign(c, dragState.progress, changed ? plainFadeProgress(dragState.which) : {});
       touch();
     } else if (dragState.type === 'trimStart') {
       // The start follows the pointer (snapped, Alt: free); the end and the audio stay put.

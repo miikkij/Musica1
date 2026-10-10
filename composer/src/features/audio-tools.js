@@ -14,6 +14,7 @@ import { setClipDecorator, requestDraw, getSelectedClip, getRenderVersion, hitTe
 import { setClipRowDecorator, refreshClipLibrary } from '../sidebar.js';
 import { doc, commit, subscribe, findClip, trackOfClip, createTrack } from '../store.js';
 import { newId } from '../model/ids.js';
+import { fadeProgressFields } from '../model/fades.js';
 import { loadAudioBuffer } from '../audio/buffers.js';
 import { toast, dialogSelect } from '../toast.js';
 import {
@@ -366,6 +367,7 @@ async function placeStems(clipId, result) {
       phase: src.phase || 0,
       fadeIn: src.fadeIn || 0,
       fadeOut: src.fadeOut || 0,
+      ...fadeProgressFields(src),
       meta: {
         ...(bpm ? { bpm } : {}),
         ...(key && stem.name !== 'drums' ? { key, keyConfidence } : {}),

@@ -811,7 +811,7 @@ function showHelp() {
     <h4>Tips</h4>
     <p>Drag clips from the Clip Library onto existing tracks or below all tracks to create a new one.</p>
     <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill. The left edge trims the start, even on looped clips.</p>
-    <p>Every clip gets a tiny automatic fade (5 ms) at its edges so cuts don't click; export renders the same fades.</p>
+    <p>Every clip gets a tiny automatic fade (5 ms) at its edges so cuts don't click, except where the halves of a split clip meet (a split is seamless, even inside a fade); export renders the same fades.</p>
     <p>Snap (toolbar) aligns moves, trims, splits, loop edges, markers and pastes to bars or note values (1/2 to 1/16), or Off. Hold <kbd>Alt</kbd> while dragging to place freely.</p>
     <p>The dot next to the project name means there are changes since the last Save, Load or New. Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
   `);

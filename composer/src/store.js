@@ -17,7 +17,7 @@ import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
 import { clipEnd, contentEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
 import { splitClipFields } from './model/clipedit.js';
-import { AI_SEAM_FADE } from './model/fades.js';
+import { AI_SEAM_FADE, seamEdges, declickOptions, plainFadeProgress } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
 import {
   planDuplicateSection, duplicateSectionAutomation, shiftLoopRegion, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME,
@@ -502,7 +502,7 @@ export function splitClips(clipIds, t) {
   for (const id of clipIds) {
     const track = trackOfClip(id);
     const clip = track?.clips.find(c => c.id === id);
-    const parts = clip ? splitClipFields(clip, t) : null;
+    const parts = clip ? splitClipFields(clip, t, declickOptions(seamEdges(track.clips), clip)) : null;
     if (!parts) continue;
     const right = {
       ...clip, ...parts.right, id: newId(), meta: structuredClone(clip.meta || {}), extra: structuredClone(clip.extra || {}),
@@ -537,8 +537,9 @@ export function setClipMute(clipId, mute) {
 export function setClipFades(clipId, { fadeIn, fadeOut }, label = 'Clip fade') {
   const clip = findClip(clipId);
   if (!clip) return;
-  if (fadeIn !== undefined) clip.fadeIn = Math.max(0, fadeIn);
-  if (fadeOut !== undefined) clip.fadeOut = Math.max(0, fadeOut);
+  // A new fade length is a plain fade again (drops partial progress from a split).
+  if (fadeIn !== undefined) Object.assign(clip, { fadeIn: Math.max(0, fadeIn) }, plainFadeProgress('in'));
+  if (fadeOut !== undefined) Object.assign(clip, { fadeOut: Math.max(0, fadeOut) }, plainFadeProgress('out'));
   commit(label);
 }
 

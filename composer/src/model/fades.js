@@ -1,20 +1,32 @@
 /**
  * Clip fades: an equal-power gain envelope over a clip's whole span (across loop passes).
  *
- *   gain(τ) = sin(π/2 · τ/fadeIn) · sin(π/2 · (length − τ)/fadeOut)   (each factor 1 outside its fade)
+ *   gain(τ) = P(xIn(τ)) · P(xOut(τ)) · declick ramps,   P(x) = sin(π/2 · clamp(x, 0, 1))
+ *   xIn(τ)  = fadeInFrom + (fadeInTo − fadeInFrom) · τ / fadeIn          (fade-in progress)
+ *   xOut(τ) = fadeOutTo + (fadeOutFrom − fadeOutTo) · (length − τ) / fadeOut   (fade-out progress)
  *
- * τ is seconds since the clip start, `length` the clip's timeline length. Every clip edge
- * also gets an automatic de-click ramp (DECLICK, 5 ms) unless its explicit fade is longer,
- * and fades that would overlap are scaled down to meet. services/audio.py renders the
- * identical curve on export (contract 2); test/fixtures/fade-curve.json pins the values
- * for both test suites. Pure module: no DOM, no audio.
+ * τ is seconds since the clip start, `length` the clip's timeline length. With the default
+ * progress (fadeInFrom 0, fadeInTo 1, fadeOutFrom 1, fadeOutTo 0) this is the plain
+ * sin(π/2·τ/fadeIn) · sin(π/2·(length−τ)/fadeOut). The optional progress fields describe a
+ * partial fade, i.e. part of a longer curve (what splitting inside a fade leaves on each
+ * half); progress continues linearly past the fade's own span until it reaches 1.
+ *
+ * De-click (DECLICK, 5 ms): an edge whose fade starts from silence gets at least the
+ * de-click length (max); an edge that starts or ends mid-curve gets an extra 5 ms ramp
+ * multiplied in; an edge that is a seamless seam (seamEdges: the neighbouring clip continues
+ * the same audio) gets none. Plain fades that would overlap are scaled down to meet.
+ * services/audio.py renders the identical curve on export (contract 2);
+ * test/fixtures/fade-curve.json pins the values for both test suites. Pure module.
  */
-import { clipLength } from './loop.js';
+import { clipLength, clipEnd } from './loop.js';
 
 /** Automatic fade at every clip start and end (seconds). */
 export const DECLICK = 0.005;
 /** Fades given to clips placed by timeline AI actions, so regenerated seams are soft. */
 export const AI_SEAM_FADE = 0.01;
+/** Time/source tolerance for seams (seconds). */
+export const SEAM_EPS = 1e-6;
+const PEPS = 1e-9;
 
 /** Equal-power fade-in shape for progress x in 0..1 (the fade-out is its mirror). */
 export function equalPower(x) {
@@ -23,7 +35,8 @@ export function equalPower(x) {
 
 /**
  * Fade lengths actually applied to a clip `length` seconds long: at least `declick`,
- * scaled down proportionally when fade-in + fade-out would exceed the clip.
+ * scaled down proportionally when fade-in + fade-out would exceed the clip. (Plain fades
+ * only; clipEnvelope handles partial fades and seams.)
  */
 export function effectiveFades(fadeIn, fadeOut, length, declick = DECLICK) {
   let fi = Math.max(fadeIn > 0 ? fadeIn : 0, declick);
@@ -37,69 +50,327 @@ export function effectiveFades(fadeIn, fadeOut, length, declick = DECLICK) {
   return { fadeIn: fi, fadeOut: fo };
 }
 
-/** Envelope value at clip time τ for effective fades (see effectiveFades). */
-export function fadeGainAt(tau, { fadeIn, fadeOut, length }) {
+/** The partial-fade progress fields and their defaults (contract 2). */
+export const FADE_PROGRESS_DEFAULTS = Object.freeze({ fadeInFrom: 0, fadeInTo: 1, fadeOutFrom: 1, fadeOutTo: 0 });
+export const FADE_PROGRESS_KEYS = Object.keys(FADE_PROGRESS_DEFAULTS);
+
+/**
+ * Sanitised fade progress of a clip: values in 0..1, and a fade's progress must rise
+ * (fadeInTo > fadeInFrom, fadeOutFrom > fadeOutTo), else both fall back to the defaults.
+ * Progress without a fade is meaningless and also falls back.
+ */
+export function fadeProgress(clip) {
+  const p = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : d);
+  let inFrom = p(clip.fadeInFrom, 0);
+  let inTo = p(clip.fadeInTo, 1);
+  let outFrom = p(clip.fadeOutFrom, 1);
+  let outTo = p(clip.fadeOutTo, 0);
+  if (!(clip.fadeIn > 0) || !(inTo > inFrom + PEPS)) { inFrom = 0; inTo = 1; }
+  if (!(clip.fadeOut > 0) || !(outFrom > outTo + PEPS)) { outFrom = 1; outTo = 0; }
+  return { inFrom, inTo, outFrom, outTo };
+}
+
+/**
+ * The non-default fade progress fields of a clip (for saving, copying, sources sent to the
+ * server): {} for plain fades.
+ */
+export function fadeProgressFields(clip) {
+  const { inFrom, inTo, outFrom, outTo } = fadeProgress(clip);
+  const out = {};
+  if (inFrom > PEPS) out.fadeInFrom = inFrom;
+  if (inTo < 1 - PEPS) out.fadeInTo = inTo;
+  if (outFrom < 1 - PEPS) out.fadeOutFrom = outFrom;
+  if (outTo > PEPS) out.fadeOutTo = outTo;
+  return out;
+}
+
+/** Field values that reset one side's progress to a plain fade (assign onto a clip). */
+export function plainFadeProgress(which) {
+  return which === 'in' ? { fadeInFrom: undefined, fadeInTo: undefined } : { fadeOutFrom: undefined, fadeOutTo: undefined };
+}
+
+/**
+ * The effective envelope of a clip for fadeGainAt: fade spans after de-click and overlap
+ * scaling, the progress fields, extra de-click ramps (dcIn/dcOut) for mid-curve edges, and
+ * where the gain stops/starts varying (inEnd, outStart; clip seconds).
+ * `declickIn` / `declickOut` false = that edge is a seamless seam (no de-click).
+ */
+export function clipEnvelope(clip, declick = DECLICK, { declickIn = true, declickOut = true } = {}) {
+  const length = clipLength(clip);
+  const { inFrom, inTo, outFrom, outTo } = fadeProgress(clip);
+  let fi = clip.fadeIn > 0 ? clip.fadeIn : 0;
+  let fo = clip.fadeOut > 0 ? clip.fadeOut : 0;
+  const env = { fadeIn: 0, fadeOut: 0, length, inFrom, inTo, outFrom, outTo, dcIn: 0, dcOut: 0, inEnd: 0, outStart: length > 0 ? length : 0, scaled: false };
+  if (!(length > 0)) return env;
+  // Does an explicit fade still vary at the opposite edge (a fade longer than the clip, or
+  // a partial fade cut at that edge)? Then that edge is mid-curve, not silent.
+  const inCoversEnd = fi > 0 && inFrom + ((inTo - inFrom) * length) / fi < 1 - PEPS;
+  const outCoversStart = fo > 0 && outTo + ((outFrom - outTo) * length) / fo < 1 - PEPS;
+  const midStart = (fi > 0 && inFrom > PEPS) || outCoversStart;
+  const midEnd = (fo > 0 && outTo > PEPS) || inCoversEnd;
+  let dcIn = 0;
+  let dcOut = 0;
+  if (declickIn) {
+    if (fi > 0 && inFrom <= PEPS) fi = Math.max(fi, declick); // a fade from silence: at least the de-click
+    else if (midStart) dcIn = declick;                        // starts mid-curve: extra ramp
+    else fi = declick;                                        // no fade: the de-click ramp
+  }
+  if (declickOut) {
+    if (fo > 0 && outTo <= PEPS) fo = Math.max(fo, declick);
+    else if (midEnd) dcOut = declick;
+    else fo = declick;
+  }
+  let scaled = false;
+  if (!midStart && !midEnd && fi + fo > length) {
+    const k = length / (fi + fo);
+    fi *= k;
+    fo *= k;
+    scaled = true;
+  }
+  const kIn = fi > 0 ? (inTo - inFrom) / fi : 0;
+  const kOut = fo > 0 ? (outFrom - outTo) / fo : 0;
+  const inVar = fi > 0 ? Math.min(length, (1 - inFrom) / kIn) : 0;
+  const outVar = fo > 0 ? Math.min(length, (1 - outTo) / kOut) : 0;
+  return {
+    ...env, fadeIn: fi, fadeOut: fo, dcIn, dcOut, scaled,
+    inEnd: Math.min(length, Math.max(inVar, dcIn)),
+    outStart: Math.max(0, length - Math.max(outVar, dcOut)),
+  };
+}
+
+/** Envelope value at clip time τ for an effective envelope (clipEnvelope, or {fadeIn, fadeOut, length}). */
+export function fadeGainAt(tau, env) {
+  const { fadeIn, fadeOut, length } = env;
+  const inFrom = env.inFrom ?? 0;
+  const inTo = env.inTo ?? 1;
+  const outFrom = env.outFrom ?? 1;
+  const outTo = env.outTo ?? 0;
   let g = 1;
-  if (fadeIn > 0 && tau < fadeIn) g *= equalPower(tau / fadeIn);
-  if (fadeOut > 0 && tau > length - fadeOut) g *= equalPower((length - tau) / fadeOut);
+  if (fadeIn > 0) {
+    const x = inFrom + ((inTo - inFrom) * tau) / fadeIn;
+    if (x < 1) g *= equalPower(x);
+  }
+  if (fadeOut > 0) {
+    const x = outTo + ((outFrom - outTo) * (length - tau)) / fadeOut;
+    if (x < 1) g *= equalPower(x);
+  }
+  if (env.dcIn > 0 && tau < env.dcIn) g *= equalPower(tau / env.dcIn);
+  if (env.dcOut > 0 && length - tau < env.dcOut) g *= equalPower((length - tau) / env.dcOut);
   return g;
 }
 
-/** The effective envelope of a clip: {fadeIn, fadeOut, length} for fadeGainAt. */
-export function clipEnvelope(clip, declick = DECLICK) {
-  const length = clipLength(clip);
-  return { ...effectiveFades(clip.fadeIn, clip.fadeOut, length, declick), length };
+// ── Seams ────────────────────────────────────────────────────────────────────
+
+const modPos = (a, n) => ((a % n) + n) % n;
+
+/**
+ * Whether `right` seamlessly continues `left` on the same track: both audible, same file,
+ * contiguous in time (right starts where left ends), and contiguous in the source, either
+ * in the file (right's first sample follows left's last one) or in the loop (same segment,
+ * right's phase continues left's). Such a seam gets no de-click ramp, so a split is
+ * transparent. services/audio.py `is_seamless` applies the same rule on export.
+ */
+export function isSeamless(left, right) {
+  if (!left || !right || left === right) return false;
+  if (left.filename !== right.filename) return false;
+  if (left.mute || right.mute || left.missing || right.missing) return false;
+  const dl = left.duration;
+  const dr = right.duration;
+  if (!(dl > 0) || !(dr > 0) || !(left.loopCount > 0) || !(right.loopCount > 0)) return false;
+  if (Math.abs(clipEnd(left) - right.startTime) > SEAM_EPS) return false;
+  const offL = left.offset || 0;
+  const offR = right.offset || 0;
+  let q = modPos((left.phase || 0) + clipLength(left), dl);
+  if (dl - q <= SEAM_EPS) q = 0;
+  const next = offL + (q <= SEAM_EPS ? dl : q); // source position after left's last sample
+  const startR = offR + modPos(right.phase || 0, dr);
+  const near = (x, y) => Math.abs(x - y) <= SEAM_EPS;
+  // File continuity: right's first sample follows left's last one.
+  if (near(next, startR)) return true;
+  // Loop continuity: left ends at its segment end and right starts at its segment start.
+  if (q <= SEAM_EPS && near(offL, startR)) return true;
+  // ... or left reaches the end of right's loop segment and right continues from the wrap.
+  if (next >= offR - SEAM_EPS && next <= offR + dr + SEAM_EPS) {
+    let w = modPos(next - offR, dr);
+    if (dr - w <= SEAM_EPS) w = 0;
+    if (near(offR + w, startR)) return true;
+  }
+  return false;
 }
 
-/** Points per scheduled curve: linear interpolation between them stays within ~2e-5 of the sine. */
-function curvePoints(duration) {
-  return Math.max(128, Math.min(4096, Math.ceil(duration * 2000)));
+/**
+ * Seamless edges of a track's clips: Map(clip id -> {in, out}), true where the edge is a
+ * seamless seam (see isSeamless). Clips not in the map have none.
+ */
+export function seamEdges(clips) {
+  const out = new Map();
+  const list = (clips || []).filter((c) => c && c.duration > 0 && c.loopCount > 0);
+  if (list.length < 2) return out;
+  const byStart = [...list].sort((a, b) => a.startTime - b.startTime);
+  const starts = byStart.map((c) => c.startTime);
+  for (const left of list) {
+    const end = clipEnd(left);
+    // First clip starting at or after end − eps (binary search).
+    let lo = 0;
+    let hi = starts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] < end - SEAM_EPS) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < byStart.length && starts[i] <= end + SEAM_EPS; i++) {
+      const right = byStart[i];
+      if (!isSeamless(left, right)) continue;
+      out.set(left.id, { in: out.get(left.id)?.in || false, out: true });
+      out.set(right.id, { in: true, out: out.get(right.id)?.out || false });
+    }
+  }
+  return out;
+}
+
+/** clipEnvelope options for a clip from seamEdges(): seamless edges get no de-click. */
+export function declickOptions(seams, clip) {
+  const s = seams && seams.get(clip.id);
+  return { declickIn: !(s && s.in), declickOut: !(s && s.out) };
+}
+
+// ── Split ────────────────────────────────────────────────────────────────────
+
+/** Progress line of a clip's fades: in = {x0, k} (x at τ=0, per second), out = {y0, k} (x at the end, per second before it). */
+function fadeLines(clip, opts) {
+  const env = clipEnvelope(clip, DECLICK, opts);
+  let fi = clip.fadeIn > 0 ? clip.fadeIn : 0;
+  let fo = clip.fadeOut > 0 ? clip.fadeOut : 0;
+  let { inFrom, inTo, outFrom, outTo } = fadeProgress(clip);
+  if (env.scaled) {
+    // Plain fades scaled to meet: split the curve that is actually heard.
+    if (fi > 0) fi = env.fadeIn;
+    if (fo > 0) fo = env.fadeOut;
+  }
+  return {
+    inLine: fi > 0 ? { x0: inFrom, k: (inTo - inFrom) / fi } : null,
+    outLine: fo > 0 ? { y0: outTo, k: (outFrom - outTo) / fo } : null,
+  };
+}
+
+/** Fade-in fields of a clip `len` seconds long whose fade-in progress line is `line`. */
+function inFields(line, len) {
+  const none = { fadeIn: 0, fadeInFrom: undefined, fadeInTo: undefined };
+  if (!line || !(line.k > 0) || line.x0 >= 1 - PEPS) return none;
+  const end = (1 - line.x0) / line.k;
+  const span = Math.min(end, len);
+  const to = span >= end ? 1 : line.x0 + line.k * span;
+  return {
+    fadeIn: span,
+    fadeInFrom: line.x0 > PEPS ? line.x0 : undefined,
+    fadeInTo: to < 1 - PEPS ? to : undefined,
+  };
+}
+
+/** Fade-out fields of a clip `len` seconds long whose fade-out progress line is `line`. */
+function outFields(line, len) {
+  const none = { fadeOut: 0, fadeOutFrom: undefined, fadeOutTo: undefined };
+  if (!line || !(line.k > 0) || line.y0 >= 1 - PEPS) return none;
+  const end = (1 - line.y0) / line.k;
+  const span = Math.min(end, len);
+  const from = span >= end ? 1 : line.y0 + line.k * span;
+  return {
+    fadeOut: span,
+    fadeOutFrom: from < 1 - PEPS ? from : undefined,
+    fadeOutTo: line.y0 > PEPS ? line.y0 : undefined,
+  };
+}
+
+/**
+ * Fade fields of the two halves when a clip is split `d` seconds after its start: the left
+ * half keeps the first part of each fade curve and the right half continues it, so the
+ * halves (with the seamless seam between them) reproduce the unsplit envelope. `opts` are
+ * the clip's clipEnvelope options (its own seams). Default progress comes back as undefined.
+ */
+export function splitFadeFields(clip, d, opts = {}) {
+  const len = clipLength(clip);
+  const { inLine, outLine } = fadeLines(clip, opts);
+  const shiftIn = inLine && { x0: inLine.x0 + inLine.k * d, k: inLine.k };
+  const shiftOut = outLine && { y0: outLine.y0 + outLine.k * (len - d), k: outLine.k };
+  return {
+    left: { ...inFields(inLine, d), ...outFields(shiftOut, d) },
+    right: { ...inFields(shiftIn, len - d), ...outFields(outLine, len - d) },
+  };
+}
+
+/** Points per curve so linear interpolation stays within ~2e-5 of the sine: 128 per `timescale`. */
+function curvePoints(duration, timescale) {
+  return Math.max(128, Math.min(8192, Math.ceil((duration * 128) / Math.max(timescale, 1e-6))));
+}
+
+/**
+ * Pieces of a clip's span (clip seconds) where the gain varies, each with the shortest
+ * timescale of what varies in it: [{s, e, ts, dc}] sorted; the gain is constant between.
+ * Adjacent pieces without a de-click ramp merge (fade-in meeting fade-out = one curve).
+ */
+function varyingPieces(env) {
+  const L = env.length;
+  const comps = [];
+  if (env.dcIn > 0) comps.push({ s: 0, e: env.dcIn, ts: env.dcIn, dc: true });
+  if (env.fadeIn > 0) {
+    const k = (env.inTo - env.inFrom) / env.fadeIn;
+    comps.push({ s: 0, e: Math.min(L, (1 - env.inFrom) / k), ts: 1 / k, dc: false });
+  }
+  if (env.fadeOut > 0) {
+    const k = (env.outFrom - env.outTo) / env.fadeOut;
+    comps.push({ s: Math.max(0, L - (1 - env.outTo) / k), e: L, ts: 1 / k, dc: false });
+  }
+  if (env.dcOut > 0) comps.push({ s: L - env.dcOut, e: L, ts: env.dcOut, dc: true });
+  const cuts = [...new Set([0, L, ...comps.flatMap((c) => [c.s, c.e])])]
+    .filter((x) => x >= 0 && x <= L).sort((a, b) => a - b);
+  const pieces = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const s = cuts[i];
+    const e = cuts[i + 1];
+    if (e - s <= 1e-9) continue;
+    const active = comps.filter((c) => c.s < e - 1e-12 && c.e > s + 1e-12);
+    if (!active.length) continue;
+    const piece = { s, e, ts: Math.min(...active.map((c) => c.ts)), dc: active.some((c) => c.dc) };
+    const last = pieces[pieces.length - 1];
+    if (last && !last.dc && !piece.dc && Math.abs(last.e - s) <= 1e-12) {
+      last.e = e;
+      last.ts = Math.min(last.ts, piece.ts);
+    } else {
+      pieces.push(piece);
+    }
+  }
+  return pieces;
 }
 
 /**
  * Gain automation for the part [a, b) of a clip that one playback pass covers, in timeline
  * seconds: [{type:'set', time, value}] and [{type:'curve', time, duration, values}] for
- * AudioParam.setValueAtTime / setValueCurveAtTime. Curves never overlap; between them the
- * gain holds (1 in the middle of the clip).
+ * AudioParam.setValueAtTime / setValueCurveAtTime. Curves are in time order and never
+ * overlap (envelopeParamOps keeps them apart in AudioContext time); between them the gain
+ * holds. `declickIn` / `declickOut` false = seamless seam (see seamEdges).
  */
-export function envelopeEvents(clip, a, b, { declick = DECLICK } = {}) {
-  const env = clipEnvelope(clip, declick);
+export function envelopeEvents(clip, a, b, { declick = DECLICK, declickIn = true, declickOut = true } = {}) {
+  const env = clipEnvelope(clip, declick, { declickIn, declickOut });
   const S = clip.startTime;
-  const E = S + env.length;
   const at = (t) => fadeGainAt(t - S, env);
   const events = [];
-  const curve = (s, e) => {
-    const n = curvePoints(e - s);
+  const minSpan = 1e-6;
+  let cursor = a; // events describe [a, cursor)
+  for (const p of varyingPieces(env)) {
+    const s = Math.max(a, S + p.s);
+    const e = Math.min(b, S + p.e);
+    if (e - s <= minSpan) continue;
+    if (s > cursor + minSpan) events.push({ type: 'set', time: cursor, value: at(cursor) }); // hold until it
+    const n = curvePoints(e - s, p.ts);
     const values = new Float32Array(n);
     for (let i = 0; i < n; i++) values[i] = at(s + ((e - s) * i) / (n - 1));
-    return { type: 'curve', time: s, duration: e - s, values };
-  };
-  const minSpan = 1e-6;
-  let cursor = a;
-  const inStart = Math.max(a, S);
-  const inEnd = Math.min(b, S + env.fadeIn);
-  if (inEnd - inStart > minSpan) {
-    if (inStart > a) events.push({ type: 'set', time: a, value: at(a) });
-    events.push(curve(inStart, inEnd));
-    cursor = inEnd;
-  } else {
-    events.push({ type: 'set', time: a, value: at(a) });
+    events.push({ type: 'curve', time: s, duration: e - s, values });
+    cursor = e;
   }
-  const outStart = Math.max(a, E - env.fadeOut, cursor);
-  const outEnd = Math.min(b, E);
-  if (outEnd - outStart > minSpan) {
-    const last = events[events.length - 1];
-    if (last.type === 'curve' && outStart <= cursor + minSpan) {
-      // The fade-out starts where the fade-in ends: one curve over both, so the two can
-      // never overlap by a rounding error (setValueCurveAtTime throws on any overlap).
-      events[events.length - 1] = curve(last.time, outEnd);
-    } else {
-      if (outStart > cursor + minSpan) events.push({ type: 'set', time: outStart, value: at(outStart) });
-      events.push(curve(outStart, outEnd));
-    }
-  }
+  if (!events.length) events.push({ type: 'set', time: a, value: at(a) });
   return events;
 }
+
 
 /** Linear interpolation inside a curve event's values at progress x in 0..1. */
 function curveValueAt(values, x) {

@@ -174,11 +174,33 @@ describe('splitClipFields', () => {
   });
 
   it('keeps the fade-in on the left half and the fade-out on the right', () => {
-    const { left, right } = splitClipFields(clip({ fadeIn: 0.5, fadeOut: 3 }), 3.5);
-    expect(left.fadeIn).toBe(0.5);
+    const { left, right } = splitClipFields(clip({ fadeIn: 0.5, fadeOut: 1 }), 3.5);
+    expect(left.fadeIn).toBeCloseTo(0.5, 12);
     expect(left.fadeOut).toBe(0);
     expect(right.fadeIn).toBe(0);
-    expect(right.fadeOut).toBeCloseTo(2.5); // clamped to the right half
+    expect(right.fadeOut).toBeCloseTo(1, 12);
+    expect([left.fadeInFrom, left.fadeInTo, right.fadeOutFrom, right.fadeOutTo]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('splits a fade it cuts into two parts of the same curve', () => {
+    // Fade-out over the last 3 s (clip time 1..4), split 1.5 s in: 0.5 s of it on the left.
+    const { left, right } = splitClipFields(clip({ fadeIn: 0.5, fadeOut: 3 }), 3.5);
+    expect(left.fadeOut).toBeCloseTo(0.5, 12);
+    expect(left.fadeOutFrom).toBeUndefined();          // starts at full level
+    expect(left.fadeOutTo).toBeCloseTo(2.5 / 3, 12);   // ends where the curve is at the cut
+    expect(right.fadeOut).toBeCloseTo(2.5, 12);
+    expect(right.fadeOutFrom).toBeCloseTo(2.5 / 3, 12);
+    expect(right.fadeOutTo).toBeUndefined();
+  });
+
+  it('produces the halves the export parity test renders (tests/test_editing_export.py)', () => {
+    const orig = { startTime: 0, offset: 0, duration: 4, loopCount: 1, fadeIn: 2, fadeOut: 2 };
+    const a = splitClipFields(orig, 1);
+    expect(a.left).toMatchObject({ duration: 1, fadeIn: 1, fadeInTo: 0.5, fadeOut: 0 });
+    expect(a.right).toMatchObject({ startTime: 1, offset: 1, duration: 3, fadeIn: 1, fadeInFrom: 0.5, fadeOut: 2 });
+    const b = splitClipFields(orig, 2.5);
+    expect(b.left).toMatchObject({ duration: 2.5, fadeIn: 2, fadeOut: 0.5, fadeOutTo: 0.75 });
+    expect(b.right).toMatchObject({ startTime: 2.5, offset: 2.5, duration: 1.5, fadeIn: 0, fadeOut: 1.5, fadeOutFrom: 0.75 });
   });
 
   it('refuses split points at or outside the edges', () => {

@@ -219,6 +219,30 @@ describe('clip fades', () => {
     expect('fadeIn' in out.tracks[0].clips[2]).toBe(false);
     expect(serializeProject(model, { history: true }).tracks[0].clips[0].fadeOut).toBe(1);
   });
+
+  it('round-trips partial fades, saves only non-default progress, sanitises bad values', () => {
+    const json = {
+      version: 2, bpm: 120, tracks: [{ id: 't', clips: [
+        { id: 'a', filename: 'a.wav', startTime: 0, duration: 1, loopCount: 1, fadeIn: 1, fadeInTo: 0.5 },
+        { id: 'b', filename: 'a.wav', startTime: 1, duration: 3, loopCount: 1, fadeIn: 1, fadeInFrom: 0.5, fadeInTo: 1, fadeOut: 2, fadeOutFrom: 0.8, fadeOutTo: 0 },
+        { id: 'c', filename: 'c.wav', startTime: 8, duration: 4, loopCount: 1, fadeInFrom: 0.3, fadeOut: 1, fadeOutTo: 2, fadeOutFrom: 'x' },
+      ] }],
+    };
+    const model = deserializeProject(json);
+    const [a, b, c] = model.tracks[0].clips;
+    expect([a.fadeInFrom, a.fadeInTo]).toEqual([undefined, 0.5]);
+    expect([b.fadeInFrom, b.fadeInTo, b.fadeOutFrom, b.fadeOutTo]).toEqual([0.5, undefined, 0.8, undefined]);
+    // progress without a fade, out of range or not rising -> plain fade
+    expect([c.fadeInFrom, c.fadeOutFrom, c.fadeOutTo]).toEqual([undefined, undefined, undefined]);
+    expect(a.extra).toEqual({});
+    const out = serializeProject(model).tracks[0].clips;
+    expect(out[0]).toMatchObject({ fadeIn: 1, fadeInTo: 0.5 });
+    expect('fadeInFrom' in out[0]).toBe(false);
+    expect(out[1]).toMatchObject({ fadeInFrom: 0.5, fadeOutFrom: 0.8 });
+    expect('fadeInTo' in out[1] || 'fadeOutTo' in out[1]).toBe(false);
+    expect(Object.keys(out[2]).filter((k) => k.startsWith('fadeO') || k.startsWith('fadeInF'))).toEqual(['fadeOut']);
+    expect(serializeProject(model, { history: true }).tracks[0].clips[0].fadeInTo).toBe(0.5); // part of undo
+  });
 });
 
 describe('track height', () => {

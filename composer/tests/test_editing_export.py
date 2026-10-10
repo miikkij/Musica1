@@ -11,7 +11,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from composer.server.services.audio import DECLICK_SECONDS, effective_fades, fade_gain, mix_down
+from composer.server.services.audio import (
+    DECLICK_SECONDS, clip_envelope, effective_fades, envelope_gain, fade_gain, is_seamless, mix_down,
+)
 from composer.tests.test_export import SR, write_wav
 
 # Shared with composer/test/fades.test.js (Vitest): the browser schedules the same curve.
@@ -91,9 +93,8 @@ def test_split_halves_export_like_the_original_loop(tmp_generations):
     a = render(tmp_generations, [original])
     b = render(tmp_generations, [left, right])
     assert len(a) == len(b)
-    cut = int(1.75 * SR)
-    np.testing.assert_allclose(b[:cut - W], a[:cut - W], atol=1e-6)
-    np.testing.assert_allclose(b[cut + W:], a[cut + W:], atol=1e-6)
+    # The halves meet at a seamless seam: no de-click there, sample-identical throughout.
+    np.testing.assert_allclose(b, a, atol=1e-6)
 
 
 def test_split_halves_export_like_the_original_single_pass(tmp_generations):
@@ -103,9 +104,59 @@ def test_split_halves_export_like_the_original_single_pass(tmp_generations):
     left = {**original, "duration": 0.6}
     right = {**original, "startTime": 0.6, "offset": 1.1, "duration": 0.9}
     a, b = render(tmp_generations, [original]), render(tmp_generations, [left, right])
+    np.testing.assert_allclose(b, a, atol=1e-6)
+
+
+def test_split_inside_fades_exports_like_the_original(tmp_generations):
+    """splitClipFields cuts both fades into partial curves; the halves render the original."""
+    src = ramp(4.0)
+    write_wav(tmp_generations / "r.wav", src)
+    original = {"filename": "r.wav", "startTime": 0, "offset": 0, "duration": 4.0, "loopCount": 1, "fadeIn": 2.0, "fadeOut": 2.0}
+    # Cut at 1 s: inside the fade-in (progress 0.5); the fade-out (2..4 s) stays on the right.
+    left = {**original, "duration": 1.0, "fadeIn": 1.0, "fadeInTo": 0.5, "fadeOut": 0}
+    right = {**original, "startTime": 1.0, "offset": 1.0, "duration": 3.0, "fadeIn": 1.0, "fadeInFrom": 0.5, "fadeOut": 2.0}
+    a, b = render(tmp_generations, [original]), render(tmp_generations, [left, right])
+    assert len(a) == len(b)
+    np.testing.assert_allclose(b, a, atol=1e-6)
+    # Cut at 2.5 s: inside the fade-out (progress (4 - 2.5) / 2 = 0.75).
+    left = {**original, "duration": 2.5, "fadeOut": 0.5, "fadeOutTo": 0.75}
+    right = {**original, "startTime": 2.5, "offset": 2.5, "duration": 1.5, "fadeIn": 0, "fadeOut": 1.5, "fadeOutFrom": 0.75}
+    b = render(tmp_generations, [left, right])
+    np.testing.assert_allclose(b, a, atol=1e-6)
+
+
+def test_a_half_on_its_own_is_declicked_at_the_cut(tmp_generations):
+    src = ramp(4.0)
+    write_wav(tmp_generations / "r.wav", src)
+    right = {"filename": "r.wav", "startTime": 1.0, "offset": 1.0, "duration": 3.0, "loopCount": 1, "fadeIn": 1.0, "fadeInFrom": 0.5}
+    out = render(tmp_generations, [right])
+    s = int(1.0 * SR)
+    assert out[s] == 0  # the extra 5 ms ramp starts from silence
+    assert abs(out[s + W]) > 0
+
+
+def test_non_contiguous_neighbours_keep_their_declick(tmp_generations):
+    src = ramp(2.0)
+    write_wav(tmp_generations / "r.wav", src)
+    left = {"filename": "r.wav", "startTime": 0, "offset": 0.5, "duration": 0.6, "loopCount": 1}
+    right = {"filename": "r.wav", "startTime": 0.6, "offset": 1.3, "duration": 0.5, "loopCount": 1}  # source jump
+    b = render(tmp_generations, [left, right])
     cut = int(0.6 * SR)
-    np.testing.assert_allclose(b[:cut - W], a[:cut - W], atol=1e-6)
-    np.testing.assert_allclose(b[cut + W:], a[cut + W:], atol=1e-6)
+    assert b[cut] == 0
+
+
+@pytest.mark.parametrize("case", FADE_FIXTURE["partialCases"], ids=lambda c: c["name"])
+def test_partial_fades_match_the_shared_fixture(case):
+    clip = {"startTime": 0, "offset": 0, **case["clip"]}
+    length = clip["duration"] * clip["loopCount"]
+    env = clip_envelope(clip, length, declick_in=case["declickIn"], declick_out=case["declickOut"])
+    ts = np.array([t for t, _ in case["points"]])
+    np.testing.assert_allclose(envelope_gain(ts, env), [g for _, g in case["points"]], atol=1e-12)
+
+
+@pytest.mark.parametrize("case", FADE_FIXTURE["seamCases"], ids=lambda c: c["name"])
+def test_seam_rule_matches_the_shared_fixture(case):
+    assert is_seamless(case["left"], case["right"]) is case["seamless"]
 
 
 # ── Fades: the export renders the same equal-power curve the browser schedules ──

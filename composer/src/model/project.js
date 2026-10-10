@@ -16,6 +16,7 @@ import { newId } from './ids.js';
 import { barDuration, DEFAULT_TIME_SIGNATURE } from './timebase.js';
 import { cleanMarkers } from './markers.js';
 import { clampTrackHeight } from './trackheader.js';
+import { fadeProgressFields, FADE_PROGRESS_KEYS } from './fades.js';
 
 export const PROJECT_VERSION = 2;
 export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
@@ -24,7 +25,8 @@ export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
 const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'height', 'automation', 'clips'];
-const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', 'meta', 'mute'];
+const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut',
+  ...FADE_PROGRESS_KEYS, 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
 const LEGACY_PROJECT_KEYS = ['engine', 'nextTrackId', 'nextClipId', 'pixelsPerSecond'];
 const LEGACY_TRACK_KEYS = ['muted', 'automationVisible'];
@@ -100,6 +102,8 @@ function migrateClip(c, ctx) {
     phase,
     fadeIn: Math.max(0, num(c.fadeIn, 0)),
     fadeOut: Math.max(0, num(c.fadeOut, 0)),
+    // Partial fades (model/fades.js): sanitised; absent = a plain fade.
+    ...fadeProgressFields({ ...c, fadeIn: num(c.fadeIn, 0), fadeOut: num(c.fadeOut, 0) }),
     meta: isObj(c.meta) ? { ...c.meta } : {},
     mute: c.mute === true,
     extra: pickExtra(c, CLIP_KEYS, LEGACY_CLIP_KEYS),
@@ -189,6 +193,8 @@ function serializeClip(c) {
     // Equal-power fades in seconds (model/fades.js); omitted when 0.
     ...(c.fadeIn > 0 ? { fadeIn: c.fadeIn } : {}),
     ...(c.fadeOut > 0 ? { fadeOut: c.fadeOut } : {}),
+    // Partial fades (split inside a fade): only the non-default progress values.
+    ...fadeProgressFields(c),
     meta: { ...(c.meta || {}) },
     // Per-clip mute (e.g. the original under a regenerated region); omitted when off.
     ...(c.mute ? { mute: true } : {}),

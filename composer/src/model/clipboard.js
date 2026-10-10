@@ -5,9 +5,10 @@
  * group: `trackOffset` from the topmost copied track and `timeOffset` from the earliest
  * start. Pasting lays the group out at a time on a base track, keeping that shape.
  */
+import { FADE_PROGRESS_KEYS } from './fades.js';
 
 /** Document fields a pasted clip gets (ids and runtime fields are left out). */
-const COPY_KEYS = ['filename', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', 'mute'];
+const COPY_KEYS = ['filename', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', ...FADE_PROGRESS_KEYS, 'mute'];
 
 /**
  * Copy the clips with these ids.

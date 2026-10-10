@@ -109,26 +109,159 @@ def fade_gain(tau: np.ndarray, fade_in: float, fade_out: float, length: float) -
     return g
 
 
-def _apply_fades(samples: np.ndarray, clip: dict, sr: int, owned: bool = False) -> np.ndarray:
-    """Multiply the clip's fade envelope (explicit fades + de-click ramps) into the samples,
+# Partial-fade progress defaults (model/fades.js FADE_PROGRESS_DEFAULTS) and seam tolerance.
+_PEPS = 1e-9
+SEAM_EPS = 1e-6
+
+
+def _progress(clip: dict) -> tuple[float, float, float, float]:
+    """Sanitised fade progress (in_from, in_to, out_from, out_to), model/fades.js ``fadeProgress``."""
+    def p(key, default):
+        v = clip.get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v):
+            return default
+        return float(min(1.0, max(0.0, v)))
+
+    in_from, in_to = p("fadeInFrom", 0.0), p("fadeInTo", 1.0)
+    out_from, out_to = p("fadeOutFrom", 1.0), p("fadeOutTo", 0.0)
+    if not _num(clip.get("fadeIn"), 0.0) > 0 or not in_to > in_from + _PEPS:
+        in_from, in_to = 0.0, 1.0
+    if not _num(clip.get("fadeOut"), 0.0) > 0 or not out_from > out_to + _PEPS:
+        out_from, out_to = 1.0, 0.0
+    return in_from, in_to, out_from, out_to
+
+
+def clip_envelope(clip: dict, length: float, declick: float = DECLICK_SECONDS,
+                  declick_in: bool = True, declick_out: bool = True) -> dict:
+    """Effective envelope of a clip ``length`` s long (model/fades.js ``clipEnvelope``): fade spans
+    after de-click and overlap scaling, progress fields, extra de-click ramps for mid-curve edges,
+    and where the gain stops/starts varying. ``declick_in``/``declick_out`` False = seamless seam."""
+    in_from, in_to, out_from, out_to = _progress(clip)
+    fi = _num(clip.get("fadeIn"), 0.0)
+    fo = _num(clip.get("fadeOut"), 0.0)
+    fi = fi if fi > 0 else 0.0
+    fo = fo if fo > 0 else 0.0
+    env = {"fade_in": 0.0, "fade_out": 0.0, "length": length, "in_from": in_from, "in_to": in_to,
+           "out_from": out_from, "out_to": out_to, "dc_in": 0.0, "dc_out": 0.0, "in_end": 0.0,
+           "out_start": max(length, 0.0), "scaled": False}
+    if not length > 0:
+        return env
+    in_covers_end = fi > 0 and in_from + (in_to - in_from) * length / fi < 1 - _PEPS
+    out_covers_start = fo > 0 and out_to + (out_from - out_to) * length / fo < 1 - _PEPS
+    mid_start = (fi > 0 and in_from > _PEPS) or out_covers_start
+    mid_end = (fo > 0 and out_to > _PEPS) or in_covers_end
+    dc_in = dc_out = 0.0
+    if declick_in:
+        if fi > 0 and in_from <= _PEPS:
+            fi = max(fi, declick)   # a fade from silence: at least the de-click
+        elif mid_start:
+            dc_in = declick         # starts mid-curve: extra ramp
+        else:
+            fi = declick            # no fade: the de-click ramp
+    if declick_out:
+        if fo > 0 and out_to <= _PEPS:
+            fo = max(fo, declick)
+        elif mid_end:
+            dc_out = declick
+        else:
+            fo = declick
+    scaled = False
+    if not mid_start and not mid_end and fi + fo > length:
+        k = length / (fi + fo)
+        fi, fo = fi * k, fo * k
+        scaled = True
+    in_var = min(length, (1 - in_from) * fi / (in_to - in_from)) if fi > 0 else 0.0
+    out_var = min(length, (1 - out_to) * fo / (out_from - out_to)) if fo > 0 else 0.0
+    env.update(fade_in=fi, fade_out=fo, dc_in=dc_in, dc_out=dc_out, scaled=scaled,
+               in_end=min(length, max(in_var, dc_in)), out_start=max(0.0, length - max(out_var, dc_out)))
+    return env
+
+
+def envelope_gain(tau: np.ndarray, env: dict) -> np.ndarray:
+    """Gain at clip times ``tau`` for a ``clip_envelope`` (model/fades.js ``fadeGainAt``)."""
+    tau = np.asarray(tau, dtype=np.float64)
+    g = np.ones_like(tau)
+    length = env["length"]
+    if env["fade_in"] > 0:
+        x = env["in_from"] + (env["in_to"] - env["in_from"]) * tau / env["fade_in"]
+        g *= np.where(x < 1, np.sin(np.clip(x, 0, 1) * np.pi / 2), 1.0)
+    if env["fade_out"] > 0:
+        x = env["out_to"] + (env["out_from"] - env["out_to"]) * (length - tau) / env["fade_out"]
+        g *= np.where(x < 1, np.sin(np.clip(x, 0, 1) * np.pi / 2), 1.0)
+    if env["dc_in"] > 0:
+        g *= np.where(tau < env["dc_in"], np.sin(np.clip(tau / env["dc_in"], 0, 1) * np.pi / 2), 1.0)
+    if env["dc_out"] > 0:
+        rest = length - tau
+        g *= np.where(rest < env["dc_out"], np.sin(np.clip(rest / env["dc_out"], 0, 1) * np.pi / 2), 1.0)
+    return g
+
+
+def is_seamless(left: dict, right: dict) -> bool:
+    """Whether ``right`` seamlessly continues ``left`` on one track (model/fades.js ``isSeamless``):
+    both audible, same file, contiguous in time, and contiguous in the source (file or loop)."""
+    if left is right or not left.get("filename") or left.get("filename") != right.get("filename"):
+        return False
+    if left.get("mute") is True or right.get("mute") is True:
+        return False
+    dl, dr = _num(left.get("duration"), 0.0), _num(right.get("duration"), 0.0)
+    ll, lr = _num(left.get("loopCount"), 1.0), _num(right.get("loopCount"), 1.0)
+    if not (dl > 0 and dr > 0 and ll > 0 and lr > 0):
+        return False
+    if abs(_num(left.get("startTime"), 0.0) + dl * ll - _num(right.get("startTime"), 0.0)) > SEAM_EPS:
+        return False
+    off_l, off_r = _num(left.get("offset"), 0.0), _num(right.get("offset"), 0.0)
+    q = (_num(left.get("phase"), 0.0) + dl * ll) % dl
+    if dl - q <= SEAM_EPS:
+        q = 0.0
+    nxt = off_l + (dl if q <= SEAM_EPS else q)  # source position after left's last sample
+    start_r = off_r + _num(right.get("phase"), 0.0) % dr
+    if abs(nxt - start_r) <= SEAM_EPS:                       # file continuity
+        return True
+    if q <= SEAM_EPS and abs(off_l - start_r) <= SEAM_EPS:   # left's loop wraps to its start
+        return True
+    if off_r - SEAM_EPS <= nxt <= off_r + dr + SEAM_EPS:     # right continues from its loop wrap
+        w = (nxt - off_r) % dr
+        if dr - w <= SEAM_EPS:
+            w = 0.0
+        if abs(off_r + w - start_r) <= SEAM_EPS:
+            return True
+    return False
+
+
+def seam_edges(clips: list[dict]) -> dict[int, tuple[bool, bool]]:
+    """Seamless (start, end) edges per clip index (model/fades.js ``seamEdges``)."""
+    out: dict[int, list[bool]] = {}
+    for i, left in enumerate(clips):
+        for j, right in enumerate(clips):
+            if i != j and is_seamless(left, right):
+                out.setdefault(i, [False, False])[1] = True
+                out.setdefault(j, [False, False])[0] = True
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+def _apply_fades(samples: np.ndarray, clip: dict, sr: int, owned: bool = False,
+                 declick_in: bool = True, declick_out: bool = True) -> np.ndarray:
+    """Multiply the clip's fade envelope (fades, partial fades, de-click ramps) into the samples,
     copying first unless ``owned`` (never write into the cached decoded source). Only the
-    fade regions are touched; the envelope spans the clip's whole loop length."""
+    varying regions are touched; the envelope spans the clip's whole loop length."""
     n = len(samples)
     length = n / sr
-    fi, fo = effective_fades(_num(clip.get("fadeIn"), 0.0), _num(clip.get("fadeOut"), 0.0), length)
+    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out)
     out = samples if owned else np.array(samples, dtype=np.float32, copy=True)
-    a = min(n, int(np.ceil(fi * sr)))
-    b = max(a, n - int(np.ceil(fo * sr)) - 1)
+    a = min(n, int(np.ceil(env["in_end"] * sr)))
+    b = max(a, n - int(np.ceil((length - env["out_start"]) * sr)) - 1)
     for lo, hi in ((0, a), (b, n)):
         if hi > lo:
             tau = np.arange(lo, hi, dtype=np.float64) / sr
-            out[lo:hi] *= fade_gain(tau, fi, fo, length).astype(np.float32)[:, None]
+            out[lo:hi] *= envelope_gain(tau, env).astype(np.float32)[:, None]
     return out
 
 
-def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
+def _clip_samples(clip: dict, source: np.ndarray, sr: int,
+                  declick_in: bool = True, declick_out: bool = True) -> np.ndarray:
     """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed),
-    with the clip's fade envelope applied (``fadeIn``/``fadeOut`` + de-click, see ``fade_gain``).
+    with the clip's fade envelope applied (``fadeIn``/``fadeOut``, partial-fade progress, de-click
+    ramps except at seamless seams, see ``clip_envelope``).
 
     ``phase`` (seconds, optional) starts the first pass that far into the segment, so the
     sample at clip time t is segment[(phase + t) mod duration] (model/clipedit.js
@@ -145,9 +278,10 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int) -> np.ndarray:
         return seg[:0]
     phase = int(round(max(0.0, _num(clip.get("phase"), 0.0)) * sr)) % len(seg)
     reps = -(-(phase + total) // len(seg))  # ceil
+    flags = {"declick_in": declick_in, "declick_out": declick_out}
     if reps > 1:
-        return _apply_fades(np.tile(seg, (reps, 1))[phase:phase + total], clip, sr, owned=True)
-    return _apply_fades(seg[phase:phase + total], clip, sr)
+        return _apply_fades(np.tile(seg, (reps, 1))[phase:phase + total], clip, sr, owned=True, **flags)
+    return _apply_fades(seg[phase:phase + total], clip, sr, **flags)
 
 
 def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
@@ -206,10 +340,14 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     end_frame = 0
     for track in active:
         placed = []
-        for clip in track.get("clips") or []:
+        clips = [c for c in (track.get("clips") or []) if isinstance(c, dict)]
+        seams = seam_edges(clips)  # seamless seams (e.g. split halves) get no de-click
+        for i, clip in enumerate(clips):
             if not clip.get("filename") or clip.get("mute") is True:
                 continue
-            samples = _clip_samples(clip, sources[clip["filename"]], sr)
+            seam_in, seam_out = seams.get(i, (False, False))
+            samples = _clip_samples(clip, sources[clip["filename"]], sr,
+                                    declick_in=not seam_in, declick_out=not seam_out)
             if len(samples) == 0:
                 continue
             start = max(0, int(round(_num(clip.get("startTime"), 0.0) * sr)))

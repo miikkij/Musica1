@@ -7,6 +7,7 @@
  * looped clips are sent exactly as they sound.
  */
 import { clipEnd } from './loop.js';
+import { fadeProgressFields } from './fades.js';
 import { barsToSeconds } from './timebase.js';
 
 /** Timeline AI actions: menu action id -> generator capability. */
@@ -28,6 +29,7 @@ function clipSpec(clip, { keepMute = false } = {}) {
     ...(clip.phase > 0 ? { phase: clip.phase } : {}),
     ...(clip.fadeIn > 0 ? { fadeIn: clip.fadeIn } : {}),
     ...(clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
+    ...fadeProgressFields(clip),
     ...(keepMute && clip.mute ? { mute: true } : {}),
   };
 }

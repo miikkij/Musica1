@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 import {
   DECLICK, equalPower, effectiveFades, fadeGainAt, clipEnvelope, envelopeEvents, evaluateEvents,
   envelopeParamOps, curveAsRamps, CURVE_GAP,
+  isSeamless, seamEdges, declickOptions, fadeProgress, fadeProgressFields,
 } from '../src/model/fades.js';
+import { splitClipFields } from '../src/model/clipedit.js';
 import { passesInWindow } from '../src/model/loop.js';
 
 // Shared with composer/tests/test_editing_export.py: export must produce these values too.
@@ -23,6 +25,21 @@ describe('fade curve (shared fixture)', () => {
       for (const [t, g] of c.points) {
         expect(fadeGainAt(t, { ...env, length: c.length })).toBeCloseTo(g, 12);
       }
+    });
+  }
+});
+
+describe('partial fades and seams (shared fixture)', () => {
+  for (const c of fixture.partialCases) {
+    it(`matches the fixture: ${c.name}`, () => {
+      const clip = { startTime: 0, offset: 0, ...c.clip };
+      const env = clipEnvelope(clip, DECLICK, { declickIn: c.declickIn, declickOut: c.declickOut });
+      for (const [t, g] of c.points) expect(fadeGainAt(t, env)).toBeCloseTo(g, 12);
+    });
+  }
+  for (const c of fixture.seamCases) {
+    it(`seam rule: ${c.name}`, () => {
+      expect(isSeamless({ id: 'l', ...c.left }, { id: 'r', ...c.right })).toBe(c.seamless);
     });
   }
 });
@@ -162,5 +179,120 @@ describe('envelope param ops (what the player schedules)', () => {
     const ramps = curveAsRamps(op, 4);
     expect(ramps.map((r) => r.time)).toEqual([2.25, 2.5, 2.75, 3]);
     expect(ramps.map((r) => r.value)).toEqual([0.5, 1, 0.5, 0]);
+  });
+});
+
+describe('split transparency (partial fades + seamless seams)', () => {
+  /** Gain of a set of clips on one track at timeline time t, each with its seam options. */
+  function trackGain(clips, t) {
+    const seams = seamEdges(clips);
+    let g = 0;
+    for (const c of clips) {
+      if (t < c.startTime || t >= c.startTime + c.duration * c.loopCount) continue;
+      g += fadeGainAt(t - c.startTime, clipEnvelope(c, DECLICK, declickOptions(seams, c)));
+    }
+    return g;
+  }
+
+  function split(c, t) {
+    const parts = splitClipFields(c, t);
+    return [{ ...c, ...parts.left, id: c.id }, { ...c, ...parts.right, id: `${c.id}+` }];
+  }
+
+  const cases = [
+    ['cut inside the fade-in', { fadeIn: 2, fadeOut: 0 }, 1.0],
+    ['cut inside the fade-out', { fadeIn: 0, fadeOut: 3 }, 2.5],
+    ['cut where fades meet', { fadeIn: 1.2, fadeOut: 2.8 }, 1.7],
+    ['overlapping fades (scaled to meet)', { fadeIn: 3, fadeOut: 3 }, 0.8],
+    ['cut outside the fades', { fadeIn: 0.5, fadeOut: 0.5 }, 2.0],
+    ['no fades at all', {}, 1.3],
+  ];
+  for (const [name, fades, at] of cases) {
+    it(`reproduces the unsplit gain: ${name}`, () => {
+      const orig = { id: 'a', filename: 'x.wav', startTime: 1, offset: 0, duration: 4, loopCount: 1, ...fades };
+      const halves = split(orig, 1 + at);
+      for (let k = 0; k <= 4000; k++) {
+        const t = 1 + (4 * k) / 4000 - 1e-9;
+        expect(Math.abs(trackGain(halves, t) - trackGain([orig], t))).toBeLessThan(1e-9);
+      }
+      // No notch at the seam: the samples right around the cut are the original's.
+      for (const dt of [-1e-4, -1e-6, 0, 1e-6, 1e-4]) {
+        expect(trackGain(halves, 1 + at + dt)).toBeCloseTo(trackGain([orig], 1 + at + dt), 9);
+      }
+    });
+  }
+
+  it('reproduces a looped clip with phase split twice inside its fades', () => {
+    const orig = { id: 'a', filename: 'x.wav', startTime: 0.5, offset: 0.25, duration: 1, loopCount: 3.5, phase: 0.3, fadeIn: 1.5, fadeOut: 2 };
+    const [l, r] = split(orig, 1.2);
+    const [m, r2] = split(r, 2.9);
+    for (let k = 0; k <= 3500; k++) {
+      const t = 0.5 + (3.5 * k) / 3500 - 1e-9;
+      expect(Math.abs(trackGain([l, m, r2], t) - trackGain([orig], t))).toBeLessThan(1e-9);
+    }
+  });
+
+  it('schedules the halves like the original (playback events, no notch)', () => {
+    const orig = { id: 'a', filename: 'x.wav', startTime: 0, offset: 0, duration: 4, loopCount: 1, fadeIn: 2.5, fadeOut: 1.5 };
+    const halves = split(orig, 1.25);
+    const seams = seamEdges(halves);
+    const evs = halves.map((c) => envelopeEvents(c, c.startTime, c.startTime + c.duration * c.loopCount, declickOptions(seams, c)));
+    const ref = envelopeEvents(orig, 0, 4);
+    for (let k = 0; k < 800; k++) {
+      const t = (4 * k) / 800;
+      const i = t < halves[1].startTime ? 0 : 1;
+      expect(Math.abs(evaluateEvents(evs[i], t) - evaluateEvents(ref, t))).toBeLessThan(5e-5);
+    }
+  });
+
+  it('a half on its own still gets de-click ramps at the cut', () => {
+    const orig = { id: 'a', filename: 'x.wav', startTime: 0, offset: 0, duration: 4, loopCount: 1, fadeIn: 2 };
+    const [, right] = split(orig, 1);
+    const env = clipEnvelope(right); // no neighbour: both edges de-clicked
+    expect(env.dcIn).toBe(DECLICK);  // starts mid-curve: extra ramp, not a new fade
+    expect(fadeGainAt(0, env)).toBe(0);
+    expect(fadeGainAt(0.01, env)).toBeCloseTo(Math.sin((Math.PI / 2) * (1.01 / 2)), 9);
+  });
+});
+
+describe('seams', () => {
+  const base = { id: 'l', filename: 'x.wav', startTime: 0, offset: 0.5, duration: 2, loopCount: 1 };
+
+  it('split halves are seamless (single pass and looped)', () => {
+    const p1 = splitClipFields(base, 0.7);
+    expect(isSeamless({ ...base, ...p1.left }, { ...base, ...p1.right, id: 'r' })).toBe(true);
+    const loop = { ...base, loopCount: 2.5, phase: 0.4 };
+    const p2 = splitClipFields(loop, 3.1);
+    expect(isSeamless({ ...loop, ...p2.left }, { ...loop, ...p2.right, id: 'r' })).toBe(true);
+  });
+
+  it('a copy placed right after a loop continues it; other neighbours are not seamless', () => {
+    expect(isSeamless(base, { ...base, id: 'r', startTime: 2 })).toBe(true);                  // loop continuity
+    expect(isSeamless(base, { ...base, id: 'r', startTime: 2, offset: 2.5 })).toBe(true);     // file continuity
+    expect(isSeamless(base, { ...base, id: 'r', startTime: 2.01 })).toBe(false);              // gap
+    expect(isSeamless(base, { ...base, id: 'r', startTime: 2, offset: 1 })).toBe(false);      // source jump
+    expect(isSeamless(base, { ...base, id: 'r', startTime: 2, filename: 'y.wav' })).toBe(false);
+    expect(isSeamless(base, { ...base, id: 'r', startTime: 2, mute: true })).toBe(false);
+    expect(isSeamless({ ...base, missing: true }, { ...base, id: 'r', startTime: 2 })).toBe(false);
+  });
+
+  it('seamEdges marks both sides of every seamless seam', () => {
+    const clips = [base, { ...base, id: 'r', startTime: 2 }, { ...base, id: 'z', startTime: 7 }];
+    const s = seamEdges(clips);
+    expect(s.get('l')).toEqual({ in: false, out: true });
+    expect(s.get('r')).toEqual({ in: true, out: false });
+    expect(s.has('z')).toBe(false);
+    expect(declickOptions(s, clips[1])).toEqual({ declickIn: false, declickOut: true });
+  });
+});
+
+describe('fade progress fields', () => {
+  it('sanitises and keeps only non-default values', () => {
+    expect(fadeProgress({ fadeIn: 1, fadeInFrom: 0.3, fadeInTo: 0.2 })).toEqual({ inFrom: 0, inTo: 1, outFrom: 1, outTo: 0 });
+    expect(fadeProgress({ fadeIn: 0, fadeInFrom: 0.3 })).toEqual({ inFrom: 0, inTo: 1, outFrom: 1, outTo: 0 });
+    expect(fadeProgress({ fadeOut: 1, fadeOutFrom: 0.8, fadeOutTo: 'x' })).toEqual({ inFrom: 0, inTo: 1, outFrom: 0.8, outTo: 0 });
+    expect(fadeProgressFields({ fadeIn: 1, fadeInFrom: 0.25, fadeInTo: 1, fadeOut: 1, fadeOutTo: 0.5 }))
+      .toEqual({ fadeInFrom: 0.25, fadeOutTo: 0.5 });
+    expect(fadeProgressFields({ fadeIn: 1 })).toEqual({});
   });
 });
