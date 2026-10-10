@@ -95,6 +95,17 @@ Changes in this fork, on top of the upstream releases listed further down.
 - Save no longer asks for a name once the project has one (Save As... is in the palette). New and Load ask only when there are unsaved changes, with a dialog instead of a list.
 - Accessibility outside the sidebar: text at least 11 px in the toolbar, transport, headers, menus and dialogs; muted text at 4.5:1; focus rings everywhere; labelled icon buttons; dialogs trap focus and restore it; reduced motion respected.
 - `GET /api/clips/{path}` sends `audio/midi` for `.mid` files on every OS.
+#### Fixed
+- Playback dropped the fade-out (full gain, then a hard cut) when a clip's fade-in and fade-out met: gain curves no longer overlap in AudioContext time, late windows are trimmed, and the fallback follows the curve instead of stepping to its end.
+- Duplicate Section now also shifts volume automation (and copies the section's points) and a loop region that starts after the section, in the same undo step.
+- Command palette: Enter on an action that opens a dialog (e.g. Help) no longer closes it immediately.
+- Splits are transparent: no de-click ramp where the halves meet (seamless seams, same rule in playback and export), and splitting inside a fade keeps the curve (partial fades, new optional clip fields `fadeInFrom`/`fadeInTo`/`fadeOutFrom`/`fadeOutTo`).
+- The loop-region wrap gets short de-click ramps on both sides (playback).
+- Separate pan/volume gestures, and a double-click reset, are separate undo steps; master slider drags too.
+- Undo/redo of Set Key re-syncs the server key override and the library badge.
+- At most 4 toasts are shown (errors kept longest), and the stack stays in the lower half of the window.
+- `Ctrl+S` and `Ctrl+K` work while typing in a text field; `Ctrl+Z`/`Ctrl+Y` stay the field's own undo (document undo from a select); `Ctrl+B` no longer fires inside text fields.
+- Unknown marker fields are preserved in projects; meters of deleted tracks are dropped.
 
 ## [0.2.0] - 2026-10-09 — upstream v1.4 sync and backend hardening
 ### Added
