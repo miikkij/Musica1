@@ -136,21 +136,24 @@ export function openPalette() {
     const r = results[i];
     if (!r || !actionState(r.item).enabled) return;
     close();
-    r.item.run();
+    // Run after the triggering event has finished: an action that opens a dialog would
+    // otherwise see the same Enter keydown reach its document listener and close at once.
+    setTimeout(() => r.item.run(), 0);
   }
 
   input.addEventListener('input', () => { active = 0; render(); });
   input.addEventListener('keydown', (e) => {
+    const handled = ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(e.key);
+    if (!handled) return;
+    e.preventDefault();
+    e.stopPropagation();
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
       if (!results.length) return;
       const step = e.key === 'ArrowDown' ? 1 : -1;
       setActive((active + step + results.length) % results.length);
     } else if (e.key === 'Enter') {
-      e.preventDefault();
       run(active);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
+    } else {
       close();
     }
   });

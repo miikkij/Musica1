@@ -21,7 +21,7 @@ test('command palette: Ctrl+K, fuzzy search, shortcut hints, arrows + Enter run 
   await expect(first.locator('.palette-kbd')).toHaveText('M');
   await page.keyboard.press('Enter');
   await expect(palette).toHaveCount(0);
-  expect((await getTransport(page)).metronome).toBe(true);
+  await expect.poll(async () => (await getTransport(page)).metronome).toBe(true);
 
   // Arrow keys move the selection.
   await page.keyboard.press('Control+k');
@@ -46,4 +46,20 @@ test('command palette: Ctrl+K, fuzzy search, shortcut hints, arrows + Enter run 
 
   // The context menu and toolbar take their hints from the same registry.
   await expect(page.locator('#btn-zoom-fit')).toHaveAttribute('title', 'Zoom to fit (F)');
+});
+
+test('palette: Enter on an action that opens a dialog keeps the dialog open', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.goto('/');
+  await expect(page.locator('#clip-list li')).toHaveCount(2);
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('keyboard shortcuts');
+  await expect(page.locator('.palette-item').first()).toHaveAttribute('data-action', 'help');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.palette')).toHaveCount(0);
+  const dialog = page.locator('.dialog-box');
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Help');
 });
