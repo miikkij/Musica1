@@ -2,6 +2,7 @@
  * Custom toast notifications and dialog prompts.
  * Replaces all alert() and prompt() usage.
  */
+import { toastsToEvict, toastDuration } from './model/toasts.js';
 
 let container = null;
 
@@ -80,13 +81,18 @@ export function toast(message, type = 'info', durationMs = 4000) {
   close.addEventListener('click', () => el.remove());
   el.appendChild(close);
 
+  el.dataset.type = type;
   c.appendChild(el);
 
-  // Auto-dismiss
+  // At most MAX_TOASTS on screen: drop the oldest (errors last, model/toasts.js).
+  const live = [...c.children].filter(t => !t.classList.contains('toast-fade'));
+  for (const i of toastsToEvict(live.map(t => t.dataset.type))) live[i].remove();
+
+  // Auto-dismiss (errors stay longer)
   setTimeout(() => {
     el.classList.add('toast-fade');
     setTimeout(() => el.remove(), 300);
-  }, durationMs);
+  }, toastDuration(type, durationMs));
 }
 
 /**

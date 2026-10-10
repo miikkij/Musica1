@@ -96,6 +96,7 @@ Musica1/
 │   │   │   ├── apierror.js          # Readable API error messages (FastAPI 422 arrays)
 │   │   │   ├── jobs.js              # Job state folding, missing-job detection
 │   │   │   ├── lru.js               # Byte-bounded LRU cache
+│   │   │   ├── toasts.js            # Toast stack policy (at most 4, errors dropped last)
 │   │   │   └── ids.js               # UUIDs for tracks/clips
 │   │   ├── audio/
 │   │   │   ├── context.js           # The shared AudioContext
@@ -175,6 +176,7 @@ Musica1/
 - **Meters:** `audio/mixer.js` taps every strip after the panner and the master after its gain with a splitter + two AnalyserNodes (fftSize 2048, buffers preallocated), and the master again through a K-weighting pair (high shelf 1682 Hz +4 dB, high pass 38 Hz) for loudness. `features/meters.js` reads them at most 30 times a second while playing (`model/meter.js` ballistics, `ShortTermLoudness` over 3 s, no gating, so it is approximate) and idles when stopped. The mixer exists only while playing.
 - **Save state:** `features/project-status.js` compares a hash of the current undo-history snapshot (`store.currentSnapshotJson()`) with the one recorded at the last Save/Load/New (`model/savestate.js`), plus a flag for non-undoable changes (rename, key, song length). It persists in `localStorage.composer_saved`, so a restored autosave that differs from the last save shows as dirty. New/Load ask (`showDialog`) only when dirty; `beforeunload` prompts only when dirty. Save uses the project name and asks only while Untitled (Save As in the palette).
 - **Dialogs:** `toast.js` dialogs and the feature dialogs (export, MIDI, palette) are `role="dialog"` `aria-modal`, use `trapFocus(container)` (Tab stays inside, focus returns to the opener on close; the listener is on the container, not `document`) and `preventDefault()` the keys they consume, so an Enter that closes a dialog can't re-activate the button that opened it. `dialogPrompt(title, value, {suggestions})` shows clickable presets; `showDialog(..., {onClose})` reports every close.
+- **Toasts:** at most 4 on screen (`model/toasts.js` `MAX_TOASTS`): a new toast drops the oldest non-error first (errors only when nothing else is left, never the newest); errors stay at least 8 s. The bottom-right stack is capped at the lower half of the window (`#toast-container` max-height, oldest clipped), so it never covers the ruler or the transport bar.
 - **Library & sidebar** (`features/library/`):
   - Rows show `displayName()` (`model/clipname.js`: cleaned prompt, else the file name without timestamp/hash/seed/metadata, max 5 words); the full file name, folder, duration and BPM/key are in the row tooltip. Rows carry `data-filename` (e2e selectors use it). Timeline labels may import the same `displayName`.
   - Search (name, file name, folder, prompt; all words must match) and chips (folder, Fits tempo ±0.5 BPM or half/double, Fits key = same pitch set) live in `model/libraryfilter.js`; the state persists in `localStorage.composer_library_filter`.
