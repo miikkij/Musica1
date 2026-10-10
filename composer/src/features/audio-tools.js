@@ -19,6 +19,7 @@ import { loadAudioBuffer } from '../audio/buffers.js';
 import { toast, dialogSelect } from '../toast.js';
 import {
   clipBadge, shortKey, spellKey, formatBpm, transposeKey, bpmMismatch, keyDescription, keyChoices, parseKeyChoice,
+  clipKeyStates, keyOverrideResync,
 } from '../model/musickey.js';
 import { displayName } from '../model/clipname.js';
 import { planRender, rescaleClip } from '../model/derived.js';
@@ -162,9 +163,44 @@ function decorateRow(li, clip) {
 
 // ── Key correction ──────────────────────────────────────────────────────────
 
+/** Put an override response into the library's meta for `filename`; returns {key, manual}. */
+function applyLibraryKey(filename, res) {
+  const key = res.key ? `${res.key} ${res.scale}` : null;
+  const manual = res.key_source === 'manual';
+  const lib = { ...(libraryMeta.get(filename) || {}), key, keyConfidence: res.key_confidence ?? null };
+  if (manual) lib.keySource = 'manual';
+  else delete lib.keySource;
+  libraryMeta.set(filename, lib);
+  return { key, manual };
+}
+
+/**
+ * Undo semantics of a key correction: "Set clip key" is a normal undo step, and the server
+ * override (the source of truth for the library and analysis) follows it. After undo/redo
+ * replaced the document, every file whose timeline key changed gets its override re-posted
+ * to match the restored clip meta (key null = back to detection).
+ */
+let keyStates = new Map();
+async function resyncKeyOverrides() {
+  const before = keyStates;
+  keyStates = clipKeyStates(doc.tracks);
+  const plan = keyOverrideResync(before, keyStates);
+  if (!plan.length) return;
+  for (const o of plan) {
+    try {
+      applyLibraryKey(o.filename, await overrideClipKey(o.filename, o.key, o.scale));
+    } catch (err) {
+      toast(`Could not restore the key of ${displayName(o.filename, libraryMeta.get(o.filename) || {})}: ${err.message}`, 'error');
+    }
+  }
+  requestDraw();
+  refreshClipLibrary();
+}
+
 /**
  * Ask for the right key of `filename` (or "Auto"), store it server-side
- * (POST /api/analyze/override) and update every timeline clip of that file (one commit).
+ * (POST /api/analyze/override) and update every timeline clip of that file (one commit;
+ * undo/redo re-sync the override, see resyncKeyOverrides).
  */
 export async function correctKey(filename, meta = {}) {
   const name = displayName(filename, meta);
@@ -178,12 +214,7 @@ export async function correctKey(filename, meta = {}) {
     toast(`Could not set the key: ${err.message}`, 'error');
     return;
   }
-  const key = res.key ? `${res.key} ${res.scale}` : null;
-  const manual = res.key_source === 'manual';
-  const lib = { ...(libraryMeta.get(filename) || {}), key, keyConfidence: res.key_confidence ?? null };
-  if (manual) lib.keySource = 'manual';
-  else delete lib.keySource;
-  libraryMeta.set(filename, lib);
+  const { key, manual } = applyLibraryKey(filename, res);
 
   let changed = false;
   for (const t of doc.tracks) {
@@ -431,6 +462,14 @@ export function initAudioTools({ getProjectKey }) {
     { action: 'transpose', label: 'Transpose...', onClick: transpose },
     { action: 'stems', label: 'Split to Stems...', onClick: splitToStems },
   ]);
+
+  // Key overrides follow undo/redo of "Set clip key" (resyncKeyOverrides).
+  keyStates = clipKeyStates(doc.tracks);
+  subscribe('applied', ({ reason } = {}) => {
+    if (reason === 'history') resyncKeyOverrides();
+    else keyStates = clipKeyStates(doc.tracks);
+  });
+  subscribe('change', (e) => { if (!e?.live) keyStates = clipKeyStates(doc.tracks); });
 
   // Warning tints follow the project tempo and key.
   let lastBpm = doc.bpm;

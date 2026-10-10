@@ -276,6 +276,54 @@ test('key badges: conventional spelling, tooltip, correction dialog posts the ov
   await expect(page.locator('#clip-list .clip-key-badge')).toHaveText('Eb');
 });
 
+test('undo/redo of a key correction re-syncs the server override and the library badge', async ({ page, pageErrors }) => {
+  const file = 'Loops/20261009_181953_rhodes_piano_warm_a343ff7d.wav';
+  const detected = { bpm: 128, key: 'D# major', keyConfidence: 0.8166, bpmSource: 'beats+loop' };
+  const meta = { [file]: { ...detected } };
+  await mockLibrary(page, [file], meta);
+  const posts = [];
+  await page.route('**/api/analyze/override', (route) => {
+    const body = JSON.parse(route.request().postData());
+    posts.push(body);
+    meta[file] = body.key ? { ...detected, key: `${body.key} ${body.scale}`, keySource: 'manual' } : { ...detected };
+    const m = meta[file];
+    return route.fulfill({ json: {
+      status: 'ok', filename: file, key: m.key.split(' ')[0], scale: m.key.split(' ')[1], key_confidence: 0.8166,
+      key_source: body.key ? 'manual' : 'detected', meta: m,
+    } });
+  });
+  await page.goto('/');
+  const badge = page.locator('#clip-list .clip-key-badge');
+  await expect(badge).toHaveText('Eb');
+  await dragClipToTimeline(page, file, timeX(0.5), trackY(0));
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+
+  await badge.click();
+  await page.click('.dialog-list-item:text-is("F minor")');
+  await expect(badge).toHaveText('Fm');
+  expect(posts).toEqual([{ filename: file, key: 'F', scale: 'minor' }]);
+
+  // Undo restores the detected key on the timeline, so the override is cleared too.
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]).toEqual({ filename: file, key: null, scale: null });
+  await expect(badge).toHaveText('Eb');
+  expect((await getState(page)).tracks[0].clips[0].meta.key).toBe('D# major');
+
+  // Redo puts the manual key back on the server.
+  await page.keyboard.press('Control+y');
+  await expect.poll(() => posts.length).toBe(3);
+  expect(posts[2]).toEqual({ filename: file, key: 'F', scale: 'minor' });
+  await expect(badge).toHaveText('Fm');
+
+  // Undoing something unrelated posts nothing.
+  await page.keyboard.press('Control+z'); // key
+  await expect.poll(() => posts.length).toBe(4);
+  await page.keyboard.press('Control+z'); // the clip drop
+  await page.waitForTimeout(150);
+  expect(posts.length).toBe(4);
+});
+
 test('sidebar polish: icon-only buttons are labelled, text is at least 11px, focus is visible', async ({ page, pageErrors }) => {
   await mockLibrary(page);
   await page.goto('/');

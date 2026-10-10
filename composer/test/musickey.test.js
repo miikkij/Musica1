@@ -2,7 +2,29 @@ import { describe, it, expect } from 'vitest';
 import {
   parseKey, shortKey, keysCompatible, transposeKey, bpmMismatch, formatBpm, clipBadge,
   tonicName, spellKey, keyDescription, keyChoices, parseKeyChoice, AUTO_KEY_CHOICE,
+  clipKeyStates, keyOverrideResync,
 } from '../src/model/musickey.js';
+
+describe('key override resync after undo/redo', () => {
+  const track = (...clips) => ({ clips });
+  const clip = (filename, meta) => ({ filename, meta });
+  it('re-posts the key of files whose key changed; auto when it is no longer manual', () => {
+    const before = clipKeyStates([track(clip('a.wav', { key: 'F minor', keySource: 'manual' }), clip('b.wav', { key: 'C major' }))]);
+    const after = clipKeyStates([
+      track(clip('a.wav', { key: 'D# major' })),
+      track(clip('b.wav', { key: 'C major' }), clip('c.wav', { key: 'G major', keySource: 'manual' })),
+    ]);
+    expect(keyOverrideResync(before, after)).toEqual([{ filename: 'a.wav', key: null, scale: null }]);
+    expect(keyOverrideResync(after, before)).toEqual([{ filename: 'a.wav', key: 'F', scale: 'minor' }]);
+  });
+
+  it('spells the manual key the way the backend expects (sharps)', () => {
+    const before = clipKeyStates([track(clip('a.wav', { key: 'C major' }))]);
+    const after = clipKeyStates([track(clip('a.wav', { key: 'Eb minor', keySource: 'manual' }))]);
+    expect(keyOverrideResync(before, after)).toEqual([{ filename: 'a.wav', key: 'D#', scale: 'minor' }]);
+    expect(keyOverrideResync(before, before)).toEqual([]);
+  });
+});
 
 describe('parseKey / shortKey', () => {
   it('parses analysis, project and short forms', () => {

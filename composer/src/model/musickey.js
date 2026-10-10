@@ -149,3 +149,36 @@ export function clipBadge(meta, { projectBpm, projectKey, minKeyConfidence = 0.5
 export function projectKey(keyNote, keyScale) {
   return keyNote ? `${keyNote} ${keyScale || 'minor'}` : null;
 }
+
+/**
+ * Key state of every file on the timeline: Map(filename -> {key, manual}) from clip meta
+ * (a key correction updates every clip of the file in one commit, so the first clip wins).
+ */
+export function clipKeyStates(tracks) {
+  const out = new Map();
+  for (const t of tracks || []) {
+    for (const c of t.clips || []) {
+      if (!c.filename || out.has(c.filename)) continue;
+      out.set(c.filename, { key: c.meta?.key || null, manual: c.meta?.keySource === 'manual' });
+    }
+  }
+  return out;
+}
+
+/**
+ * Server overrides to re-post after undo/redo replaced the document (`before` -> `after`,
+ * both from clipKeyStates): for every file on the timeline in both whose key or manual flag
+ * changed, {filename, key, scale} for POST /api/analyze/override (key null = back to the
+ * detected key). The server override is the source of truth for the library and analysis,
+ * so undoing "Set clip key" undoes it there too.
+ */
+export function keyOverrideResync(before, after) {
+  const out = [];
+  for (const [filename, now] of after) {
+    const was = before.get(filename);
+    if (!was || (was.key === now.key && was.manual === now.manual)) continue;
+    const k = now.manual ? parseKey(now.key) : null;
+    out.push(k ? { filename, key: NOTE_NAMES[k.tonic], scale: k.scale } : { filename, key: null, scale: null });
+  }
+  return out;
+}
