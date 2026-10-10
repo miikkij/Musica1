@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   cleanMarkers, sortMarkers, sectionBounds, sectionAt, sectionList, clipsInSection,
   planDuplicateSection, nextPresetName, MARKER_PRESETS, MARKER_COLORS,
+  duplicateSectionAutomation, shiftLoopRegion,
 } from '../src/model/markers.js';
 
 const m = (id, time, name = id, color = '#4dabf7') => ({ id, time, name, color });
@@ -105,6 +106,34 @@ describe('planDuplicateSection', () => {
 
   it('returns null for an unknown marker', () => {
     expect(planDuplicateSection([], [m('a', 0)], 'z', 10)).toBeNull();
+  });
+});
+
+describe('Duplicate Section: automation and loop region', () => {
+  const plan = { start: 0, end: 4, length: 4 };
+
+  it('shifts automation points at or after the section end and copies the section points', () => {
+    const points = [{ time: 1, value: 0.5 }, { time: 4, value: 1 }, { time: 9, value: 0.2 }, { time: 12, value: 0.2 }];
+    expect(duplicateSectionAutomation(points, plan)).toEqual([
+      { time: 1, value: 0.5 }, { time: 5, value: 0.5 }, { time: 8, value: 1 }, { time: 13, value: 0.2 }, { time: 16, value: 0.2 },
+    ]);
+    expect(points[2].time).toBe(9); // input untouched
+    expect(duplicateSectionAutomation([], plan)).toEqual([]);
+    expect(duplicateSectionAutomation(undefined, plan)).toEqual([]);
+  });
+
+  it('leaves points before the section alone', () => {
+    const p = { start: 4, end: 8, length: 4 };
+    expect(duplicateSectionAutomation([{ time: 2, value: 0.3 }, { time: 8, value: 0.9 }], p))
+      .toEqual([{ time: 2, value: 0.3 }, { time: 12, value: 0.9 }]);
+  });
+
+  it('shifts a loop region that starts at or after the section end, leaves others', () => {
+    expect(shiftLoopRegion({ start: 8, end: 12 }, plan)).toEqual({ start: 12, end: 16 });
+    expect(shiftLoopRegion({ start: 4, end: 6 }, plan)).toEqual({ start: 8, end: 10 });
+    expect(shiftLoopRegion({ start: 2, end: 6 }, plan)).toEqual({ start: 2, end: 6 }); // straddles
+    expect(shiftLoopRegion({ start: 0, end: 2 }, plan)).toEqual({ start: 0, end: 2 }); // inside
+    expect(shiftLoopRegion(null, plan)).toBeNull();
   });
 });
 

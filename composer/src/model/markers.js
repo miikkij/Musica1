@@ -86,7 +86,8 @@ export function clipsInSection(tracks, { start, end }) {
 /**
  * Duplicate Section: copy the clips that start in the section (and the markers in it)
  * to right after it, and shift every clip and marker at or after the section end right
- * by the section length. Clips that start before the section are left alone.
+ * by the section length. Clips that start before the section are left alone. Automation
+ * and the loop region follow with duplicateSectionAutomation / shiftLoopRegion.
  * @returns {{start, end, length, copyClipIds, shiftClipIds, copyMarkers: {name,color,time}[], shiftMarkerIds}|null}
  */
 export function planDuplicateSection(tracks, markers, id, arrangementEnd = 0, minLength = 1) {
@@ -105,6 +106,34 @@ export function planDuplicateSection(tracks, markers, id, arrangementEnd = 0, mi
     .map(x => ({ name: x.name, color: x.color, time: x.time + length }));
   const shiftMarkerIds = sorted.filter(x => x.time >= end - EPS).map(x => x.id);
   return { start, end, length, copyClipIds, shiftClipIds, copyMarkers, shiftMarkerIds };
+}
+
+/**
+ * Volume automation after Duplicate Section (plan from planDuplicateSection): points at or
+ * after the section end shift right by the section length, and the section's own points are
+ * copied into the duplicate, so the copy sounds like the original. Returns a new sorted array.
+ */
+export function duplicateSectionAutomation(points, { start, end, length }) {
+  const out = [];
+  for (const p of points || []) {
+    if (p.time >= end - EPS) {
+      out.push({ ...p, time: p.time + length });
+    } else {
+      out.push({ ...p });
+      if (p.time >= start - EPS) out.push({ ...p, time: p.time + length });
+    }
+  }
+  return out.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * The loop region after Duplicate Section: shifted right by the section length when it
+ * starts at or after the section end; left alone when it straddles or lies before it.
+ */
+export function shiftLoopRegion(region, { end, length }) {
+  if (!region) return region;
+  if (region.start >= end - EPS) return { ...region, start: region.start + length, end: region.end + length };
+  return region;
 }
 
 /** The first preset name not used yet (cycles back to Intro when all are used). */

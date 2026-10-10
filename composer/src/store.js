@@ -19,7 +19,9 @@ import { insertPoint, deletePoint } from './model/automation.js';
 import { splitClipFields } from './model/clipedit.js';
 import { AI_SEAM_FADE } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
-import { planDuplicateSection, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME } from './model/markers.js';
+import {
+  planDuplicateSection, duplicateSectionAutomation, shiftLoopRegion, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME,
+} from './model/markers.js';
 import { newId } from './model/ids.js';
 import { clampTrackHeight } from './model/trackheader.js';
 import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
@@ -718,8 +720,9 @@ export function deleteMarker(id) {
 
 /**
  * Duplicate the section that starts at marker `id` (model/markers.js planDuplicateSection):
- * its clips and markers are copied right after it, everything later shifts right by the
- * section length. One undo entry. Returns { copies, plan } or null.
+ * its clips, markers and automation points are copied right after it; later clips, markers,
+ * automation and a loop region that starts after it shift right by the section length.
+ * One undo entry. Returns { copies, plan } or null.
  */
 export function duplicateSection(id) {
   const marker = findMarker(id);
@@ -738,6 +741,10 @@ export function duplicateSection(id) {
   const shiftMarkers = new Set(plan.shiftMarkerIds);
   for (const m of doc.markers) if (shiftMarkers.has(m.id)) m.time += plan.length;
   doc.markers = sortMarkers([...doc.markers, ...plan.copyMarkers.map(m => ({ id: newId(), ...m }))]);
+  for (const t of doc.tracks) {
+    if (t.automation && t.automation.length) t.automation = duplicateSectionAutomation(t.automation, plan);
+  }
+  doc.loopRegion = shiftLoopRegion(doc.loopRegion, plan);
   commit(`Duplicate section "${marker.name}"`);
   return { copies, plan };
 }

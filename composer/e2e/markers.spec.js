@@ -93,3 +93,47 @@ test('marker menu: recolor, loop section, select section clips, delete', async (
   await page.click('#context-menu .ctx-item[data-action="marker-delete"]');
   expect(await markers(page)).toEqual([]);
 });
+
+test('duplicate section shifts automation and the loop region too, one undo step', async ({ page, pageErrors }) => {
+  const project = {
+    version: 2, name: 'dup', bpm: 120, timeSignature: [4, 4], masterVolume: 1, loopRegion: { start: 4, end: 6 },
+    generationOpts: {},
+    markers: [{ id: 'm1', time: 0, name: 'Intro', color: '#4dabf7' }, { id: 'm2', time: 2, name: 'Verse', color: '#e94560' }],
+    tracks: [{
+      id: 't1', name: 'Keys', color: '#e94560', volume: 1, pan: 0, mute: false, solo: false,
+      automation: [{ time: 1, value: 0.5 }, { time: 4, value: 0.2 }],
+      clips: [
+        { id: 'c1', filename: 'pad.wav', startTime: 0, offset: 0, duration: 2, loopCount: 1, meta: {} },
+        { id: 'c2', filename: 'pad.wav', startTime: 4, offset: 0, duration: 2, loopCount: 1, meta: {} },
+      ],
+    }],
+  };
+  await page.addInitScript((p) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('composer_autosave', JSON.stringify(p));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, project);
+  await mockApi(page);
+  await page.goto('/');
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(2);
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  const before = await getState(page);
+  const histBefore = (await getHistory(page)).size;
+
+  await page.mouse.click(box.x + timeX(0) + 5, box.y + FLAG_Y, { button: 'right' });
+  await expect(page.locator('#ctx-marker-title')).toHaveText('Intro');
+  await page.click('#context-menu .ctx-item[data-action="section-duplicate"]');
+
+  const after = await getState(page);
+  expect(after.tracks[0].clips.map((c) => c.startTime).sort((a, b) => a - b)).toEqual([0, 2, 6]);
+  // The section's point (1 s) is copied to 3 s; the point at the section end shifts 4 -> 6.
+  expect(after.tracks[0].automation).toEqual([{ time: 1, value: 0.5 }, { time: 3, value: 0.5 }, { time: 6, value: 0.2 }]);
+  expect(after.loopRegion).toEqual({ start: 6, end: 8 });
+  expect((await getHistory(page)).size).toBe(histBefore + 1);
+
+  await page.keyboard.press('Control+z');
+  const undone = await getState(page);
+  expect(undone.tracks[0].automation).toEqual(before.tracks[0].automation);
+  expect(undone.loopRegion).toEqual(before.loopRegion);
+});
