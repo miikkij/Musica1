@@ -105,6 +105,12 @@ test('meters run while playing (track and master, loudness readout) and idle whe
   await page.click('#btn-stop');
   await expect.poll(async () => (await page.evaluate(() => window.__musica.getMeters())).active).toBe(false);
   await expect(page.locator('#master-lufs')).toHaveText('— LUFS');
+
+  // A deleted track's meter is dropped (undo removes the track the drop created).
+  expect(Object.keys((await page.evaluate(() => window.__musica.getMeters())).tracks)).toHaveLength(1);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(0);
+  await expect.poll(async () => Object.keys((await page.evaluate(() => window.__musica.getMeters())).tracks)).toEqual([]);
 });
 
 test('separate pan/volume gestures are separate undo steps; double-click reset is its own', async ({ page, pageErrors }) => {

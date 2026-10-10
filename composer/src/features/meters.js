@@ -7,11 +7,11 @@
  * buffers preallocated by audio/mixer.js; nothing is allocated per frame. Meters idle
  * (blank) while stopped. Math: model/meter.js.
  */
-import { doc } from '../store.js';
+import { doc, subscribe } from '../store.js';
 import * as player from '../audio/player.js';
 import { audioCtx } from '../audio/context.js';
 import {
-  PeakMeter, ShortTermLoudness, peakOf, meanSquare, dbToFraction, formatLufs,
+  PeakMeter, ShortTermLoudness, peakOf, meanSquare, dbToFraction, formatLufs, pruneTrackMeters,
 } from '../model/meter.js';
 import { addOverlayListener, setTrackMeterPainter } from '../engine.js';
 
@@ -177,6 +177,8 @@ export function initMeters() {
   }
   addOverlayListener(tick);
   setTrackMeterPainter(paintTrack);
+  // Deleted tracks (delete, undo, load, New) drop their meters.
+  subscribe('change', () => pruneTrackMeters(trackMeters, doc.tracks.map(t => t.id)));
 }
 
 /** Read-only snapshot for tests and the console. */

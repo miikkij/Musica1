@@ -1,8 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import {
   ampToDb, dbToFraction, peakOf, meanSquare, PeakMeter, ShortTermLoudness, formatLufs, lufsFromMeanSquare,
-  CLIP_AMP, METER_FLOOR_DB,
+  CLIP_AMP, METER_FLOOR_DB, pruneTrackMeters,
 } from '../src/model/meter.js';
+
+describe('pruneTrackMeters', () => {
+  it('drops meters of tracks that no longer exist', () => {
+    const m = new Map([['a', 1], ['b', 2], ['c', 3]]);
+    expect(pruneTrackMeters(m, ['a', 'c', 'z'])).toBe(1);
+    expect([...m.keys()]).toEqual(['a', 'c']);
+    expect(pruneTrackMeters(m, [])).toBe(2);
+    expect(m.size).toBe(0);
+  });
+});
 
 describe('levels', () => {
   it('converts amplitude to dB and to a 0..1 meter fraction', () => {

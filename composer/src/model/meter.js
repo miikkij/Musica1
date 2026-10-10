@@ -118,6 +118,19 @@ export class ShortTermLoudness {
   }
 }
 
+/** Drop per-track meters whose track no longer exists. Returns how many were removed. */
+export function pruneTrackMeters(meters, liveIds) {
+  const keep = new Set(liveIds);
+  let removed = 0;
+  for (const id of [...meters.keys()]) {
+    if (!keep.has(id)) {
+      meters.delete(id);
+      removed++;
+    }
+  }
+  return removed;
+}
+
 /** "≈ −14 LUFS", or "— LUFS" for silence. */
 export function formatLufs(lufs) {
   if (!(lufs > -70)) return '— LUFS';
