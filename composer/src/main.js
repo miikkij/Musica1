@@ -83,6 +83,7 @@ import {
   findMarker, deleteMarker, setMarkerColor,
 } from './store.js';
 import * as player from './audio/player.js';
+import { envelopeStats } from './audio/envelope.js';
 
 const STORAGE_KEY = 'composer_autosave';   // project v2 JSON (older autosaves are migrated on load)
 const VIEW_KEY = 'composer_view';          // zoom; view state is not part of the project
@@ -823,6 +824,8 @@ if (import.meta.env.DEV) {
     getHistory: () => historyInfo(),
     isDirty: () => isDirty(),
     getMeters: () => meterState(),
+    // Envelope scheduling fallbacks (browser refused a gain curve); should stay 0.
+    getEnvelopeStats: () => ({ ...envelopeStats }),
     // What the track headers show (canvas text): pan and volume readouts.
     getHeaderReadouts: () => doc.tracks.map(t => ({ pan: panLabel(t.pan), volume: formatDb(t.volume) })),
     getTransport: () => ({

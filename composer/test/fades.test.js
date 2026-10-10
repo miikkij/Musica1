@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   DECLICK, equalPower, effectiveFades, fadeGainAt, clipEnvelope, envelopeEvents, evaluateEvents,
+  envelopeParamOps, curveAsRamps, CURVE_GAP,
 } from '../src/model/fades.js';
 import { passesInWindow } from '../src/model/loop.js';
 
@@ -91,5 +92,75 @@ describe('scheduled envelope events', () => {
     expect(evaluateEvents(events, DECLICK / 2)).toBeCloseTo(Math.SQRT1_2, 4);
     expect(evaluateEvents(events, 1)).toBe(1);
     expect(evaluateEvents(events, 2)).toBeCloseTo(0, 6);
+  });
+});
+
+describe('envelope param ops (what the player schedules)', () => {
+  it('uses one curve when the fade-in and fade-out meet', () => {
+    const clip = { startTime: 0.3, duration: 2, loopCount: 1, fadeIn: 1.2, fadeOut: 0.8 };
+    const events = envelopeEvents(clip, 0.3, 2.3);
+    expect(events.filter((e) => e.type === 'curve')).toHaveLength(1);
+    const env = clipEnvelope(clip);
+    for (let k = 0; k <= 200; k++) {
+      const t = 0.3 + (2 * k) / 200;
+      expect(Math.abs(evaluateEvents(events, t) - fadeGainAt(t - 0.3, env))).toBeLessThan(2e-5);
+    }
+  });
+
+  it('never lets a curve start before the previous one ends in ctx time', () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let n = 0; n < 2000; n++) {
+      const dur = 0.5 + rand() * 8;
+      const clip = { startTime: rand() * 30, duration: dur, loopCount: 1 + Math.floor(rand() * 3), fadeIn: rand() * dur, fadeOut: rand() * dur };
+      const t0 = clip.startTime - rand() * 0.1;
+      const ctx0 = 3 + rand() * 500;
+      const ctxOf = (t) => ctx0 + (t - t0);
+      for (const pass of passesInWindow(clip, t0, t0 + 1000, { fromStart: true })) {
+        const ops = envelopeParamOps(envelopeEvents(clip, pass.time, pass.time + pass.length), ctxOf);
+        let lastEnd = -Infinity;
+        for (const op of ops) {
+          if (op.method === 'curve') {
+            expect(op.time).toBeGreaterThan(lastEnd);
+            lastEnd = op.time + op.duration;
+          } else {
+            expect(op.time).toBeGreaterThanOrEqual(lastEnd);
+          }
+        }
+      }
+    }
+  });
+
+  it('nudges a rounding overlap by CURVE_GAP', () => {
+    const a = { type: 'curve', time: 0, duration: 1, values: new Float32Array([0, 1]) };
+    const b = { type: 'curve', time: 1, duration: 1, values: new Float32Array([1, 0]) };
+    const ctxOf = (t) => (t === 1 ? 1 - 1e-16 : t); // the second start rounds a hair early
+    const ops = envelopeParamOps([a, b], ctxOf);
+    expect(ops[1].time).toBeCloseTo(1 + CURVE_GAP, 12);
+    expect(ops[1].time).toBeGreaterThan(ops[0].time + ops[0].duration);
+  });
+
+  it('trims a curve already under way to the audio clock instead of shifting it', () => {
+    const clip = { startTime: 0, duration: 4, loopCount: 1, fadeIn: 2 };
+    const events = envelopeEvents(clip, 0, 4);
+    const env = clipEnvelope(clip);
+    const ops = envelopeParamOps(events, (t) => 10 + t, 11); // clock is 1 s into the fade-in
+    const curve = ops.find((o) => o.method === 'curve');
+    expect(curve.time).toBe(11);
+    expect(curve.time + curve.duration).toBeCloseTo(12, 9); // still ends with the fade
+    expect(curve.values[0]).toBeCloseTo(fadeGainAt(1, env), 4);
+    expect(curve.values[curve.values.length - 1]).toBeCloseTo(1, 6);
+  });
+
+  it('holds the end value of a curve that is already over', () => {
+    const events = [{ type: 'curve', time: 0, duration: 1, values: new Float32Array([1, 0.5]) }];
+    expect(envelopeParamOps(events, (t) => t, 5)).toEqual([{ method: 'set', value: 0.5, time: 1 }]);
+  });
+
+  it('falls back to ramps along the curve, not a step to its end', () => {
+    const op = { method: 'curve', time: 2, duration: 1, values: new Float32Array([0, 1, 0]) };
+    const ramps = curveAsRamps(op, 4);
+    expect(ramps.map((r) => r.time)).toEqual([2.25, 2.5, 2.75, 3]);
+    expect(ramps.map((r) => r.value)).toEqual([0.5, 1, 0.5, 0]);
   });
 });

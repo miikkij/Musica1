@@ -88,10 +88,84 @@ export function envelopeEvents(clip, a, b, { declick = DECLICK } = {}) {
   const outStart = Math.max(a, E - env.fadeOut, cursor);
   const outEnd = Math.min(b, E);
   if (outEnd - outStart > minSpan) {
-    if (outStart > cursor + minSpan) events.push({ type: 'set', time: outStart, value: at(outStart) });
-    events.push(curve(outStart, outEnd));
+    const last = events[events.length - 1];
+    if (last.type === 'curve' && outStart <= cursor + minSpan) {
+      // The fade-out starts where the fade-in ends: one curve over both, so the two can
+      // never overlap by a rounding error (setValueCurveAtTime throws on any overlap).
+      events[events.length - 1] = curve(last.time, outEnd);
+    } else {
+      if (outStart > cursor + minSpan) events.push({ type: 'set', time: outStart, value: at(outStart) });
+      events.push(curve(outStart, outEnd));
+    }
   }
   return events;
+}
+
+/** Linear interpolation inside a curve event's values at progress x in 0..1. */
+function curveValueAt(values, x) {
+  const n = values.length;
+  const pos = Math.max(0, Math.min(1, x)) * (n - 1);
+  const i = Math.min(n - 2, Math.floor(pos));
+  return values[i] + (values[i + 1] - values[i]) * (pos - i);
+}
+
+/** Gap kept between consecutive scheduled curves (seconds, far below one sample). */
+export const CURVE_GAP = 1e-7;
+
+/**
+ * AudioParam calls for envelope events (envelopeEvents) in AudioContext time, robust against
+ * the two ways setValueCurveAtTime can throw or misplace a curve:
+ *  - ctx-time rounding: ctxOf(t) is a float sum, so a curve may start a hair before the
+ *    previous one ends. Each curve starts at least CURVE_GAP after the previous curve's end
+ *    (and every set is at or after it).
+ *  - a late window (audio clock already past the curve start): the curve is trimmed to the
+ *    part still ahead (`now` .. end), resampled from the same values, instead of being
+ *    shifted later at full length.
+ * Returns [{method:'set', value, time}] and [{method:'curve', values, time, duration}].
+ */
+export function envelopeParamOps(events, ctxOf, now = -Infinity) {
+  const ops = [];
+  let lastEnd = -Infinity;
+  for (const ev of events) {
+    if (ev.type === 'set') {
+      ops.push({ method: 'set', value: ev.value, time: Math.max(ctxOf(ev.time), lastEnd) });
+      continue;
+    }
+    const start = ctxOf(ev.time);
+    const end = start + ev.duration;
+    const s = Math.max(start, lastEnd + CURVE_GAP, now);
+    const remaining = end - s;
+    const n = ev.values.length;
+    if (remaining <= 1e-6) {
+      // Nothing (audible) left of this curve: hold its final value from its end on.
+      ops.push({ method: 'set', value: ev.values[n - 1], time: Math.max(end, lastEnd) });
+      lastEnd = Math.max(end, lastEnd);
+      continue;
+    }
+    let values = ev.values;
+    if (s > start) {
+      const from = (s - start) / ev.duration;
+      const m = Math.max(2, Math.ceil(n * (1 - from)));
+      values = new Float32Array(m);
+      for (let i = 0; i < m; i++) values[i] = curveValueAt(ev.values, from + ((1 - from) * i) / (m - 1));
+    }
+    ops.push({ method: 'curve', values, time: s, duration: remaining });
+    lastEnd = end;
+  }
+  return ops;
+}
+
+/**
+ * Linear-ramp approximation of a curve op (`segments` ramps), for the fallback when the
+ * browser still refuses a curve: it follows the shape instead of stepping to the end value.
+ */
+export function curveAsRamps(op, segments = 32) {
+  const ramps = [];
+  for (let k = 1; k <= segments; k++) {
+    const x = k / segments;
+    ramps.push({ value: curveValueAt(op.values, x), time: op.time + op.duration * x });
+  }
+  return ramps;
 }
 
 /**

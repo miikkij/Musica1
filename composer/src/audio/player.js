@@ -13,6 +13,7 @@ import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
 import { envelopeEvents } from '../model/fades.js';
+import { scheduleEnvelope } from './envelope.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
   structureSignature as transportSignature } from '../model/transport.js';
 import { barDuration } from '../model/timebase.js';
@@ -100,22 +101,6 @@ function scheduleClick(when, accent) {
   trackNode(osc, when + 0.06);
 }
 
-/**
- * Schedule a clip's fade envelope (model/fades.js) for one pass on its gain param, so
- * fades and de-click ramps sound exactly like the export.
- */
-function scheduleEnvelope(param, events, ctxOf) {
-  for (const ev of events) {
-    try {
-      if (ev.type === 'set') param.setValueAtTime(ev.value, ctxOf(ev.time));
-      else param.setValueCurveAtTime(ev.values, Math.max(audioCtx.currentTime, ctxOf(ev.time)), ev.duration);
-    } catch (err) {
-      // Overlap after a late window: fall back to the curve's end value.
-      if (ev.type === 'curve') param.setValueAtTime(ev.values[ev.values.length - 1], ctxOf(ev.time + ev.duration));
-    }
-  }
-}
-
 function scheduleWindow(w) {
   const ctxOf = (t) => w.ctx0 + (t - w.t0);
 
@@ -133,14 +118,18 @@ function scheduleWindow(w) {
       if (clip.missing || clip.mute || !clip.buffer) continue;
       for (const pass of passesInWindow(clip, w.t0, w.t1, { fromStart: w.fromStart, limit: w.limit })) {
         if (pass.length <= 0.0005 || pass.bufferOffset >= clip.buffer.duration) continue;
+        // A late window starts the pass where the audio clock is (the envelope is trimmed
+        // the same way), instead of shifting the whole pass later.
+        const now = audioCtx.currentTime;
+        const late = Math.max(0, now - ctxOf(pass.time));
+        if (late >= pass.length - 0.0005) continue;
         const src = audioCtx.createBufferSource();
         src.buffer = clip.buffer;
         const clipGain = audioCtx.createGain();
-        scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length), ctxOf);
+        scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length), ctxOf, now);
         src.connect(clipGain);
         clipGain.connect(input);
-        const when = Math.max(audioCtx.currentTime, ctxOf(pass.time));
-        src.start(when, pass.bufferOffset, pass.length);
+        src.start(ctxOf(pass.time) + late, pass.bufferOffset + late, pass.length - late);
         trackNode(src);
       }
     }
