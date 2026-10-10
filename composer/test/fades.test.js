@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DECLICK, equalPower, effectiveFades, fadeGainAt, clipEnvelope, envelopeEvents, evaluateEvents,
   envelopeParamOps, curveAsRamps, CURVE_GAP,
-  isSeamless, seamEdges, declickOptions, fadeProgress, fadeProgressFields,
+  isSeamless, seamEdges, declickOptions, fadeProgress, fadeProgressFields, passEnvelopeOptions,
 } from '../src/model/fades.js';
 import { splitClipFields } from '../src/model/clipedit.js';
 import { passesInWindow } from '../src/model/loop.js';
@@ -294,5 +294,32 @@ describe('fade progress fields', () => {
     expect(fadeProgressFields({ fadeIn: 1, fadeInFrom: 0.25, fadeInTo: 1, fadeOut: 1, fadeOutTo: 0.5 }))
       .toEqual({ fadeInFrom: 0.25, fadeOutTo: 0.5 });
     expect(fadeProgressFields({ fadeIn: 1 })).toEqual({});
+  });
+});
+
+describe('loop-wrap de-click ramps (playback only)', () => {
+  it('ramps a pass cut at the loop end down to silence and a resumed pass up from it', () => {
+    const clip = { startTime: 0, duration: 4, loopCount: 1 };
+    const out = envelopeEvents(clip, 1, 3, { rampOut: DECLICK });   // pass cut at the wrap (3 s)
+    expect(evaluateEvents(out, 2)).toBe(1);
+    expect(evaluateEvents(out, 3 - DECLICK / 2)).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(evaluateEvents(out, 3)).toBeCloseTo(0, 6);
+    const back = envelopeEvents(clip, 1, 4, { rampIn: DECLICK });   // resumed at the loop start (1 s)
+    expect(evaluateEvents(back, 1)).toBe(0);
+    expect(evaluateEvents(back, 1 + DECLICK / 2)).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(evaluateEvents(back, 2)).toBe(1);
+    // ... multiplied with the clip's own fade.
+    const faded = envelopeEvents({ ...clip, fadeOut: 2 }, 1, 3, { rampOut: DECLICK });
+    const env = clipEnvelope({ ...clip, fadeOut: 2 });
+    expect(evaluateEvents(faded, 2.5)).toBeCloseTo(fadeGainAt(2.5, env), 4);
+    expect(evaluateEvents(faded, 3)).toBeCloseTo(0, 6);
+  });
+
+  it('passEnvelopeOptions turns the pass wrap flags into ramps', () => {
+    const clip = { id: 'c', startTime: 0, duration: 4, loopCount: 1 };
+    expect(passEnvelopeOptions(new Map(), clip, { wrapIn: true, wrapOut: true }))
+      .toEqual({ declickIn: true, declickOut: true, rampIn: DECLICK, rampOut: DECLICK });
+    expect(passEnvelopeOptions(new Map([['c', { in: true, out: false }]]), clip, {}))
+      .toEqual({ declickIn: false, declickOut: true, rampIn: 0, rampOut: 0 });
   });
 });

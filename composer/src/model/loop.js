@@ -54,9 +54,13 @@ export function contentEnd(tracks) {
  * `limit` (the loop region end), so nothing plays past the wrap point. With a
  * `phase` (see clipedit.js) the first pass starts mid-segment.
  *
- * @returns {Array<{time:number, bufferOffset:number, length:number}>}
+ * Loop-wrap edges are flagged for a playback de-click ramp: `wrapOut` on a pass cut at
+ * `limit` before the clip's own end, `wrapIn` on a pass resumed mid-way at t0 in the first
+ * window after a wrap (`wrapped`).
+ *
+ * @returns {Array<{time:number, bufferOffset:number, length:number, wrapIn?:true, wrapOut?:true}>}
  */
-export function passesInWindow(clip, t0, t1, { fromStart = false, limit = Infinity } = {}) {
+export function passesInWindow(clip, t0, t1, { fromStart = false, limit = Infinity, wrapped = false } = {}) {
   const out = [];
   const dur = clip.duration;
   if (!(dur > 0) || !(clip.loopCount > 0)) return out;
@@ -71,11 +75,17 @@ export function passesInWindow(clip, t0, t1, { fromStart = false, limit = Infini
     if (passStart >= t1 || passStart >= end) break;
     const passEnd = Math.min(nominal + dur, end);
     if (passEnd <= t0) continue;
+    const cut = limit < clipEnd(clip) - 1e-9 && passEnd >= limit - 1e-9 && nominal + dur > limit + 1e-9;
+    let pass = null;
     if (passStart >= t0) {
-      out.push({ time: passStart, bufferOffset: offset + (passStart - nominal), length: passEnd - passStart });
+      pass = { time: passStart, bufferOffset: offset + (passStart - nominal), length: passEnd - passStart };
     } else if (fromStart) {
-      out.push({ time: t0, bufferOffset: offset + (t0 - nominal), length: passEnd - t0 });
+      pass = { time: t0, bufferOffset: offset + (t0 - nominal), length: passEnd - t0 };
+      if (wrapped) pass.wrapIn = true;
     }
+    if (!pass) continue;
+    if (cut) pass.wrapOut = true;
+    out.push(pass);
   }
   return out;
 }

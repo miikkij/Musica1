@@ -234,6 +234,14 @@ export function declickOptions(seams, clip) {
   return { declickIn: !(s && s.in), declickOut: !(s && s.out) };
 }
 
+/**
+ * envelopeEvents options for one playback pass (loop.js passesInWindow): the clip's seams,
+ * plus DECLICK ramps where the pass is cut by, or resumes after, a loop-region wrap.
+ */
+export function passEnvelopeOptions(seams, clip, pass) {
+  return { ...declickOptions(seams, clip), rampIn: pass.wrapIn ? DECLICK : 0, rampOut: pass.wrapOut ? DECLICK : 0 };
+}
+
 // ── Split ────────────────────────────────────────────────────────────────────
 
 /** Progress line of a clip's fades: in = {x0, k} (x at τ=0, per second), out = {y0, k} (x at the end, per second before it). */
@@ -304,11 +312,10 @@ function curvePoints(duration, timescale) {
 }
 
 /**
- * Pieces of a clip's span (clip seconds) where the gain varies, each with the shortest
- * timescale of what varies in it: [{s, e, ts, dc}] sorted; the gain is constant between.
- * Adjacent pieces without a de-click ramp merge (fade-in meeting fade-out = one curve).
+ * What varies in a clip's envelope, in clip seconds: [{s, e, ts, dc}] (ts = shortest
+ * timescale, for the point density; dc = a de-click ramp).
  */
-function varyingPieces(env) {
+function envelopeComponents(env) {
   const L = env.length;
   const comps = [];
   if (env.dcIn > 0) comps.push({ s: 0, e: env.dcIn, ts: env.dcIn, dc: true });
@@ -321,8 +328,17 @@ function varyingPieces(env) {
     comps.push({ s: Math.max(0, L - (1 - env.outTo) / k), e: L, ts: 1 / k, dc: false });
   }
   if (env.dcOut > 0) comps.push({ s: L - env.dcOut, e: L, ts: env.dcOut, dc: true });
-  const cuts = [...new Set([0, L, ...comps.flatMap((c) => [c.s, c.e])])]
-    .filter((x) => x >= 0 && x <= L).sort((a, b) => a - b);
+  return comps;
+}
+
+/**
+ * Pieces of [lo, hi] where any component varies: [{s, e, ts, dc}] sorted, the gain constant
+ * between them. Adjacent pieces without a de-click ramp merge (fade-in meeting fade-out =
+ * one curve); ramps stay separate so their curves get enough points.
+ */
+function varyingPieces(comps, lo, hi) {
+  const cuts = [...new Set([lo, hi, ...comps.flatMap((c) => [c.s, c.e])])]
+    .filter((x) => x >= lo && x <= hi).sort((a, b) => a - b);
   const pieces = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
     const s = cuts[i];
@@ -347,18 +363,26 @@ function varyingPieces(env) {
  * seconds: [{type:'set', time, value}] and [{type:'curve', time, duration, values}] for
  * AudioParam.setValueAtTime / setValueCurveAtTime. Curves are in time order and never
  * overlap (envelopeParamOps keeps them apart in AudioContext time); between them the gain
- * holds. `declickIn` / `declickOut` false = seamless seam (see seamEdges).
+ * holds. `declickIn` / `declickOut` false = seamless seam (see seamEdges). `rampIn` /
+ * `rampOut` (seconds) add playback-only de-click ramps at a and b (the loop-region wrap).
  */
-export function envelopeEvents(clip, a, b, { declick = DECLICK, declickIn = true, declickOut = true } = {}) {
+export function envelopeEvents(clip, a, b, { declick = DECLICK, declickIn = true, declickOut = true, rampIn = 0, rampOut = 0 } = {}) {
   const env = clipEnvelope(clip, declick, { declickIn, declickOut });
   const S = clip.startTime;
-  const at = (t) => fadeGainAt(t - S, env);
+  const at = (t) => {
+    let g = fadeGainAt(t - S, env);
+    if (rampIn > 0 && t < a + rampIn) g *= equalPower((t - a) / rampIn);
+    if (rampOut > 0 && t > b - rampOut) g *= equalPower((b - t) / rampOut);
+    return g;
+  };
+  const comps = envelopeComponents(env).map((c) => ({ ...c, s: S + c.s, e: S + c.e }));
+  if (rampIn > 0) comps.push({ s: a, e: Math.min(b, a + rampIn), ts: rampIn, dc: true });
+  if (rampOut > 0) comps.push({ s: Math.max(a, b - rampOut), e: b, ts: rampOut, dc: true });
   const events = [];
   const minSpan = 1e-6;
   let cursor = a; // events describe [a, cursor)
-  for (const p of varyingPieces(env)) {
-    const s = Math.max(a, S + p.s);
-    const e = Math.min(b, S + p.e);
+  for (const p of varyingPieces(comps, a, b)) {
+    const { s, e } = p;
     if (e - s <= minSpan) continue;
     if (s > cursor + minSpan) events.push({ type: 'set', time: cursor, value: at(cursor) }); // hold until it
     const n = curvePoints(e - s, p.ts);

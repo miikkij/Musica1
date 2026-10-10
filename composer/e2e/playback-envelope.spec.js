@@ -56,3 +56,42 @@ test('scheduled fades match the model when fade-in and fade-out meet', async ({ 
   expect(result.failures).toEqual([]);
   expect(result.fallbacks).toBe(0);
 });
+
+test('the loop-region wrap is de-clicked on both sides', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.goto('/');
+  const r = await page.evaluate(async () => {
+    const { PlaybackClock } = await import('/src/model/transport.js');
+    const { passesInWindow } = await import('/src/model/loop.js');
+    const { envelopeEvents, passEnvelopeOptions, seamEdges } = await import('/src/model/fades.js');
+    const { scheduleEnvelope } = await import('/src/audio/envelope.js');
+    const sr = 16000;
+    const ctx = new OfflineAudioContext(1, sr * 2, sr);
+    // A 4 s clip under a 1..2 s loop region, playback from 1.5 s: wraps at ctx 0.6 s.
+    const clip = { id: 'c', filename: 'x.wav', startTime: 0, offset: 0, duration: 4, loopCount: 1 };
+    const seams = seamEdges([clip]);
+    const clock = new PlaybackClock(1.5, 0.1, { start: 1, end: 2 });
+    for (let until = 0.2; until <= 1.9; until += 0.1) {
+      for (const w of clock.advance(until)) {
+        const ctxOf = (t) => w.ctx0 + (t - w.t0);
+        for (const pass of passesInWindow(clip, w.t0, w.t1, { fromStart: w.fromStart, limit: w.limit, wrapped: !!w.wrapped })) {
+          const src = new ConstantSourceNode(ctx, { offset: 1 });
+          const g = ctx.createGain();
+          scheduleEnvelope(g.gain, envelopeEvents(clip, pass.time, pass.time + pass.length, passEnvelopeOptions(seams, clip, pass)), ctxOf, 0);
+          src.connect(g);
+          g.connect(ctx.destination);
+          src.start(ctxOf(pass.time));
+          src.stop(ctxOf(pass.time + pass.length));
+        }
+      }
+    }
+    const data = (await ctx.startRendering()).getChannelData(0);
+    const at = (t) => data[Math.round(t * sr)];
+    const wrap = 0.6;
+    return { before: at(wrap - 0.05), nearEnd: at(wrap - 0.0005), nearStart: at(wrap + 0.0005), after: at(wrap + 0.05) };
+  });
+  expect(r.before).toBeCloseTo(1, 3);
+  expect(r.after).toBeCloseTo(1, 3);
+  expect(r.nearEnd).toBeLessThan(0.2);   // ramped down into the wrap ...
+  expect(r.nearStart).toBeLessThan(0.2); // ... and up again after it
+});

@@ -44,8 +44,9 @@ export class PlaybackClock {
   /**
    * Timeline windows covering AudioContext time up to `until` that have not been handed
    * out yet. Windows are split at the loop end; the first window after a start or wrap
-   * has fromStart=true (sounds already in progress there must be started mid-way).
-   * @returns {Array<{t0:number, t1:number, ctx0:number, fromStart:boolean, limit:number}>}
+   * has fromStart=true (sounds already in progress there must be started mid-way); the first
+   * window after a loop wrap also has wrapped=true (resumed sounds get a de-click ramp).
+   * @returns {Array<{t0:number, t1:number, ctx0:number, fromStart:boolean, limit:number, wrapped?:true}>}
    */
   advance(until) {
     const out = [];
@@ -56,12 +57,14 @@ export class PlaybackClock {
       const tlFrom = seg.tl0 + (this.scheduledCtx - seg.ctx0);
       const tlTo = Math.min(tlFrom + (until - this.scheduledCtx), limit);
       if (tlTo > tlFrom) {
-        out.push({ t0: tlFrom, t1: tlTo, ctx0: seg.ctx0 + (tlFrom - seg.tl0), fromStart: seg.fresh, limit });
+        const w = { t0: tlFrom, t1: tlTo, ctx0: seg.ctx0 + (tlFrom - seg.tl0), fromStart: seg.fresh, limit };
+        if (seg.fresh && seg.wrap) w.wrapped = true;
+        out.push(w);
       }
       seg.fresh = false;
       this.scheduledCtx = seg.ctx0 + (tlTo - seg.tl0);
       if (this.loop && tlTo >= limit - 1e-9) {
-        this.segments.push({ ctx0: this.scheduledCtx, tl0: this.loop.start, fresh: true });
+        this.segments.push({ ctx0: this.scheduledCtx, tl0: this.loop.start, fresh: true, wrap: true });
         if (this.segments.length > 8) this.segments.splice(1, this.segments.length - 8);
       }
     }

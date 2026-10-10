@@ -37,7 +37,7 @@ describe('PlaybackClock', () => {
     const ws = round(c.advance(10.3));
     expect(ws).toEqual([
       { t0: 1.9, t1: 2, ctx0: 10, fromStart: true, limit: 2 },
-      { t0: 1, t1: 1.2, ctx0: 10.1, fromStart: true, limit: 2 },
+      { t0: 1, t1: 1.2, ctx0: 10.1, fromStart: true, limit: 2, wrapped: true }, // after a loop wrap
     ]);
     expect(c.timelineAt(10.05)).toBeCloseTo(1.95);
     expect(c.timelineAt(10.15)).toBeCloseTo(1.05);

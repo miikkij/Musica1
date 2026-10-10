@@ -55,10 +55,28 @@ describe('loop math', () => {
       const c = clip({ loopCount: 2, offset: 0.5 });
       expect(passesInWindow(c, 0, 20, { limit: 7 })).toEqual([
         { time: 2, bufferOffset: 0.5, length: 4 },
-        { time: 6, bufferOffset: 0.5, length: 1 },
+        { time: 6, bufferOffset: 0.5, length: 1, wrapOut: true },
       ]);
       expect(passesInWindow(c, 4, 20, { fromStart: true, limit: 5 })).toEqual([
-        { time: 4, bufferOffset: 2.5, length: 1 },
+        { time: 4, bufferOffset: 2.5, length: 1, wrapOut: true },
+      ]);
+    });
+
+    it('flags the loop-wrap edges for de-click ramps', () => {
+      const c = clip({ loopCount: 2 }); // 2..10
+      // A pass cut by the loop end (before the clip's own end) ends at the wrap.
+      expect(passesInWindow(c, 0, 20, { limit: 7 })).toEqual([
+        { time: 2, bufferOffset: 0, length: 4 },
+        { time: 6, bufferOffset: 0, length: 1, wrapOut: true },
+      ]);
+      // After a wrap, a pass resumed mid-way starts at the loop start.
+      expect(passesInWindow(c, 3, 5, { fromStart: true, wrapped: true, limit: 7 })).toEqual([
+        { time: 3, bufferOffset: 1, length: 3, wrapIn: true },
+      ]);
+      // A clip that ends exactly at the loop end keeps its own edge; a pass starting at the
+      // loop start isn't resumed.
+      expect(passesInWindow(clip(), 2, 9, { fromStart: true, wrapped: true, limit: 6 })).toEqual([
+        { time: 2, bufferOffset: 0, length: 4 },
       ]);
     });
 
