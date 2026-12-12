@@ -350,7 +350,8 @@ async function matchTempo() {
     });
     toast(`${formatBpm(bpm)} → ${formatBpm(doc.bpm)} BPM`, 'success', 2500);
   } catch (err) {
-    if (!err.cancelled) toast(`Tempo match failed: ${err.message}`, 'error');
+    // Job failures (analysis or stretch run as jobs) are already toasted by the jobs panel.
+    if (!err.cancelled && !err.jobFailed) toast(`Tempo match failed: ${err.message}`, 'error');
   }
 }
 
@@ -374,7 +375,7 @@ async function transpose() {
     });
     toast(`Transposed ${delta > 0 ? '+' : ''}${delta} st${newKey ? ` → ${shortKey(newKey)}` : ''}`, 'success', 2500);
   } catch (err) {
-    if (!err.cancelled) toast(`Transpose failed: ${err.message}`, 'error');
+    if (!err.cancelled && !err.jobFailed) toast(`Transpose failed: ${err.message}`, 'error');
   }
 }
 

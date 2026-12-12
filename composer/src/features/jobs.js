@@ -31,51 +31,66 @@ function labelFor(job) {
   return trackers.get(job.id)?.label || job.kind || 'Job';
 }
 
+// Rows are kept per job and updated in place (progress arrives up to 10 times a second):
+// rebuilding them would drop keyboard focus and re-enable a Cancel that was just pressed.
+const rows = new Map(); // id -> {row, name, pct, fill, msg, cancel}
+
+function createRow(job) {
+  const row = document.createElement('div');
+  row.className = 'job-row';
+  row.dataset.jobId = job.id;
+  const head = document.createElement('div');
+  head.className = 'job-head';
+  const name = document.createElement('span');
+  name.className = 'job-label';
+  const pct = document.createElement('span');
+  pct.className = 'job-pct';
+  const cancel = document.createElement('button');
+  cancel.className = 'job-cancel';
+  cancel.title = 'Cancel';
+  cancel.textContent = '×';
+  cancel.addEventListener('click', () => {
+    cancel.disabled = true;
+    cancelJob(job.id).catch((err) => {
+      cancel.disabled = false;
+      toast(`Cancel failed: ${err.message}`, 'error');
+    });
+  });
+  head.append(name, pct, cancel);
+  const bar = document.createElement('div');
+  bar.className = 'job-bar';
+  const fill = document.createElement('div');
+  fill.className = 'job-bar-fill';
+  bar.appendChild(fill);
+  const msg = document.createElement('div');
+  msg.className = 'job-msg';
+  row.append(head, bar, msg);
+  return { row, name, pct, fill, msg, cancel };
+}
+
 function render() {
   const el = ensurePanel();
   const list = activeJobs(jobs);
   el.hidden = list.length === 0;
-  el.replaceChildren(...list.map((job) => {
-    const row = document.createElement('div');
-    row.className = 'job-row';
-    row.dataset.jobId = job.id;
-
-    const head = document.createElement('div');
-    head.className = 'job-head';
-    const name = document.createElement('span');
-    name.className = 'job-label';
-    name.textContent = labelFor(job);
-    const pct = document.createElement('span');
-    pct.className = 'job-pct';
-    pct.textContent = progressLabel(job);
-    const cancel = document.createElement('button');
-    cancel.className = 'job-cancel';
-    cancel.title = 'Cancel';
-    cancel.setAttribute('aria-label', `Cancel ${labelFor(job)}`);
-    cancel.textContent = '×';
-    cancel.addEventListener('click', () => {
-      cancel.disabled = true;
-      cancelJob(job.id).catch((err) => toast(`Cancel failed: ${err.message}`, 'error'));
-    });
-    head.append(name, pct, cancel);
-
-    const bar = document.createElement('div');
-    bar.className = 'job-bar';
-    const fill = document.createElement('div');
-    fill.className = 'job-bar-fill';
-    fill.style.width = `${Math.round((job.progress || 0) * 100)}%`;
-    if (job.state === 'queued') fill.classList.add('queued');
-    bar.appendChild(fill);
-
-    row.append(head, bar);
-    if (job.message) {
-      const msg = document.createElement('div');
-      msg.className = 'job-msg';
-      msg.textContent = job.message;
-      row.appendChild(msg);
+  const live = new Set(list.map((j) => j.id));
+  for (const [id, r] of rows) {
+    if (!live.has(id)) { r.row.remove(); rows.delete(id); }
+  }
+  list.forEach((job, i) => {
+    let r = rows.get(job.id);
+    if (!r) { r = createRow(job); rows.set(job.id, r); }
+    const label = labelFor(job);
+    if (r.name.textContent !== label) {
+      r.name.textContent = label;
+      r.cancel.setAttribute('aria-label', `Cancel ${label}`);
     }
-    return row;
-  }));
+    r.pct.textContent = progressLabel(job);
+    r.fill.style.width = `${Math.round((job.progress || 0) * 100)}%`;
+    r.fill.classList.toggle('queued', job.state === 'queued');
+    r.msg.textContent = job.message || '';
+    r.msg.hidden = !job.message;
+    if (el.children[i] !== r.row) el.insertBefore(r.row, el.children[i] || null);
+  });
 }
 
 function settle(job) {

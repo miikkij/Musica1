@@ -12,6 +12,7 @@
  *   Escape go back, Enter/Space activate, Escape at the top closes the menu.
  * - Shortcut hints are right-aligned (data-shortcut, or a resolver set by the actions registry).
  */
+import { toast } from './toast.js';
 
 const menu = document.getElementById('context-menu');
 let actionCallback = null;
@@ -176,7 +177,11 @@ function activate(item) {
     focusItem(levelItems(sub)[0]);
     return;
   }
-  if (item.classList.contains('disabled')) return; // greyed out: its title says why
+  if (item.classList.contains('disabled')) {
+    // Greyed out: say why (the title tooltip alone never reaches keyboard users).
+    if (item.title) toast(item.title, 'info', 5000);
+    return;
+  }
   const handler = featureHandlers.get(item);
   hideContextMenu();
   if (handler) handler();

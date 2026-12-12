@@ -223,8 +223,14 @@ function songDialog() {
       { label: 'Cancel', action: () => finish(null) },
       {
         label: 'Generate', primary: true, action: () => {
-          const prompt = document.getElementById('ai-song-prompt').value.trim();
-          if (!prompt) { toast('Enter a style prompt', 'warning'); finish(null); return; }
+          const promptEl = document.getElementById('ai-song-prompt');
+          const prompt = promptEl.value.trim();
+          if (!prompt) {
+            // Keep the dialog (and any lyrics typed into it) open.
+            toast('Enter a style prompt', 'warning');
+            promptEl.focus();
+            return false;
+          }
           finish({
             prompt,
             lyrics: document.getElementById('ai-song-lyrics').value,
@@ -232,11 +238,7 @@ function songDialog() {
           });
         },
       },
-    ]);
-    // Closing with Escape or a click outside resolves as cancelled.
-    const overlay = document.querySelector('.dialog-overlay:last-of-type');
-    new MutationObserver((_, obs) => {
-      if (!document.body.contains(overlay)) { obs.disconnect(); finish(null); }
-    }).observe(document.body, { childList: true });
+    // Closing with Escape or a click outside resolves as cancelled (finish ignores repeats).
+    ], { onClose: () => finish(null) });
   });
 }

@@ -2,7 +2,7 @@ import { saveProject, loadProject, listProjects } from './api.js';
 import { openExportDialog } from './features/export-dialog.js';
 import { contentEnd } from './model/loop.js';
 import { barDuration } from './model/timebase.js';
-import { toast, dialogPrompt, dialogSelect } from './toast.js';
+import { toast, dialogPrompt, dialogSelect, showDialog } from './toast.js';
 import { isValidProjectName } from './model/savestate.js';
 import { getGenOpts, loadGenOpts, resetGenOpts } from './sidebar.js';
 import { serializeProject, deserializeProject } from './model/project.js';
@@ -120,7 +120,8 @@ export function resetProject(projectState) {
  */
 export async function saveProjectUI(projectState, { saveAs = false } = {}) {
   let name = projectName;
-  if (saveAs || !name) {
+  const asked = saveAs || !name;
+  if (asked) {
     const answer = await dialogPrompt('Save project as:', projectName || 'my-project');
     if (!answer || !answer.trim()) return false;
     name = answer.trim();
@@ -129,6 +130,8 @@ export async function saveProjectUI(projectState, { saveAs = false } = {}) {
     toast('Project names may use letters, digits, spaces, "-", "_" and "." (max 64, no leading dot)', 'warning', 6000);
     return false;
   }
+  // A typed name that belongs to another saved project would replace it without a word.
+  if (asked && name.toLowerCase() !== projectName.toLowerCase() && !(await confirmOverwrite(name))) return false;
   try {
     const prev = projectName;
     projectName = name;
@@ -144,6 +147,28 @@ export async function saveProjectUI(projectState, { saveAs = false } = {}) {
     toast(`Failed to save project: ${err.message}`, 'error');
     return false;
   }
+}
+
+/** True when no other saved project has this name (case-insensitive, as on Windows), or the user agrees to replace it. */
+async function confirmOverwrite(name) {
+  let existing = [];
+  try {
+    existing = await listProjects();
+  } catch {
+    return true; // can't tell; the save itself reports a dead backend
+  }
+  const taken = (existing || []).find((p) => String(p).toLowerCase() === name.toLowerCase());
+  if (!taken) return true;
+  return new Promise((resolve) => {
+    let answered = false;
+    const answer = (v) => () => { answered = true; resolve(v); };
+    const body = document.createElement('p');
+    body.textContent = `A project named "${taken}" already exists. Replace it with this one?`;
+    showDialog('Replace project?', body.outerHTML, [
+      { label: 'Cancel', action: answer(false) },
+      { label: 'Replace', primary: true, action: answer(true) },
+    ], { onClose: () => { if (!answered) resolve(false); } });
+  });
 }
 
 /**

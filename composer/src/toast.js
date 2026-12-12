@@ -324,7 +324,8 @@ export function dialogSelect(title, options) {
  * Show a dialog with custom HTML content and action buttons.
  * @param {string} title
  * @param {string} htmlContent
- * @param {Array<{label: string, primary?: boolean, action: Function}>} buttons
+ * @param {Array<{label: string, primary?: boolean, action: Function}>} buttons — an action that
+ *   returns `false` keeps the dialog open (e.g. a required field is empty)
  * @param {{onClose?: Function}} [opts] — onClose runs after every close (button, Esc, backdrop)
  */
 export function showDialog(title, htmlContent, buttons = [], { onClose = null } = {}) {
@@ -369,7 +370,7 @@ export function showDialog(title, htmlContent, buttons = [], { onClose = null } 
     el.className = btn.primary ? 'dialog-btn dialog-ok' : 'dialog-btn dialog-cancel';
     el.textContent = btn.label;
     el.addEventListener('click', () => {
-      btn.action();
+      if (btn.action() === false) return;
       close();
     });
     btnRow.appendChild(el);

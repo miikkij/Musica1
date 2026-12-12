@@ -8,6 +8,26 @@ import { exportParams } from './model/exportopts.js';
 
 const BASE = '/api';
 
+/** Most calls answer at once (long work runs as a job); a hung backend fails them after this. */
+export const API_TIMEOUT_MS = 30_000;
+
+/**
+ * fetch(`/api${path}`) with a timeout, so a hung backend can never leave a dialog or a
+ * button waiting forever. A timeout rejects with `err.timeout = true`.
+ */
+async function request(path, { timeoutMs = API_TIMEOUT_MS, ...init } = {}) {
+  try {
+    return await fetch(`${BASE}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    if (e?.name === 'TimeoutError') {
+      const err = new Error(`The server did not answer within ${Math.round(timeoutMs / 1000)} s`);
+      err.timeout = true;
+      throw err;
+    }
+    throw e;
+  }
+}
+
 async function handleResponse(res) {
   if (!res.ok) {
     let body = null;
@@ -29,13 +49,13 @@ async function handleResponse(res) {
 
 /** GET /api/clips — list all WAV clips with metadata */
 export async function fetchClips() {
-  const res = await fetch(`${BASE}/clips`);
+  const res = await request(`/clips`);
   return handleResponse(res);
 }
 
 /** GET /api/generators — generators with capabilities, availability (+reason) and params_schema */
 export async function fetchGenerators({ fresh = false } = {}) {
-  return handleResponse(await fetch(`${BASE}/generators${fresh ? '?fresh=1' : ''}`));
+  return handleResponse(await request(`/generators${fresh ? '?fresh=1' : ''}`));
 }
 
 /**
@@ -44,7 +64,7 @@ export async function fetchGenerators({ fresh = false } = {}) {
  * @returns {Promise<Object>} the job ({job_id, id, state, ...}); follow it with trackJob()
  */
 export async function startGeneration(body) {
-  const res = await fetch(`${BASE}/generate`, {
+  const res = await request(`/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -58,7 +78,7 @@ export async function startGeneration(body) {
  * @param {Object} project
  */
 export async function saveProject(name, project) {
-  const res = await fetch(`${BASE}/project/${encodeURIComponent(name)}`, {
+  const res = await request(`/project/${encodeURIComponent(name)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(project),
@@ -71,13 +91,13 @@ export async function saveProject(name, project) {
  * @param {string} name
  */
 export async function loadProject(name) {
-  const res = await fetch(`${BASE}/project/${encodeURIComponent(name)}`);
+  const res = await request(`/project/${encodeURIComponent(name)}`);
   return handleResponse(res);
 }
 
 /** GET /api/project — list all saved projects */
 export async function listProjects() {
-  const res = await fetch(`${BASE}/project`);
+  const res = await request(`/project`);
   return handleResponse(res);
 }
 
@@ -91,7 +111,8 @@ export async function listProjects() {
  */
 export async function exportMix(project, format = 'wav', { targetLufs = null, start = null, end = null } = {}) {
   const params = new URLSearchParams(exportParams({ format, targetLufs, start, end }));
-  const res = await fetch(`${BASE}/export?${params}`, {
+  const res = await request(`/export?${params}`, {
+    timeoutMs: 15 * 60_000, // a long mix with a loudness target takes a while
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(project),
@@ -121,7 +142,8 @@ export async function exportMix(project, format = 'wav', { targetLufs = null, st
 export async function stretchClip(filename, { originalBpm = null, targetBpm = null, semitones = 0, engine = null } = {}) {
   const body = { filename, original_bpm: originalBpm, target_bpm: targetBpm, semitones };
   if (engine) body.engine = engine;
-  const res = await fetch(`${BASE}/stretch`, {
+  const res = await request(`/stretch`, {
+    timeoutMs: 10 * 60_000, // stretching runs inline
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -134,7 +156,8 @@ export async function stretchClip(filename, { originalBpm = null, targetBpm = nu
  * @returns {Promise<{status: 'done', analysis: Object}|{status: 'queued', job: Object}>}
  */
 export async function analyzeClip(filename, force = false) {
-  const res = await fetch(`${BASE}/analyze`, {
+  const res = await request(`/analyze`, {
+    timeoutMs: 2 * 60_000, // short clips are analysed inline
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename, force }),
@@ -149,7 +172,7 @@ export async function analyzeClip(filename, force = false) {
  * @returns {Promise<{filename, key, scale, key_confidence, key_source, meta}>}
  */
 export async function overrideClipKey(filename, key, scale = null) {
-  const res = await fetch(`${BASE}/analyze/override`, {
+  const res = await request(`/analyze/override`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename, key, scale: key == null ? null : scale }),
@@ -159,7 +182,7 @@ export async function overrideClipKey(filename, key, scale = null) {
 
 /** GET /api/stems/presets — [{id, label, stems, engine, available}] */
 export async function fetchStemPresets() {
-  return handleResponse(await fetch(`${BASE}/stems/presets`));
+  return handleResponse(await request(`/stems/presets`));
 }
 
 /**
@@ -168,7 +191,8 @@ export async function fetchStemPresets() {
  * @returns {Promise<{status: 'done', result: Object}|{status: 'queued', job: Object}>}
  */
 export async function splitStems(filename, preset) {
-  const res = await fetch(`${BASE}/stems`, {
+  const res = await request(`/stems`, {
+    timeoutMs: 2 * 60_000,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename, preset }),
@@ -180,15 +204,15 @@ export async function splitStems(filename, preset) {
 
 /** GET /api/jobs — all known jobs, newest first */
 export async function fetchJobs() {
-  return handleResponse(await fetch(`${BASE}/jobs`));
+  return handleResponse(await request(`/jobs`));
 }
 
 /** GET /api/jobs/{id} */
 export async function fetchJob(id) {
-  return handleResponse(await fetch(`${BASE}/jobs/${encodeURIComponent(id)}`));
+  return handleResponse(await request(`/jobs/${encodeURIComponent(id)}`));
 }
 
 /** POST /api/jobs/{id}/cancel */
 export async function cancelJob(id) {
-  return handleResponse(await fetch(`${BASE}/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }));
+  return handleResponse(await request(`/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }));
 }

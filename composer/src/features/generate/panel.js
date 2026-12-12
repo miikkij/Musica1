@@ -30,6 +30,7 @@ let projectState = null;
 let getOptions = () => ({});
 let prefs = { generator: 'rc_gradio', mode: 'loop', values: {} };
 let activeJobId = null;
+let starting = false; // a POST /api/generate is in flight
 const els = {};
 
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PANEL_KEY) || '{}')); } catch { /* defaults */ }
@@ -310,7 +311,7 @@ async function follow(job, label, matchTempo = null) {
 
 async function generate() {
   const gen = current();
-  if (!gen) return;
+  if (!gen || starting) return;
   const prompt = els.prompt.value.trim();
   const values = { ...valuesFor(gen.id), prompt };
   let project = projectInfo();
@@ -341,6 +342,10 @@ async function generate() {
  * the request (so results can run again) and follow it to the end.
  */
 async function submit(body, { label, prompt, matchTempo = null }) {
+  // A double click must not queue two GPU jobs: one request starts at a time.
+  if (starting) return;
+  starting = true;
+  els.btn.disabled = true;
   setStatus('Starting...');
   let job;
   try {
@@ -349,6 +354,10 @@ async function submit(body, { label, prompt, matchTempo = null }) {
     setStatus(`Error: ${err.message}`, 'error');
     if (/not available|not running|connect/i.test(err.message)) refreshGenerators({ fresh: true });
     return;
+  } finally {
+    starting = false;
+    const gen = current();
+    els.btn.disabled = !gen || !gen.available;
   }
   recordJob({
     id: job.id, generator: body.generator, mode: body.mode, label, prompt, state: job.state, matchTempo, request: body,
