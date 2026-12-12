@@ -186,3 +186,6 @@ projects/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+# Brainstorming tool state (local only)
+.superpowers/
