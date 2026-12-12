@@ -98,7 +98,10 @@ export function drawFades(clip, x1, x2, y, h, isSelected, xfade = null) {
   const len = clipEnd(clip) - clip.startTime;
   // Explicit fades (no de-click), partial fades left by a split, and crossfades with
   // overlapping clips (drawn in blue where the crossfade is longer than the clip's own fade).
-  const env = clipEnvelope(clip, 0, { xfadeIn: xfade?.in || 0, xfadeOut: xfade?.out || 0 });
+  const env = clipEnvelope(clip, 0, xfade ? {
+    xfadeIn: xfade.in, xfadeOut: xfade.out,
+    xfadeInFrom: xfade.inFrom, xfadeInTo: xfade.inTo, xfadeOutFrom: xfade.outFrom, xfadeOutTo: xfade.outTo,
+  } : {});
   const xIn = (xfade?.in || 0) > (clip.fadeIn || 0);
   const xOut = (xfade?.out || 0) > (clip.fadeOut || 0);
   const drawCurve = (fromT, toT, crossfade) => {

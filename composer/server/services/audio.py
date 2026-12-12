@@ -147,21 +147,25 @@ def _progress(clip: dict) -> tuple[float, float, float, float]:
 
 def clip_envelope(clip: dict, length: float, declick: float = DECLICK_SECONDS,
                   declick_in: bool = True, declick_out: bool = True,
-                  xfade_in: float = 0.0, xfade_out: float = 0.0) -> dict:
+                  xfade: dict | None = None) -> dict:
     """Effective envelope of a clip ``length`` s long (model/fades.js ``clipEnvelope``): fade spans
     after de-click and overlap scaling, progress fields, extra de-click ramps for mid-curve edges,
     and where the gain stops/starts varying. ``declick_in``/``declick_out`` False = seamless seam.
-    ``xfade_in``/``xfade_out`` (seconds, ``crossfade_edges``): a plain edge fades at least that long."""
+    ``xfade`` (``crossfade_specs``): this clip's share of a crossfade (in/out length and progress);
+    it replaces a plain edge whose own fade is shorter than the crossfade's whole curve."""
     in_from, in_to, out_from, out_to = _progress(clip)
     fi = _num(clip.get("fadeIn"), 0.0)
     fo = _num(clip.get("fadeOut"), 0.0)
     fi = fi if fi > 0 else 0.0
     fo = fo if fo > 0 else 0.0
-    # Crossfades lengthen plain edges only (a partial fade keeps its curve).
-    if xfade_in > fi and in_from <= _PEPS:
-        fi = xfade_in
-    if xfade_out > fo and out_to <= _PEPS:
-        fo = xfade_out
+    if xfade:
+        plain_in = fi == 0 or (in_from <= _PEPS and in_to >= 1 - _PEPS)
+        plain_out = fo == 0 or (out_to <= _PEPS and out_from >= 1 - _PEPS)
+        x_in, x_out = xfade.get("in", 0.0), xfade.get("out", 0.0)
+        if x_in > 0 and plain_in and x_in / max(_PEPS, xfade["in_to"] - xfade["in_from"]) > fi + _PEPS:
+            fi, in_from, in_to = x_in, xfade["in_from"], xfade["in_to"]
+        if x_out > 0 and plain_out and x_out / max(_PEPS, xfade["out_from"] - xfade["out_to"]) > fo + _PEPS:
+            fo, out_from, out_to = x_out, xfade["out_from"], xfade["out_to"]
     env = {"fade_in": 0.0, "fade_out": 0.0, "length": length, "in_from": in_from, "in_to": in_to,
            "out_from": out_from, "out_to": out_to, "dc_in": 0.0, "dc_out": 0.0, "in_end": 0.0,
            "out_start": max(length, 0.0), "scaled": False}
@@ -260,33 +264,66 @@ def seam_edges(clips: list[dict]) -> dict[int, tuple[bool, bool]]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
-def crossfade_edges(spans: list[tuple[float, float]]) -> dict[int, tuple[float, float]]:
-    """Crossfades of a track's audible clips (model/fades.js ``crossfadeEdges``): for each staggered
-    overlap (the right clip starts after the left starts, before it ends, and ends after it) the left
-    fades out and the right fades in over the overlap. ``spans`` are (start, end) seconds; returns
-    index -> (fade-in s, fade-out s) for the clips that have one."""
-    order = sorted(range(len(spans)), key=lambda i: spans[i][0])
-    out: dict[int, list[float]] = {}
-    for a_pos, i in enumerate(order):
-        a_start, a_end = spans[i]
-        for j in order[a_pos + 1:]:
-            b_start, b_end = spans[j]
-            if b_start >= a_end - SEAM_EPS:
-                break
-            if b_start <= a_start + SEAM_EPS or b_end <= a_end + SEAM_EPS:
+def crossfade_specs(clips: list[dict], spans: list[tuple[float, float]]) -> dict[int, dict]:
+    """Crossfades of a track's audible clips (model/fades.js ``crossfadeEdges``): clips joined by
+    seamless seams form a chain; a staggered overlap of two chains (the right one starts after the
+    left starts, before it ends, and ends after it) fades the left chain out and the right one in
+    over the overlap, and each piece of a chain gets its share of that curve. ``spans`` are each
+    clip's (start, end) seconds. Returns index -> {in, in_from, in_to, out, out_from, out_to}."""
+    n = len(spans)
+    order = sorted(range(n), key=lambda i: spans[i][0])
+    nxt: dict[int, int] = {}
+    prv: dict[int, int] = {}
+    for i in order:
+        for j in order:
+            if i == j or j in prv or i in nxt:
                 continue
-            overlap = a_end - b_start
-            ea = out.setdefault(i, [0.0, 0.0])
-            eb = out.setdefault(j, [0.0, 0.0])
-            ea[1] = max(ea[1], overlap)
-            eb[0] = max(eb[0], overlap)
-    return {k: (v[0], v[1]) for k, v in out.items()}
+            if is_seamless(clips[i], clips[j]):
+                nxt[i], prv[j] = j, i
+    chains = []
+    for head in order:
+        if head in prv:
+            continue
+        members = [head]
+        while members[-1] in nxt:
+            members.append(nxt[members[-1]])
+        chains.append({"members": members, "start": spans[head][0], "end": spans[members[-1]][1],
+                       "fin": 0.0, "fout": 0.0})
+    chains.sort(key=lambda c: c["start"])
+    for a_pos, a in enumerate(chains):
+        for b in chains[a_pos + 1:]:
+            if b["start"] >= a["end"] - SEAM_EPS:
+                break
+            if b["start"] <= a["start"] + SEAM_EPS or b["end"] <= a["end"] + SEAM_EPS:
+                continue
+            overlap = a["end"] - b["start"]
+            a["fout"] = max(a["fout"], overlap)
+            b["fin"] = max(b["fin"], overlap)
+    out: dict[int, dict] = {}
+    for ch in chains:
+        if not (ch["fin"] > 0 or ch["fout"] > 0):
+            continue
+        for m in ch["members"]:
+            s0, e0 = spans[m]
+            e = {"in": 0.0, "in_from": 0.0, "in_to": 1.0, "out": 0.0, "out_from": 1.0, "out_to": 0.0}
+            if ch["fin"] > 0:
+                hi = min(e0, ch["start"] + ch["fin"])
+                if hi > s0 + SEAM_EPS:
+                    e.update({"in": hi - s0, "in_from": (s0 - ch["start"]) / ch["fin"],
+                              "in_to": (hi - ch["start"]) / ch["fin"]})
+            if ch["fout"] > 0:
+                lo = max(s0, ch["end"] - ch["fout"])
+                if e0 > lo + SEAM_EPS:
+                    e.update({"out": e0 - lo, "out_from": (ch["end"] - lo) / ch["fout"],
+                              "out_to": (ch["end"] - e0) / ch["fout"]})
+            if e["in"] > 0 or e["out"] > 0:
+                out[m] = e
+    return out
 
 
 def _clip_samples(clip: dict, source: np.ndarray, sr: int,
                   declick_in: bool = True, declick_out: bool = True,
-                  lo: int = 0, hi: int | None = None,
-                  xfade_in: float = 0.0, xfade_out: float = 0.0) -> np.ndarray:
+                  lo: int = 0, hi: int | None = None, xfade: dict | None = None) -> np.ndarray:
     """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed),
     with the clip's fade envelope applied (``fadeIn``/``fadeOut``, partial-fade progress, de-click
     ramps except at seamless seams, see ``clip_envelope``).
@@ -320,8 +357,7 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
         out = seg[idx]  # fancy indexing copies
     # Fade envelope over the clip's whole length; only its varying regions are touched.
     length = total / sr
-    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out,
-                        xfade_in=xfade_in, xfade_out=xfade_out)
+    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out, xfade=xfade)
     a = min(total, int(np.ceil(env["in_end"] * sr)))
     b = max(a, total - int(np.ceil((length - env["out_start"]) * sr)) - 1)
     for r_lo, r_hi in ((0, a), (b, total)):
@@ -418,7 +454,7 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     master = _num(project.get("masterVolume"), 1.0)
 
     # Pass 1: what plays, and where (no audio rendered yet).
-    plan: list[tuple[dict, list[tuple[dict, int, int, bool, bool, float, float]]]] = []
+    plan: list[tuple[dict, list[tuple[dict, int, int, bool, bool, dict | None]]]] = []
     content_end = 0
     for track in active:
         clips = [c for c in (track.get("clips") or []) if isinstance(c, dict)]
@@ -439,8 +475,8 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
             for clip, _c_start, n, _di, _do in placed:
                 t0 = max(0.0, _num(clip.get("startTime"), 0.0))
                 spans.append((t0, t0 + n / sr))
-            xf = crossfade_edges(spans)
-            placed = [(*p, *xf.get(k, (0.0, 0.0))) for k, p in enumerate(placed)]
+            xf = crossfade_specs([p[0] for p in placed], spans)
+            placed = [(*p, xf.get(k)) for k, p in enumerate(placed)]
             plan.append((track, placed))
     if content_end > MAX_RENDER_SECONDS * sr:
         raise RenderTooLongError(content_end / sr)
@@ -467,13 +503,12 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
         # Column 0..1 = stereo sum, column 2 = mono sum.
         buf = np.zeros((t_end - t_start, 3 if mixed else (2 if stereo else 1)), dtype=np.float32)
         stereo_active = np.zeros(t_end - t_start, dtype=bool) if mixed else None
-        for clip, c_start, n, declick_in, declick_out, xfade_in, xfade_out in inside:
+        for clip, c_start, n, declick_in, declick_out, xfade in inside:
             lo, hi = max(c_start, t_start), min(c_start + n, t_end)
             if hi <= lo:
                 continue
             part = _clip_samples(clip, sources[clip["filename"]], sr, declick_in=declick_in,
-                                 declick_out=declick_out, lo=lo - c_start, hi=hi - c_start,
-                                 xfade_in=xfade_in, xfade_out=xfade_out)
+                                 declick_out=declick_out, lo=lo - c_start, hi=hi - c_start, xfade=xfade)
             a, b = lo - t_start, lo - t_start + len(part)
             if not mixed:
                 buf[a:b] += part

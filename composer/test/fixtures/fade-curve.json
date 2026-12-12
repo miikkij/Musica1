@@ -650,7 +650,7 @@
   }
  ],
  "_comment_partial": "partialCases: clips with partial-fade progress (fadeInFrom/fadeInTo/fadeOutFrom/fadeOutTo) and per-edge de-click flags (false = seamless seam); points [clip time, gain]. seamCases: is_seamless(left, right).",
- "_comment_crossfade": "Crossfades (crossfadeEdges / crossfade_edges): a staggered overlap of two audible clips on one track gives the left clip a fade-out and the right one a fade-in as long as the overlap (equal-power crossfade). edges: clip index -> [fade-in s, fade-out s]; indexes not listed get none.",
+ "_comment_crossfade": "Crossfades (crossfadeEdges / crossfade_specs): a staggered overlap of two audible chains of clips on one track (clips joined by seamless seams form one chain) gives the left chain a fade-out and the right one a fade-in as long as the overlap (equal-power crossfade); each piece of a chain gets its share. edges: clip index -> [fade-in s, fade-out s]; progress (optional): clip index -> [inFrom, inTo, outFrom, outTo] (default [0,1,1,0]); indexes not listed get none.",
  "crossfadeCases": [
   {
    "name": "staggered overlap",
@@ -874,6 +874,126 @@
     "2": [
      2,
      1.5
+    ]
+   }
+  },
+  {
+   "name": "split inside the overlap",
+   "clips": [
+    {
+     "filename": "a.wav",
+     "startTime": 0,
+     "offset": 0,
+     "duration": 3.5,
+     "loopCount": 1
+    },
+    {
+     "filename": "a.wav",
+     "startTime": 3.5,
+     "offset": 3.5,
+     "duration": 0.5,
+     "loopCount": 1
+    },
+    {
+     "filename": "b.wav",
+     "startTime": 3,
+     "offset": 0,
+     "duration": 4,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     0,
+     0.5
+    ],
+    "1": [
+     0,
+     0.5
+    ],
+    "2": [
+     1,
+     0
+    ]
+   },
+   "progress": {
+    "0": [
+     0,
+     1,
+     1,
+     0.5
+    ],
+    "1": [
+     0,
+     1,
+     0.5,
+     0
+    ],
+    "2": [
+     0,
+     1,
+     1,
+     0
+    ]
+   }
+  },
+  {
+   "name": "split right clip inside the overlap",
+   "clips": [
+    {
+     "filename": "a.wav",
+     "startTime": 0,
+     "offset": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "filename": "b.wav",
+     "startTime": 3,
+     "offset": 0,
+     "duration": 0.25,
+     "loopCount": 1
+    },
+    {
+     "filename": "b.wav",
+     "startTime": 3.25,
+     "offset": 0.25,
+     "duration": 3.75,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     0,
+     1
+    ],
+    "1": [
+     0.25,
+     0
+    ],
+    "2": [
+     0.75,
+     0
+    ]
+   },
+   "progress": {
+    "0": [
+     0,
+     1,
+     1,
+     0
+    ],
+    "1": [
+     0,
+     0.25,
+     1,
+     0
+    ],
+    "2": [
+     0.25,
+     1,
+     1,
+     0
     ]
    }
   }

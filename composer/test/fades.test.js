@@ -334,6 +334,9 @@ describe('crossfades', () => {
       for (const [k, [fin, fout]] of Object.entries(c.edges)) {
         expect(got[k][0]).toBeCloseTo(fin, 9);
         expect(got[k][1]).toBeCloseTo(fout, 9);
+        const [inFrom, inTo, outFrom, outTo] = c.progress?.[k] || [0, 1, 1, 0];
+        const e = edges.get(`c${k}`);
+        expect([e.inFrom, e.inTo, e.outFrom, e.outTo].map((v) => +v.toFixed(9))).toEqual([inFrom, inTo, outFrom, outTo]);
       }
     });
   }
@@ -371,5 +374,30 @@ describe('crossfades', () => {
     const events = envelopeEvents(a, pass.time, pass.time + pass.length, passEnvelopeOptions(null, a, pass, xf));
     expect(evaluateEvents(events, 3.5)).toBeCloseTo(Math.SQRT1_2, 4); // float32 curve points
   });
+});
+
+describe('crossfades across a split', () => {
+  const gainOf = (clips, t) => {
+    const seams = seamEdges(clips);
+    const xf = crossfadeEdges(clips);
+    return clips.reduce((sum, c) => {
+      const tau = t - c.startTime;
+      const len = c.duration * c.loopCount;
+      if (tau < 0 || tau > len) return sum;
+      return sum + fadeGainAt(tau, clipEnvelope(c, undefined, declickOptions(seams, c, xf)));
+    }, 0);
+  };
+  const a = { id: 'a', filename: 'a.wav', startTime: 0, offset: 0, duration: 4, loopCount: 1 };
+  const b = { id: 'b', filename: 'b.wav', startTime: 3, offset: 0, duration: 4, loopCount: 1 };
+
+  for (const at of [3.5, 3.1, 3.9, 2.5]) {
+    it(`a split at ${at} s sounds like the unsplit clip`, () => {
+      const { left, right } = splitClipFields(a, at, declickOptions(seamEdges([a, b]), a));
+      const halves = [{ ...a, ...left, id: 'a1' }, { ...a, ...right, id: 'a2' }];
+      for (let t = 0.01; t < 7; t += 0.0625) {
+        expect(gainOf([...halves, b], t)).toBeCloseTo(gainOf([a, b], t), 6);
+      }
+    });
+  }
 });
 

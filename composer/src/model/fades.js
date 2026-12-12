@@ -100,17 +100,33 @@ export function plainFadeProgress(which) {
  * scaling, the progress fields, extra de-click ramps (dcIn/dcOut) for mid-curve edges, and
  * where the gain stops/starts varying (inEnd, outStart; clip seconds).
  * `declickIn` / `declickOut` false = that edge is a seamless seam (no de-click).
- * `xfadeIn` / `xfadeOut` (seconds, crossfadeEdges): the overlap with a neighbouring clip; a
- * plain edge fades over at least that long.
+ * `xfadeIn` / `xfadeOut` (seconds, crossfadeEdges): this clip's share of a crossfade, with its
+ * progress (`xfadeInFrom`/`xfadeInTo`, `xfadeOutFrom`/`xfadeOutTo`; partial when the clip is
+ * one piece of a seamless chain). It replaces a plain edge whose own fade is shorter than the
+ * crossfade's whole curve; an edge with its own partial fade keeps it.
  */
-export function clipEnvelope(clip, declick = DECLICK, { declickIn = true, declickOut = true, xfadeIn = 0, xfadeOut = 0 } = {}) {
+export function clipEnvelope(clip, declick = DECLICK, {
+  declickIn = true, declickOut = true,
+  xfadeIn = 0, xfadeOut = 0, xfadeInFrom = 0, xfadeInTo = 1, xfadeOutFrom = 1, xfadeOutTo = 0,
+} = {}) {
   const length = clipLength(clip);
-  const { inFrom, inTo, outFrom, outTo } = fadeProgress(clip);
+  let { inFrom, inTo, outFrom, outTo } = fadeProgress(clip);
   let fi = clip.fadeIn > 0 ? clip.fadeIn : 0;
   let fo = clip.fadeOut > 0 ? clip.fadeOut : 0;
-  // Crossfades lengthen plain edges only (a partial fade keeps its curve).
-  if (xfadeIn > fi && inFrom <= PEPS) fi = xfadeIn;
-  if (xfadeOut > fo && outTo <= PEPS) fo = xfadeOut;
+  // Crossfades replace plain edges only (a partial fade keeps its curve), when their whole
+  // curve (length / progress span) is longer than the clip's own fade.
+  const plainIn = fi === 0 || (inFrom <= PEPS && inTo >= 1 - PEPS);
+  const plainOut = fo === 0 || (outTo <= PEPS && outFrom >= 1 - PEPS);
+  if (xfadeIn > 0 && plainIn && xfadeIn / Math.max(PEPS, xfadeInTo - xfadeInFrom) > fi + PEPS) {
+    fi = xfadeIn;
+    inFrom = xfadeInFrom;
+    inTo = xfadeInTo;
+  }
+  if (xfadeOut > 0 && plainOut && xfadeOut / Math.max(PEPS, xfadeOutFrom - xfadeOutTo) > fo + PEPS) {
+    fo = xfadeOut;
+    outFrom = xfadeOutFrom;
+    outTo = xfadeOutTo;
+  }
   const env = { fadeIn: 0, fadeOut: 0, length, inFrom, inTo, outFrom, outTo, dcIn: 0, dcOut: 0, inEnd: 0, outStart: length > 0 ? length : 0, scaled: false };
   if (!(length > 0)) return env;
   // Does an explicit fade still vary at the opposite edge (a fade longer than the clip, or
@@ -244,27 +260,70 @@ export function seamEdges(clips) {
 const audible = (c) => c && !c.mute && !c.missing && c.duration > 0 && c.loopCount > 0;
 
 /**
- * Crossfades of a track's clips: Map(clip id -> {in, out}) in seconds, for every staggered
- * overlap of two audible clips (the right one starts after the left one starts, before it
- * ends, and ends after it). A clip inside another, clips starting together, and muted or
- * missing clips get none. services/audio.py `crossfade_edges` applies the same rule.
+ * Crossfades of a track's clips: Map(clip id -> {in, out, inFrom, inTo, outFrom, outTo}),
+ * lengths in seconds with the fade progress over them.
+ *
+ * Audible clips joined by seamless seams (isSeamless: the halves of a split, a loop continued
+ * by a copy) form one chain that sounds like one clip. A staggered overlap of two chains (the
+ * right one starts after the left one starts, before it ends, and ends after it) gives the
+ * left chain a fade-out and the right chain a fade-in as long as the overlap. Each piece of a
+ * chain gets its share of that curve: the whole curve on a single clip (progress 0..1), a
+ * partial fade on a piece that holds only part of it. A chain inside another, chains starting
+ * together, and muted or missing clips get none. services/audio.py `crossfade_specs` applies
+ * the same rule.
  */
 export function crossfadeEdges(clips) {
   const out = new Map();
-  const list = (clips || []).filter(audible).map((c) => ({ c, start: c.startTime, end: clipEnd(c) }));
+  const list = (clips || []).filter(audible).map((c) => ({ c, start: c.startTime, end: clipEnd(c), next: null, prev: null }));
   if (list.length < 2) return out;
   list.sort((a, b) => a.start - b.start);
-  const edge = (id) => out.get(id) || { in: 0, out: 0 };
-  for (let i = 0; i < list.length; i++) {
-    const A = list[i];
-    for (let j = i + 1; j < list.length && list[j].start < A.end - SEAM_EPS; j++) {
-      const B = list[j];
+  // Link seamless neighbours into chains (each piece has at most one next and one prev).
+  for (const left of list) {
+    for (const right of list) {
+      if (right === left || right.prev || left.next) continue;
+      if (Math.abs(right.start - left.end) <= SEAM_EPS && isSeamless(left.c, right.c)) {
+        left.next = right;
+        right.prev = left;
+      }
+    }
+  }
+  const chains = list.filter((p) => !p.prev).map((head) => {
+    const members = [];
+    for (let p = head; p; p = p.next) members.push(p);
+    return { members, start: head.start, end: members[members.length - 1].end, fin: 0, fout: 0 };
+  });
+  chains.sort((a, b) => a.start - b.start);
+  for (let i = 0; i < chains.length; i++) {
+    const A = chains[i];
+    for (let j = i + 1; j < chains.length && chains[j].start < A.end - SEAM_EPS; j++) {
+      const B = chains[j];
       if (B.start <= A.start + SEAM_EPS || B.end <= A.end + SEAM_EPS) continue;
       const overlap = A.end - B.start;
-      const a = edge(A.c.id);
-      const b = edge(B.c.id);
-      out.set(A.c.id, { in: a.in, out: Math.max(a.out, overlap) });
-      out.set(B.c.id, { in: Math.max(b.in, overlap), out: b.out });
+      A.fout = Math.max(A.fout, overlap);
+      B.fin = Math.max(B.fin, overlap);
+    }
+  }
+  for (const ch of chains) {
+    if (!(ch.fin > 0) && !(ch.fout > 0)) continue;
+    for (const m of ch.members) {
+      const e = { in: 0, out: 0, inFrom: 0, inTo: 1, outFrom: 1, outTo: 0 };
+      if (ch.fin > 0) {
+        const hi = Math.min(m.end, ch.start + ch.fin);
+        if (hi > m.start + SEAM_EPS) {
+          e.in = hi - m.start;
+          e.inFrom = (m.start - ch.start) / ch.fin;
+          e.inTo = (hi - ch.start) / ch.fin;
+        }
+      }
+      if (ch.fout > 0) {
+        const lo = Math.max(m.start, ch.end - ch.fout);
+        if (m.end > lo + SEAM_EPS) {
+          e.out = m.end - lo;
+          e.outFrom = (ch.end - lo) / ch.fout;
+          e.outTo = (ch.end - m.end) / ch.fout;
+        }
+      }
+      if (e.in > 0 || e.out > 0) out.set(m.c.id, e);
     }
   }
   return out;
@@ -279,7 +338,11 @@ export function declickOptions(seams, clip, xfades = null) {
   const opts = { declickIn: !(s && s.in), declickOut: !(s && s.out) };
   if (!xfades) return opts;
   const x = xfades.get(clip.id);
-  return { ...opts, xfadeIn: x ? x.in : 0, xfadeOut: x ? x.out : 0 };
+  if (!x) return { ...opts, xfadeIn: 0, xfadeOut: 0 };
+  return {
+    ...opts, xfadeIn: x.in, xfadeOut: x.out,
+    xfadeInFrom: x.inFrom ?? 0, xfadeInTo: x.inTo ?? 1, xfadeOutFrom: x.outFrom ?? 1, xfadeOutTo: x.outTo ?? 0,
+  };
 }
 
 /**
@@ -415,9 +478,9 @@ function varyingPieces(comps, lo, hi) {
  * `rampOut` (seconds) add playback-only de-click ramps at a and b (the loop-region wrap).
  */
 export function envelopeEvents(clip, a, b, {
-  declick = DECLICK, declickIn = true, declickOut = true, xfadeIn = 0, xfadeOut = 0, rampIn = 0, rampOut = 0,
+  declick = DECLICK, declickIn = true, declickOut = true, rampIn = 0, rampOut = 0, ...xfade
 } = {}) {
-  const env = clipEnvelope(clip, declick, { declickIn, declickOut, xfadeIn, xfadeOut });
+  const env = clipEnvelope(clip, declick, { declickIn, declickOut, ...xfade });
   const S = clip.startTime;
   const at = (t) => {
     let g = fadeGainAt(t - S, env);

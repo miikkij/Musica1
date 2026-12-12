@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from composer.server.services.audio import (
-    DECLICK_SECONDS, clip_envelope, crossfade_edges, effective_fades, envelope_gain, fade_gain, is_seamless,
+    DECLICK_SECONDS, clip_envelope, crossfade_specs, effective_fades, envelope_gain, fade_gain, is_seamless,
     mix_down,
 )
 from composer.tests.test_export import SR, write_wav
@@ -213,14 +213,29 @@ def test_fades_are_skipped_on_muted_clips_and_absent_fields_mean_declick_only(tm
 @pytest.mark.parametrize("case", FADE_FIXTURE["crossfadeCases"], ids=lambda c: c["name"])
 def test_crossfade_rule_matches_the_shared_fixture(case):
     audible = [i for i, c in enumerate(case["clips"]) if not c.get("mute") and not c.get("missing")]
-    spans = []
-    for i in audible:
-        c = case["clips"][i]
-        spans.append((c["startTime"], c["startTime"] + c["duration"] * c.get("loopCount", 1)))
-    got = {str(audible[k]): list(v) for k, v in crossfade_edges(spans).items()}
+    clips = [case["clips"][i] for i in audible]
+    spans = [(c["startTime"], c["startTime"] + c["duration"] * c.get("loopCount", 1)) for c in clips]
+    specs = crossfade_specs(clips, spans)
+    got = {str(audible[k]): v for k, v in specs.items()}
     assert sorted(got) == sorted(case["edges"])
-    for k, edge in case["edges"].items():
-        assert got[k] == pytest.approx(edge, abs=1e-9)
+    for k, (fin, fout) in case["edges"].items():
+        assert [got[k]["in"], got[k]["out"]] == pytest.approx([fin, fout], abs=1e-9)
+        prog = case.get("progress", {}).get(k, [0, 1, 1, 0])
+        assert [got[k]["in_from"], got[k]["in_to"], got[k]["out_from"], got[k]["out_to"]] == pytest.approx(prog, abs=1e-9)
+
+
+def test_exported_split_inside_a_crossfade_is_sample_identical(tmp_generations):
+    """Splitting a clip inside its crossfade changes nothing in the export."""
+    rng = np.random.default_rng(7)
+    write_wav(tmp_generations / "a.wav", (rng.standard_normal((4 * SR, 2)) * 0.2).astype(np.float32))
+    write_wav(tmp_generations / "b.wav", (rng.standard_normal((4 * SR, 2)) * 0.2).astype(np.float32))
+    a = {"filename": "a.wav", "startTime": 0, "offset": 0, "duration": 4, "loopCount": 1}
+    b = {"filename": "b.wav", "startTime": 3, "offset": 0, "duration": 4, "loopCount": 1}
+    a1 = {**a, "duration": 3.5}
+    a2 = {**a, "startTime": 3.5, "offset": 3.5, "duration": 0.5}
+    whole = render(tmp_generations, [a, b])
+    split = render(tmp_generations, [a1, a2, b])
+    np.testing.assert_allclose(split, whole, atol=1e-6)
 
 
 def test_exported_overlap_is_an_equal_power_crossfade(tmp_generations):
