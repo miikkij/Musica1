@@ -46,6 +46,11 @@ app.add_middleware(
 )
 
 
+# State-changing requests from other web sites are refused (CSRF): CORS only limits reading.
+from composer.server.config import GRADIO_URL as _GRADIO_URL  # noqa: E402
+from composer.server.security import CrossSiteGuard  # noqa: E402
+app.add_middleware(CrossSiteGuard, gradio_url=_GRADIO_URL)
+
 # Only answer requests addressed to this machine by name: a web page on another
 # host name that resolves to 127.0.0.1 (DNS rebinding) gets a 400.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
