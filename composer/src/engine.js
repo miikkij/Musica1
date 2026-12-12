@@ -14,6 +14,7 @@ import { clipEnvelope, fadeGainAt, plainFadeProgress } from './model/fades.js';
 import { planGroupMove, clipsInRect } from './model/selection.js';
 import { copyClips, pastePlan } from './model/clipboard.js';
 import { displayName } from './model/clipname.js';
+import { buildTrackLayout, trackTop, trackIndexAt } from './model/tracklayout.js';
 import { rulerTicks, isRulerMode } from './model/ruler.js';
 import { clampZoom, fitZoom, followScrollX } from './model/view.js';
 import { drawClipWaveform } from './view/waveform.js';
@@ -113,12 +114,16 @@ function clampScrollY() {
   scrollY = Math.max(0, Math.min(maxScrollY(), scrollY));
 }
 
+// Track tops, rebuilt lazily after any change (document, view toggle, live drag, redraw).
+let trackLayoutCache = null;
+function invalidateLayout() { trackLayoutCache = null; }
+function layout() {
+  if (!trackLayoutCache) trackLayoutCache = buildTrackLayout(tracks(), getTrackHeight, TRACK_GAP);
+  return trackLayoutCache;
+}
+
 function trackYOffset(index) {
-  let y = 0;
-  for (let i = 0; i < index; i++) {
-    y += getTrackHeight(tracks()[i]) + TRACK_GAP;
-  }
-  return y;
+  return trackTop(layout(), index);
 }
 
 /** Snap to the toolbar grid; `bypass` (Alt held during a drag) skips snapping. */
@@ -334,10 +339,12 @@ export function resetView() {
 
 // Store events: redraw on change; re-resolve selection when the document is replaced.
 subscribe('change', () => {
+  invalidateLayout();
   requestDraw();
   if (onChangeCallback) onChangeCallback();
 });
 subscribe('applied', ({ reason }) => {
+  invalidateLayout();
   dragState = null;
   selectedAutomationPoint = null;
   hoveredAutomationPoint = null;
@@ -368,18 +375,14 @@ function xToTime(x) {
 function trackAtY(y) {
   const list = tracks();
   if (y < RULER_HEIGHT) return { track: null, index: -1, relY: 0, inAutomationLane: false };
-  const ty = y - RULER_HEIGHT + scrollY;
-  let cumY = 0;
-  for (let i = 0; i < list.length; i++) {
-    const h = getTrackHeight(list[i]);
-    if (ty < cumY + h) {
-      const relY = ty - cumY;
-      const inAutomationLane = relY >= baseHeight(list[i]) && list[i].automationVisible;
-      return { track: list[i], index: i, relY, inAutomationLane };
-    }
-    cumY += h + TRACK_GAP;
-  }
-  return { track: null, index: list.length, relY: 0, inAutomationLane: false };
+  const hit = trackIndexAt(layout(), y - RULER_HEIGHT + scrollY);
+  if (hit.index >= list.length) return { track: null, index: list.length, relY: 0, inAutomationLane: false };
+  // The gap below a track counts as the next track (as the old linear scan did).
+  const index = hit.inTrack ? hit.index : hit.index + 1;
+  if (index >= list.length) return { track: null, index: list.length, relY: 0, inAutomationLane: false };
+  const relY = hit.inTrack ? hit.relY : 0;
+  const t = list[index];
+  return { track: t, index, relY, inAutomationLane: relY >= baseHeight(t) && t.automationVisible };
 }
 
 /**
@@ -445,6 +448,7 @@ function clipAtPos(x, y) {
 
 /** Schedule one redraw on the next animation frame (coalesces bursts of changes). */
 export function requestDraw() {
+  invalidateLayout();
   if (drawQueued || !canvas) return;
   drawQueued = true;
   requestAnimationFrame(() => {
@@ -1016,6 +1020,8 @@ function drawClip(clip, track, trackY) {
   const x2 = timeToX(clipEnd(clip));
   const clipW = x2 - x1;
   if (clipW < 1) return;
+  // Off screen horizontally: skip all of it (fills, waveform, fade curve, label, badges).
+  if (x2 < TRACK_HEADER_WIDTH || x1 > canvas.width / (window.devicePixelRatio || 1)) return;
 
   const isSelected = selection.has(clip.id);
   const clipY = trackY + CLIP_PADDING;

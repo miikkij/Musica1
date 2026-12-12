@@ -85,7 +85,12 @@ export class Mixer {
   /** Apply master, volume, mute/solo and pan from the document. */
   sync(doc, { immediate = false } = {}) {
     const now = this.ctx.currentTime;
+    // sync runs on every document change (each drag frame): only touch params whose
+    // target value changed, instead of queueing setTargetAtTime on all of them each time.
+    if (!this.lastSet) this.lastSet = new WeakMap();
     const set = (param, value) => {
+      if (!immediate && this.lastSet.get(param) === value) return;
+      this.lastSet.set(param, value);
       if (immediate) {
         param.cancelScheduledValues(now);
         param.setValueAtTime(value, now);

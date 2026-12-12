@@ -74,11 +74,26 @@ function structureSignature() {
   return transportSignature(doc, currentLoop());
 }
 
-subscribe('change', () => {
+// Live changes (a drag in progress) arrive on every mousemove. Restarting every source each
+// time made hundreds of nodes a second and a seam on every track, so while a gesture runs the
+// schedule follows at most every LIVE_RESCHEDULE_MS; a committed change reschedules at once.
+const LIVE_RESCHEDULE_MS = 120;
+let liveTimer = null;
+
+function rescheduleIfChanged() {
+  if (playing && structureSignature() !== structureSig) reschedule();
+}
+
+subscribe('change', ({ live } = {}) => {
   if (!playing || !mixer) return;
   mixer.sync(doc);
-  const sig = structureSignature();
-  if (sig !== structureSig) reschedule();
+  if (live) {
+    if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = null; rescheduleIfChanged(); }, LIVE_RESCHEDULE_MS);
+    return;
+  }
+  clearTimeout(liveTimer);
+  liveTimer = null;
+  rescheduleIfChanged();
 });
 
 // ── Scheduling ───────────────────────────────────────────────────────────────
