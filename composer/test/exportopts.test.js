@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { exportRanges, exportFileName, exportParams, LOUDNESS_TARGETS } from '../src/model/exportopts.js';
+import { exportRanges, exportFileName, exportParams, LOUDNESS_TARGETS, trackStemExports } from '../src/model/exportopts.js';
 
 describe('exportRanges', () => {
   it('always offers the whole song; the loop region and sections when they exist', () => {
@@ -37,5 +37,33 @@ describe('exportParams', () => {
 
   it('offers Off and the three loudness targets', () => {
     expect(LOUDNESS_TARGETS.map((t) => t.value)).toEqual([null, -14, -16, -9]);
+  });
+});
+
+describe('trackStemExports', () => {
+  const clip = { filename: 'a.wav', startTime: 0 };
+  const project = {
+    version: 2, masterVolume: 0.8,
+    tracks: [
+      { id: '1', name: 'Drums', clips: [clip] },
+      { id: '2', name: 'Bass', mute: true, clips: [clip] },
+      { id: '3', name: 'Drums', clips: [clip] },
+      { id: '4', name: 'Empty', clips: [] },
+      { id: '5', name: 'Muted clip only', clips: [{ ...clip, mute: true }] },
+      { id: '6', name: 'Pad/Keys', clips: [clip] },
+    ],
+  };
+
+  it('one single-track project per heard track, named after it, duplicates numbered', () => {
+    const out = trackStemExports(project, 'song.wav', 'wav');
+    expect(out.map((o) => o.fileName)).toEqual(['song - Drums.wav', 'song - Drums 2.wav', 'song - Pad_Keys.wav']);
+    expect(out[0].project.masterVolume).toBe(0.8);
+    expect(out[0].project.tracks).toHaveLength(1);
+    expect(out[0].project.tracks[0]).toMatchObject({ id: '1', mute: false, solo: false });
+  });
+
+  it('follows solo like playback', () => {
+    const soloed = { ...project, tracks: project.tracks.map((t) => (t.id === '6' ? { ...t, solo: true } : t)) };
+    expect(trackStemExports(soloed, 'x', 'mp3').map((o) => o.fileName)).toEqual(['x - Pad_Keys.mp3']);
   });
 });

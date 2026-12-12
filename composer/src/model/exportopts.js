@@ -50,3 +50,31 @@ export function exportParams({ format, targetLufs = null, start = null, end = nu
   if (end != null) p.end = String(end);
   return p;
 }
+
+/**
+ * Per-track export ("one file per track"): one single-track project for every track that
+ * is heard in the mix (mute and solo as in playback), each named after its track. The
+ * master volume and the range stay the same, so the stems line up with the mix.
+ * @param {object} project v2 project (buildProject)
+ * @param {string} baseName file name without extension
+ * @param {'wav'|'mp3'} format
+ * @returns {{trackName: string, fileName: string, project: object}[]}
+ */
+export function trackStemExports(project, baseName, format) {
+  const tracks = (project.tracks || []).filter((t) => (t.clips || []).some((c) => !c.mute));
+  const anySolo = tracks.some((t) => t.solo);
+  const heard = tracks.filter((t) => !t.mute && (!anySolo || t.solo));
+  const used = new Map();
+  return heard.map((t, i) => {
+    const label = String(t.name || `Track ${i + 1}`).trim() || `Track ${i + 1}`;
+    const n = (used.get(label.toLowerCase()) || 0) + 1;
+    used.set(label.toLowerCase(), n);
+    const stem = n > 1 ? `${label} ${n}` : label;
+    const base = String(baseName || 'mix').replace(/\.(wav|mp3)$/i, '');
+    return {
+      trackName: label,
+      fileName: exportFileName(`${base} - ${stem}`, format),
+      project: { ...project, tracks: [{ ...t, mute: false, solo: false }] },
+    };
+  });
+}

@@ -5,7 +5,7 @@
  */
 import { exportMix } from '../api.js';
 import { toast, trapFocus } from '../toast.js';
-import { exportRanges, exportFileName, LOUDNESS_TARGETS } from '../model/exportopts.js';
+import { exportRanges, exportFileName, LOUDNESS_TARGETS, trackStemExports } from '../model/exportopts.js';
 
 const PREFS_KEY = 'composer_export';
 
@@ -69,6 +69,15 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
     const range = el('select', { id: 'export-range' });
     for (const r of ranges) range.appendChild(el('option', { value: r.id, text: r.label }));
 
+    // One mix, or one file per heard track (stems for another DAW: same range and master,
+    // no loudness target, so they add up to the mix).
+    const files = el('select', { id: 'export-files' });
+    files.appendChild(el('option', { value: 'mix', text: 'One mix' }));
+    files.appendChild(el('option', { value: 'tracks', text: 'One file per track (stems)' }));
+    files.value = prefs.files === 'tracks' ? 'tracks' : 'mix';
+    const syncFiles = () => { loud.disabled = busy || files.value === 'tracks'; };
+    files.addEventListener('change', syncFiles);
+
     const fileInput = el('input', { type: 'text', id: 'export-name', class: 'dialog-input', spellcheck: false });
     fileInput.value = name || 'mix';
     const extLabel = el('span', { class: 'export-ext' });
@@ -91,6 +100,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
       row('Loudness', loud, 'export-loudness'),
       el('div', { class: 'export-hint', text: 'With a target the mix is gained to it and true-peak limited to -1 dBTP.' }),
       row('Range', range, 'export-range'),
+      row('Files', files, 'export-files'),
       row('File name', el('div', { class: 'export-file' }, [fileInput, extLabel]), 'export-name'),
       progress,
       status,
@@ -104,6 +114,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
     document.body.appendChild(overlay);
     const releaseFocus = trapFocus(dialog);
     okBtn.focus();
+    syncFiles();
 
     function close() {
       if (busy) return;
@@ -119,6 +130,31 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
       okBtn.disabled = on;
       cancelBtn.disabled = on;
       progress.hidden = !on;
+      if (!on) syncFiles();
+    }
+
+    /** One file per heard track, one request after another. */
+    async function runTracks(fmt, r) {
+      const stems = trackStemExports(project, fileInput.value, fmt);
+      if (!stems.length) {
+        status.className = 'export-status error';
+        status.textContent = 'No audible tracks to export';
+        return;
+      }
+      const warnings = [];
+      for (const [i, s] of stems.entries()) {
+        status.textContent = `Exporting ${i + 1}/${stems.length}: ${s.trackName}...`;
+        const blob = await exportMix(s.project, fmt, { start: r.start, end: r.end });
+        download(blob, s.fileName);
+        if (blob.warning) warnings.push(`${s.trackName}: ${blob.warning}`);
+      }
+      exported = true;
+      status.className = 'export-status ok';
+      status.textContent = `Exported ${stems.length} track file(s)`;
+      for (const w of warnings) status.appendChild(el('div', { class: 'export-warning', text: w }));
+      toast(`${stems.length} track file(s) exported as ${fmt.toUpperCase()}`, 'success', 6000);
+      okBtn.textContent = 'Export again';
+      cancelBtn.textContent = 'Close';
     }
 
     async function run() {
@@ -127,11 +163,15 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
       const target = LOUDNESS_TARGETS[Number(loud.value)]?.value ?? null;
       const r = ranges.find(x => x.id === range.value) || ranges[0];
       const fileName = exportFileName(fileInput.value, fmt);
-      savePrefs({ format: fmt, targetLufs: target });
+      savePrefs({ format: fmt, targetLufs: target, files: files.value });
       status.className = 'export-status';
       status.textContent = `Exporting ${fileName}...`;
       setBusy(true);
       try {
+        if (files.value === 'tracks') {
+          await runTracks(fmt, r);
+          return;
+        }
         const blob = await exportMix(project, fmt, { targetLufs: target, start: r.start, end: r.end });
         download(blob, fileName);
         exported = true;
