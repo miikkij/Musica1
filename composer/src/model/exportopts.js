@@ -33,6 +33,7 @@ export function exportRanges({ end, loopRegion = null, markers = [], minLength =
 
 /** A safe download name: the project name (or "mix") plus the format's extension. */
 export function exportFileName(name, format) {
+  // eslint-disable-next-line no-control-regex -- strip control characters from file names
   const base = String(name || '').trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 100) || 'mix';
   const ext = `.${format}`;
   return base.toLowerCase().endsWith(ext) ? base : base + ext;

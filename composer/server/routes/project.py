@@ -46,7 +46,7 @@ async def save_project(name: str, request: Request):
     try:
         project = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
-        raise HTTPException(status_code=422, detail="Body must be valid JSON")
+        raise HTTPException(status_code=422, detail="Body must be valid JSON") from None
     if not isinstance(project, dict):
         raise HTTPException(status_code=422, detail="Project must be a JSON object")
 

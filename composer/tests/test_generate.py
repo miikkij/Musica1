@@ -4,9 +4,7 @@ import random
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import httpx
 import pytest
-from gradio_client.exceptions import AppError
 
 from composer.server.services import gradio_proxy as gp
 from composer.tests.conftest import create_test_wav

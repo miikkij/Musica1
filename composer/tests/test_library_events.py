@@ -1,7 +1,6 @@
 """Recursive clip library, Send to Composer, SSE events (contracts 1 and 4)."""
 import asyncio
 import json
-import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -78,7 +77,7 @@ def test_cors_allows_gradio_on_127(client):
 
 
 def test_generate_publishes_clip_added(client, tree, captured_events):
-    from composer.server.services import generators, jobs
+    from composer.server.services import jobs
     result = {"status": "ok", "filename": "Loops/loop_a.wav", "audio_path": "x", "midi": None, "ignored": []}
     handle = MagicMock()
     handle.done.return_value = True

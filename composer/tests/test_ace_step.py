@@ -8,7 +8,6 @@ import io
 import json
 import threading
 import urllib.parse
-from pathlib import Path
 
 import httpx
 import numpy as np
@@ -17,7 +16,7 @@ import soundfile as sf
 
 import composer.server.config as config
 from composer.server.services import events, generators, jobs
-from composer.server.services.generators import GenerationRequest, GeneratorInputError
+from composer.server.services.generators import GeneratorInputError
 from composer.server.services.generators import ace_step as ace
 from composer.tests.conftest import create_test_wav
 

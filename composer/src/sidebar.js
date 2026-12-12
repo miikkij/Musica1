@@ -411,7 +411,7 @@ function updateSummary() {
 
 /** Get current generation options (shallow copy, without the summary view mode) */
 export function getGenOpts() {
-  const { summaryMode, ...opts } = advancedOpts;
+  const { summaryMode: _summaryMode, ...opts } = advancedOpts;
   return { ...opts };
 }
 

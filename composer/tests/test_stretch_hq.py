@@ -94,7 +94,9 @@ def test_route_tempo_and_transpose(client, tmp_generations, loop, seen):
     resp = client.post("/api/stretch", json={"filename": loop, "original_bpm": 120, "target_bpm": 150, "semitones": 2})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["output_filename"] == "Stretched/Loops/pad_150bpm_from120_+2st.wav"
+    # librosa (no audio-ml extra) marks its renders with _lr
+    suffix = "_lr" if stretch.default_engine() == "librosa" else ""
+    assert body["output_filename"] == f"Stretched/Loops/pad_150bpm_from120_+2st{suffix}.wav"
     assert body["engine"] == stretch.default_engine() and body["rate"] == pytest.approx(1.25)
     assert body["duration"] == pytest.approx(1.6, abs=1e-3) and body["cached"] is False
     info = sf.info(str(tmp_generations / body["output_filename"]))

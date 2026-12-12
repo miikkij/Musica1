@@ -28,6 +28,15 @@ def seen():
         yield captured
 
 
+def wait_until(cond, timeout=5.0):
+    """Poll instead of sleeping a fixed time, so a slow CI runner doesn't fail the test."""
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not met in time")
+        time.sleep(0.005)
+
+
 def of(seen, job_id):
     return [e for e in seen if e["id"] == job_id]
 
@@ -112,10 +121,10 @@ def test_gpu_jobs_are_serialised_and_queued_gpu_job_can_be_cancelled(seen):
 
     finished_ids = set()
     first = jobs.submit("gpu", gpu_work, gpu=True)
-    time.sleep(0.1)
+    wait_until(lambda: first.state == "running")
     second = jobs.submit("gpu", gpu_work, gpu=True)
     third = jobs.submit("gpu", gpu_work, gpu=True)
-    time.sleep(0.2)
+    time.sleep(0.2)  # give a broken GPU lock time to start them; queued is the steady state
     assert first.state == "running"
     assert second.state == "queued" and third.state == "queued"  # waiting on the GPU lock
     assert jobs.cancel(third.id)

@@ -328,7 +328,11 @@ cd E:\dev\GitHub\Musica1; .\start_ace_step.bat            # port from config.jso
 uv run pytest composer/tests/ -v          # add -m "not perf" to skip the timing test; --run-slow runs real-model tests (downloads, GPU)
 cd composer && npm test                   # Vitest unit tests (src/model/*), node mode
 cd composer && npm run e2e                # Playwright smoke tests (Chromium; mocked /api, starts its own Vite)
+cd composer && npm run lint               # eslint (src, tests, e2e); Python: uvx ruff@0.17.7 check (config in pyproject.toml)
+cd composer && npm run gate               # RELEASE GATE: ruff, pytest (not perf), eslint, Vitest, build, Playwright; stops at the first failure
 ```
+
+**CI:** `.github/workflows/ci.yml` runs on every push to `main`, on pull requests and nightly (03:17 UTC): frontend job (lint, Vitest, build, Playwright on Ubuntu) and backend job (ruff + pytest on Ubuntu and Windows). The backend job installs with `uv sync --frozen --no-install-package torch --no-install-package torchaudio --no-install-package torchvision` and without the `audio-ml` extra, so backend tests must pass without torch and fall back to librosa (check `stretch.default_engine()` rather than assuming Signalsmith). The full test run for a release is `npm run gate` on the release commit, plus a green CI run for it (`gh run list --branch main`).
 
 First-time e2e setup: `cd composer && npx playwright install chromium`. The "autosave resumes after a failed restore" e2e test injects the failure (a throwing select setter), because no stored document makes the sanitising loader throw. `E2E_PORT=4183 npm run e2e` runs a second checkout's suite alongside (default port 4173). In dev builds the app exposes a read-only `window.__musica = { getState, getHistory, getTransport }` hook for tests and the console. Stop any `npx vite` you started from `composer/` before `npm ci` on Windows, because a running Vite locks the rolldown binary (EPERM).
 

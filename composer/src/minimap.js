@@ -20,7 +20,6 @@ let container = null;
 let isDragging = false;
 let dragStartX = 0;
 let dragStartScrollX = 0;
-let rafId = null;
 
 import { TRACK_COLORS } from './model/project.js';
 
@@ -44,7 +43,7 @@ export function initMinimap(playlistContainer) {
       lastW = w;
       renderMinimap();
     }
-    rafId = requestAnimationFrame(tick);
+    requestAnimationFrame(tick);
   }
   tick();
 }
