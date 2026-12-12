@@ -8,13 +8,14 @@ import {
   snapTime, timeToX as tbTimeToX, xToTime as tbXToTime, barDuration, beatDuration,
   DEFAULT_SNAP, isSnapDivision,
 } from './model/timebase.js';
-import { clipEnd, clipContains, contentEnd, loopCountForLength } from './model/loop.js';
+import { clipEnd, clipContains, contentEnd } from './model/loop.js';
 import { trimStartFields } from './model/clipedit.js';
 import { clipEnvelope, fadeGainAt, plainFadeProgress } from './model/fades.js';
 import { planGroupMove, clipsInRect } from './model/selection.js';
 import { copyClips, pastePlan } from './model/clipboard.js';
 import { displayName } from './model/clipname.js';
 import { buildTrackLayout, trackTop, trackIndexAt } from './model/tracklayout.js';
+import { loopRegionAfterEdgeDrag, fadeLengthAt, loopCountAfterDrag } from './model/dragmath.js';
 import { rulerTicks, isRulerMode } from './model/ruler.js';
 import { clampZoom, fitZoom, followScrollX } from './model/view.js';
 import { drawClipWaveform } from './view/waveform.js';
@@ -1645,22 +1646,15 @@ function onDragMove(e) {
     } else if (dragState.type === 'loop') {
       // The end snaps to the grid (Alt: free). Minimum 0.5 s, no maximum: audio loops to fill.
       const c = dragState.clip;
-      if (Math.abs(pos.x - dragState.startX) < 3) {
-        c.loopCount = dragState.originalLoopCount;
-      } else {
-        const rawEnd = c.startTime + c.duration * dragState.originalLoopCount + (pos.x - dragState.startX) / pixelsPerSecond;
-        c.loopCount = loopCountForLength(snap(rawEnd, e.altKey) - c.startTime, c.duration);
-      }
+      c.loopCount = loopCountAfterDrag(c, dragState.originalLoopCount, (pos.x - dragState.startX) / pixelsPerSecond,
+        Math.abs(pos.x - dragState.startX) >= 3, (t) => snap(t, e.altKey));
       touch();
     } else if (dragState.type === 'fade') {
       // Fade length follows the pointer (not snapped); fades never overlap.
       const c = dragState.clip;
-      const len = clipEnd(c) - c.startTime;
-      if (dragState.which === 'in') {
-        c.fadeIn = Math.max(0, Math.min(len - (c.fadeOut || 0), (pos.x - timeToX(c.startTime)) / pixelsPerSecond));
-      } else {
-        c.fadeOut = Math.max(0, Math.min(len - (c.fadeIn || 0), (timeToX(clipEnd(c)) - pos.x) / pixelsPerSecond));
-      }
+      const len = fadeLengthAt(c, clipEnd(c), dragState.which, xToTime(pos.x));
+      if (dragState.which === 'in') c.fadeIn = len;
+      else c.fadeOut = len;
       // A dragged fade becomes a plain fade (a partial fade from a split loses its progress).
       const changed = dragState.which === 'in' ? c.fadeIn !== dragState.before.in : c.fadeOut !== dragState.before.out;
       Object.assign(c, dragState.progress, changed ? plainFadeProgress(dragState.which) : {});
@@ -1712,15 +1706,7 @@ function onDragMove(e) {
       touch();
     } else if (dragState.type === 'loopEdge') {
       const t = snap(Math.max(0, xToTime(pos.x)), e.altKey);
-      const r = { ...dragState.before };
-      r[dragState.edge] = t;
-      if (r.end - r.start >= 0.05) {
-        doc.loopRegion = r;
-      } else if (dragState.edge === 'start' && t > r.end) {
-        doc.loopRegion = { start: r.end, end: t };
-      } else if (dragState.edge === 'end' && t < r.start) {
-        doc.loopRegion = { start: t, end: r.start };
-      }
+      doc.loopRegion = loopRegionAfterEdgeDrag(dragState.before, dragState.edge, t, doc.loopRegion);
       touch();
     }
   } else if (selectRegion && mode === 'select' && e.buttons & 1) {

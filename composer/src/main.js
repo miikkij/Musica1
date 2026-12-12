@@ -14,7 +14,7 @@ import {
   initContextMenu, showContextMenu, hideContextMenu, setItemText, setItemState, isContextMenuOpen, setShortcutResolver,
 } from './context-menu.js';
 import { registerActions, actionForEvent, shortcutHint, getAction, actionLabel } from './actions.js';
-import { formatKey, eventToKey, textEntryKind, shortcutAllowedIn } from './model/keys.js';
+import { eventToKey, textEntryKind, shortcutAllowedIn } from './model/keys.js';
 import { openPalette } from './features/palette.js';
 import { toggleSidebar, isSidebarCollapsed, setSidebarCollapsed } from './features/library/sidebar-layout.js';
 import { initMinimap } from './minimap.js';
@@ -30,7 +30,9 @@ import { initOnboarding, setOnboardingReady } from './features/onboarding.js';
 import {
   promptAddMarker, promptRenameMarker, selectSectionClips, duplicateSectionUI, loopSection, initMarkerSwatches,
 } from './features/markers.js';
-import { toast, dialogInfo, dialogSelect, dialogPrompt } from './toast.js';
+import { toast, dialogSelect, dialogPrompt } from './toast.js';
+import { showHelp } from './features/help.js';
+import { createAutosave, readJson, STORAGE_KEY, VIEW_KEY } from './features/autosave.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { projectKey } from './model/musickey.js';
 import { panLabel } from './model/mix.js';
@@ -85,19 +87,6 @@ import {
 import * as player from './audio/player.js';
 import { envelopeStats } from './audio/envelope.js';
 
-const STORAGE_KEY = 'composer_autosave';   // project v2 JSON (older autosaves are migrated on load)
-const VIEW_KEY = 'composer_view';          // zoom; view state is not part of the project
-
-function readJson(key) {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.warn(`Failed to read ${key}:`, e);
-  }
-  return null;
-}
-
 const saved = readJson(STORAGE_KEY);
 const savedView = { ...legacyView(saved), ...(readJson(VIEW_KEY) || {}) };
 
@@ -110,32 +99,15 @@ const projectState = {
   targetLength: null,
 };
 
-// Autosave stays off until the startup restore finishes, so a slow or failed
-// restore can never overwrite the stored project with an empty one.
-let autosaveReady = false;
-
-// What the last autosave wrote, so an idle project isn't serialised and stored every 3 s.
-// The undo snapshot string only changes on a commit, so comparing it is enough for the document.
-let lastAutosave = { snapshot: null, rest: null, view: null };
-
-function autoSave({ force = false } = {}) {
-  if (!autosaveReady || isRestoring() || isApplyingProject()) return;
-  try {
-    const snapshot = currentSnapshotJson();
-    const rest = JSON.stringify([projectState, getProjectName(), getGenOpts()]);
-    if (force || snapshot !== lastAutosave.snapshot || rest !== lastAutosave.rest) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(buildProject(projectState)));
-      lastAutosave = { ...lastAutosave, snapshot, rest };
-    }
-    const view = JSON.stringify(viewPrefs());
-    if (force || view !== lastAutosave.view) {
-      localStorage.setItem(VIEW_KEY, view);
-      lastAutosave.view = view;
-    }
-  } catch (e) {
-    console.warn('Autosave failed:', e);
-  }
-}
+// Autosave (features/autosave.js): off until the startup restore finishes.
+const autosave = createAutosave({
+  canSave: () => !isRestoring() && !isApplyingProject(),
+  documentKey: () => currentSnapshotJson(),
+  projectKey: () => JSON.stringify([projectState, getProjectName(), getGenOpts()]),
+  buildProject: () => buildProject(projectState),
+  viewPrefs: () => viewPrefs(),
+});
+const autoSave = (opts) => autosave.save(opts);
 
 /** Per-browser view/transport preferences (not part of the project). */
 function viewPrefs() {
@@ -151,9 +123,7 @@ function viewPrefs() {
   };
 }
 
-setInterval(autoSave, 3000);
-// Leaving the page writes whatever is current (a drag in progress isn't in the snapshot).
-window.addEventListener('beforeunload', () => autoSave({ force: true }));
+autosave.start();
 
 syncTransportInputs(projectState);
 
@@ -301,10 +271,9 @@ initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectSt
 async function newProject() {
   if (!(await confirmDiscard('Start a new, empty project anyway?', 'Discard and start new'))) return;
   resetProject(projectState);
-  localStorage.removeItem(STORAGE_KEY);
-  lastAutosave = { snapshot: null, rest: null, view: null };
+  autosave.clearStoredProject();
   // A fresh document is safe to autosave, even if the startup restore had failed.
-  autosaveReady = true;
+  autosave.setReady(true);
   markClean();
   toast('New project started', 'success');
 }
@@ -317,7 +286,7 @@ async function loadProject() {
   if (!(await confirmDiscard('Load another project anyway?', 'Discard and load'))) return;
   // A project loaded successfully replaces the one a failed restore protected.
   if (await loadProjectUI(projectState)) {
-    autosaveReady = true;
+    autosave.setReady(true);
     markClean();
   }
 }
@@ -355,7 +324,7 @@ if (saved) {
       if (stale) { setOnboardingReady(); return; }
       const n = doc.tracks.length;
       if (n) toast(`Restored ${n} track(s)`, 'info', 3000);
-      autosaveReady = true;
+      autosave.setReady(true);
       restoreSaveState({ hasContent: doc.tracks.length > 0 || doc.markers.length > 0 });
       setOnboardingReady();
     })
@@ -367,7 +336,7 @@ if (saved) {
       setOnboardingReady();
     });
 } else {
-  autosaveReady = true;
+  autosave.setReady(true);
   markClean();
   setOnboardingReady();
 }
@@ -741,102 +710,6 @@ function splitAtPlayhead() {
   if (!splitClips(sel.map(c => c.id), player.getPlayhead()).length) {
     toast('The playhead is not over a selected clip', 'info', 2500);
   }
-}
-
-/** <kbd> tags for an action's shortcuts, straight from the registry (src/actions.js). */
-function keysOf(id) {
-  const a = getAction(id);
-  return a ? a.keys.map(k => `<kbd>${formatKey(k)}</kbd>`).join(' / ') : '';
-}
-
-function showHelp() {
-  dialogInfo('Composer — Help', `
-    <h4>Modes</h4>
-    <table>
-      <tr><td>${keysOf('mode-cursor')}</td><td>Cursor mode — click timeline to seek</td></tr>
-      <tr><td>${keysOf('mode-move')}</td><td>Move mode — drag clips (the whole selection) and between tracks, trim and loop edges, fades; drag on empty timeline to select clips</td></tr>
-      <tr><td>${keysOf('mode-select')}</td><td>Select mode — drag to set the loop region</td></tr>
-    </table>
-
-    <h4>Playback</h4>
-    <table>
-      <tr><td>${keysOf('play')}</td><td>Play / Stop</td></tr>
-      <tr><td>${keysOf('seek-start')}</td><td>Seek to start</td></tr>
-      <tr><td>Click ruler</td><td>Seek to position</td></tr>
-      <tr><td>${keysOf('loop')}</td><td>Loop on/off (loops the region drawn in Select mode)</td></tr>
-      <tr><td>${keysOf('metronome')}</td><td>Metronome on/off (Count-in adds one bar of clicks first)</td></tr>
-      <tr><td>Drag loop edges</td><td>Adjust the loop region on the ruler; double-click the band to clear it</td></tr>
-      <tr><td>Position readout</td><td>Bar.beat.tick and mm:ss.mmm of the playhead; click to swap which one is large</td></tr>
-    </table>
-    <p>Playback stops by itself at the end of the arrangement unless looping.</p>
-
-    <h4>Editing</h4>
-    <table>
-      <tr><td>${keysOf('undo')}</td><td>Undo</td></tr>
-      <tr><td>${keysOf('redo')}</td><td>Redo</td></tr>
-      <tr><td>Click / <kbd>Shift</kbd> or <kbd>Ctrl</kbd>+click</td><td>Select a clip / add or remove it from the selection</td></tr>
-      <tr><td>${keysOf('select-all')} / ${keysOf('clear-selection')}</td><td>Select all clips / clear the selection</td></tr>
-      <tr><td>${keysOf('split')}</td><td>Split the selected clip(s) at the playhead</td></tr>
-      <tr><td>${keysOf('duplicate')}</td><td>Duplicate the selection (placed right after it)</td></tr>
-      <tr><td>${keysOf('delete')}</td><td>Delete the selection</td></tr>
-      <tr><td>${keysOf('copy')} / ${keysOf('cut')} / ${keysOf('paste')}</td><td>Copy / cut / paste clips; paste goes to the playhead, on the same tracks or on the track whose header you clicked</td></tr>
-      <tr><td><kbd>Alt</kbd>+drag</td><td>Move, trim or loop without snapping</td></tr>
-      <tr><td>Drag left edge</td><td>Trim the clip start (the audio stays in place)</td></tr>
-      <tr><td>Drag right edge</td><td>Loop / shorten the clip</td></tr>
-      <tr><td>Drag top corners</td><td>Fade in / fade out (double-click a handle to remove the fade)</td></tr>
-      <tr><td>Right-click clip</td><td>Context menu: Split Here, Duplicate, Mute, Loop ▸, AI ▸, Show MIDI, Tempo &amp; Key ▸ (Analyze, Set Key, Match Tempo, Transpose), Delete; acts on the whole selection. Arrow keys, Enter and Esc work in it</td></tr>
-    </table>
-
-    <h4>Markers and sections</h4>
-    <table>
-      <tr><td>Right-click ruler</td><td>Add Marker (Intro, Verse, Chorus, ... presets)</td></tr>
-      <tr><td>Drag a marker</td><td>Move it (snapped; <kbd>Alt</kbd>: free). A click seeks to it</td></tr>
-      <tr><td>Double-click a marker</td><td>Rename it</td></tr>
-      <tr><td>Right-click a marker</td><td>Colour, Select Section Clips, Duplicate Section (everything after it moves right), Loop Section, Delete</td></tr>
-    </table>
-    <p>A section runs from its marker to the next one (the last one to the end of the song).</p>
-
-    <h4>Zoom & Navigation</h4>
-    <table>
-      <tr><td>${keysOf('zoom-in')} / ${keysOf('zoom-out')}</td><td>Zoom in / out</td></tr>
-      <tr><td>${keysOf('zoom-fit')}</td><td>Zoom to fit the whole arrangement</td></tr>
-      <tr><td><kbd>Ctrl</kbd>+scroll</td><td>Zoom in / out</td></tr>
-      <tr><td>Scroll</td><td>Scroll tracks up/down</td></tr>
-      <tr><td><kbd>Shift</kbd>+scroll</td><td>Scroll the timeline left/right</td></tr>
-      <tr><td>Follow (toolbar)</td><td>Scroll the timeline with the playhead while playing</td></tr>
-      <tr><td>Ruler (toolbar or ruler corner)</td><td>Bars and beats, or minutes and seconds</td></tr>
-      <tr><td>${keysOf('sidebar')}</td><td>Show / hide the sidebar (drag its edge to resize, double-click to reset)</td></tr>
-    </table>
-
-    <h4>Track Controls</h4>
-    <table>
-      <tr><td>M / S buttons</td><td>Mute (amber) / solo (green) the track</td></tr>
-      <tr><td>Auto button</td><td>Show / hide the volume automation lane (a dot means it has points)</td></tr>
-      <tr><td>Pan knob</td><td>Drag up (right) or down (left); double-click centres</td></tr>
-      <tr><td>Volume bar</td><td>Click or drag; the readout is in dB (double-click: 0 dB)</td></tr>
-      <tr><td>Colour strip</td><td>Pick a track colour</td></tr>
-      <tr><td>Bottom edge</td><td>Drag to resize the track; double-click resets the height</td></tr>
-      <tr><td>&times; on header</td><td>Delete track (asks first, undoable)</td></tr>
-      <tr><td>Double-click / right-click header</td><td>Rename / rename, reorder or delete track</td></tr>
-      <tr><td>Meters</td><td>Peak level per track and for the master (the red light latches on clipping, click it to reset), plus approximate loudness</td></tr>
-      <tr><td>Master slider</td><td>Master volume; all mixer changes apply live during playback</td></tr>
-    </table>
-
-    <h4>Project</h4>
-    <table>
-      <tr><td>${keysOf('save')}</td><td>Save project (asks for a name once; click the name in the header to rename)</td></tr>
-      <tr><td>${keysOf('palette')}</td><td>Command palette: search and run any command</td></tr>
-      <tr><td>Export</td><td>One dialog: WAV / MP3, loudness target, whole song / loop region / a section, file name</td></tr>
-      <tr><td>${keysOf('help')}</td><td>This help dialog</td></tr>
-    </table>
-
-    <h4>Tips</h4>
-    <p>Drag clips from the Clip Library onto existing tracks or below all tracks to create a new one.</p>
-    <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill. The left edge trims the start, even on looped clips.</p>
-    <p>Every clip gets a tiny automatic fade (5 ms) at its edges so cuts don't click, except where the halves of a split clip meet (a split is seamless, even inside a fade); export renders the same fades.</p>
-    <p>Snap (toolbar) aligns moves, trims, splits, loop edges, markers and pastes to bars or note values (1/2 to 1/16), or Off. Hold <kbd>Alt</kbd> while dragging to place freely.</p>
-    <p>The dot next to the project name means there are changes since the last Save, Load or New. Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
-  `);
 }
 
 // Read-only debug hook for e2e tests and the console (dev builds only).
