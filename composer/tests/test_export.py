@@ -338,3 +338,68 @@ def test_muted_clip_is_not_exported(tmp_generations):
     clips = [{"filename": "a.wav", "startTime": 0, "mute": True}, {"filename": "b.wav", "startTime": 0}]
     mix = mix_down({"tracks": [track(clips)]}, tmp_generations).audio
     assert mix[POST_DECLICK] == pytest.approx([0.2, 0.2], abs=1e-4)
+
+
+# ── Render window, length cap, memory (phase 4 of the 2026-12 plan) ────────────
+
+def test_window_render_matches_the_same_part_of_a_full_render(tmp_generations):
+    rng = np.random.default_rng(3)
+    write_wav(tmp_generations / "n.wav", (rng.standard_normal((SR, 2)) * 0.1).astype(np.float32))
+    write_wav(tmp_generations / "m.wav", rng.standard_normal(SR // 2) * 0.1)
+    project = {"masterVolume": 0.8, "tracks": [
+        track([{"filename": "n.wav", "startTime": 0.25, "loopCount": 2.5, "fadeIn": 0.1, "fadeOut": 0.3}],
+              id="a", pan=0.3, automation=[{"time": 0.5, "value": 1}, {"time": 2.0, "value": 0.2}]),
+        track([{"filename": "m.wav", "startTime": 1.0, "phase": 0.1, "loopCount": 3},
+               {"filename": "n.wav", "startTime": 1.6}], id="b", pan=-0.5),
+    ]}
+    full = mix_down(project, tmp_generations, limit=False).audio
+    a, b = int(round(1.2 * SR)), int(round(2.7 * SR))
+    part = mix_down(project, tmp_generations, limit=False, start=1.2, end=2.7).audio
+    assert part.shape == (b - a, 2)
+    np.testing.assert_allclose(part, full[a:b], atol=1e-6)
+    # past the end is silence
+    c = int(round(2.5 * SR))
+    tail = mix_down(project, tmp_generations, limit=False, start=2.5, end=6.0).audio
+    assert len(full) < 6 * SR and tail.shape == (int(round(6.0 * SR)) - c, 2)
+    np.testing.assert_allclose(tail[: len(full) - c], full[c:], atol=1e-6)
+    assert not tail[len(full) - c:].any()
+
+
+def test_render_length_is_capped(client, tmp_generations):
+    from composer.server.services.audio import MAX_RENDER_SECONDS, RenderTooLongError
+    write_wav(tmp_generations / "d.wav", dc(1.0))
+    looped = {"tracks": [track([{"filename": "d.wav", "startTime": 0, "duration": 1, "loopCount": 1e9}])]}
+    with pytest.raises(RenderTooLongError):
+        mix_down(looped, tmp_generations)
+    resp = client.post("/api/export", json=looped)
+    assert resp.status_code == 422 and "limit" in resp.json()["detail"]
+    ok = {"tracks": [track([{"filename": "d.wav", "startTime": 0}])]}
+    resp = client.post(f"/api/export?end={MAX_RENDER_SECONDS + 1}", json=ok)
+    assert resp.status_code == 422
+    # a clip whose length comes from the file (no duration) is checked after decoding
+    far = {"tracks": [track([{"filename": "d.wav", "startTime": MAX_RENDER_SECONDS + 5}])]}
+    assert client.post("/api/export", json=far).status_code == 422
+
+
+def test_automation_is_sample_accurate_past_2_pow_24_frames(tmp_generations):
+    # float32 frame numbers stop being exact at 2^24 (about 6:20 at 44.1 kHz)
+    write_wav(tmp_generations / "d.wav", dc(1.0, value=1.0))
+    t0 = 400.0
+    project = {"tracks": [track(
+        [{"filename": "d.wav", "startTime": t0, "fadeIn": 0, "fadeOut": 0}],
+        automation=[{"time": t0, "value": 0.0}, {"time": t0 + 1.0, "value": 1.0}],
+    )]}
+    mix = mix_down(project, tmp_generations, limit=False, start=t0, end=t0 + 1.0).audio[:, 0]
+    k = np.arange(POST_DECLICK, SR - POST_DECLICK)
+    pan_l = np.float32(np.cos(np.pi / 4))  # mono, centred: equal-power
+    np.testing.assert_allclose(mix[k], (k / SR) * pan_l, atol=2e-6)
+
+
+def test_chunked_true_peak_matches_one_pass():
+    from scipy.signal import resample_poly
+    from composer.server.services import loudness
+    rng = np.random.default_rng(5)
+    x = (rng.standard_normal((loudness._BLOCK * 2 + 777, 2)) * 0.3).astype(np.float32)
+    up = resample_poly(x, loudness.OVERSAMPLE, 1, axis=0)
+    env = np.abs(up).max(axis=1)[: len(x) * loudness.OVERSAMPLE].reshape(len(x), -1).max(axis=1)
+    np.testing.assert_allclose(loudness._oversampled_peaks(x), np.maximum(env, np.abs(x).max(axis=1)), atol=1e-6)

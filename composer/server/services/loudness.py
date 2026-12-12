@@ -36,16 +36,28 @@ def integrated_lufs(audio: np.ndarray, sr: int) -> float | None:
     return value if np.isfinite(value) else None
 
 
+# Frames per block when oversampling. resample_poly's filter is short (a few hundred taps at
+# 4x), so blocks overlap by PAD frames on each side and the result matches one whole-signal
+# pass to float precision, while memory stays at one block instead of 4x the whole mix.
+_BLOCK = 1 << 18
+_PAD = 1024
+
+
 def _oversampled_peaks(audio: np.ndarray) -> np.ndarray:
     """Per original frame: max |x| of the 4x oversampled signal across channels."""
     from scipy.signal import resample_poly
-    up = resample_poly(audio, OVERSAMPLE, 1, axis=0)
-    env = np.abs(up).max(axis=1)
     n = len(audio)
-    env = env[: n * OVERSAMPLE]
-    if len(env) < n * OVERSAMPLE:
-        env = np.pad(env, (0, n * OVERSAMPLE - len(env)))
-    return np.maximum(env.reshape(n, OVERSAMPLE).max(axis=1), np.abs(audio).max(axis=1))
+    out = np.empty(n, dtype=np.float32)
+    for lo in range(0, max(n, 1), _BLOCK):
+        hi = min(n, lo + _BLOCK)
+        a, b = max(0, lo - _PAD), min(n, hi + _PAD)
+        up = resample_poly(audio[a:b], OVERSAMPLE, 1, axis=0)
+        env = np.abs(up).max(axis=1)
+        need = (b - a) * OVERSAMPLE
+        env = env[:need] if len(env) >= need else np.pad(env, (0, need - len(env)))
+        env = env.reshape(b - a, OVERSAMPLE).max(axis=1)[lo - a:hi - a]
+        out[lo:hi] = np.maximum(env, np.abs(audio[lo:hi]).max(axis=1))
+    return out
 
 
 def true_peak_db(audio: np.ndarray) -> float | None:

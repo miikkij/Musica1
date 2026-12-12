@@ -122,12 +122,13 @@ def render_source(source: dict, folder: Path) -> Path:
     """Write the source audio to a WAV in ``folder`` (a temp dir) and return its path."""
     import soundfile as sf
 
-    from composer.server.services.audio import crop_mix, mix_down
+    from composer.server.services.audio import mix_down
 
     if source.get("clip"):
         return resolve_clip(str(source["clip"]))
-    mix = crop_mix(mix_down(source["project"], _config.GENERATIONS_DIR),
-                   float(source.get("start", 0)), float(source["end"]))
+    # Only the region is rendered, however long the arrangement is.
+    mix = mix_down(source["project"], _config.GENERATIONS_DIR,
+                   start=float(source.get("start", 0)), end=float(source["end"]))
     path = folder / "source.wav"
     sf.write(str(path), mix.audio, mix.sample_rate, subtype="PCM_16")
     return path

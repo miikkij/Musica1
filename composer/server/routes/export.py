@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
 
 from composer.server.services import loudness, mlutil
-from composer.server.services.audio import MissingClipsError, crop_mix, encode_mix, mix_down
+from composer.server.services.audio import MissingClipsError, RenderTooLongError, encode_mix, mix_down
 
 router = APIRouter(prefix="/api", tags=["export"])
 
@@ -55,17 +55,17 @@ def export_mix(
             detail="MP3 export needs FFmpeg on PATH (Windows: winget install Gyan.FFmpeg). WAV export works without it.",
         )
     mastering = target_lufs is not None
+    if start is not None and end is not None and end <= start:
+        raise HTTPException(status_code=422, detail="end must be after start")
     try:
-        result = mix_down(project, _config.GENERATIONS_DIR, normalize=normalize and not mastering, limit=not mastering)
-    except MissingClipsError as e:
+        # Only the requested range is rendered (clips outside it are skipped).
+        result = mix_down(project, _config.GENERATIONS_DIR, normalize=normalize and not mastering,
+                          limit=not mastering, start=start, end=end)
+    except (MissingClipsError, RenderTooLongError) as e:
         # Plain-string detail: api.js shows `detail` verbatim in the error toast.
         raise HTTPException(status_code=422, detail=str(e)) from e
-    if start is not None or end is not None:
-        if start is not None and end is not None and end <= start:
-            raise HTTPException(status_code=422, detail="end must be after start")
-        result = crop_mix(result, start, end)
-        if len(result.audio) == 0:
-            raise HTTPException(status_code=422, detail="The export range is empty (shorter than one sample)")
+    if (start is not None or end is not None) and len(result.audio) == 0:
+        raise HTTPException(status_code=422, detail="The export range is empty (shorter than one sample)")
 
     report = None
     if mastering:

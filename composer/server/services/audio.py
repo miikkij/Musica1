@@ -19,6 +19,20 @@ MIX_SAMPLE_RATE = 44100
 SAFETY_CEILING_DB = -1.0
 
 
+# Longest mix export (and region sources) will render. A project or range past it is a 422,
+# not an allocation of gigabytes (a stray loopCount or ?end=1e7 used to try).
+MAX_RENDER_SECONDS = 3600.0
+
+
+class RenderTooLongError(ValueError):
+    def __init__(self, seconds: float):
+        super().__init__(
+            f"The mix would be {seconds / 60:.0f} min long; the limit is {MAX_RENDER_SECONDS / 60:.0f} min. "
+            "Check for a clip looped far past the end, or export a shorter range"
+        )
+        self.seconds = seconds
+
+
 class MissingClipsError(Exception):
     def __init__(self, filenames: list[str]):
         super().__init__(f"Missing clip files: {', '.join(filenames)}")
@@ -239,26 +253,9 @@ def seam_edges(clips: list[dict]) -> dict[int, tuple[bool, bool]]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
-def _apply_fades(samples: np.ndarray, clip: dict, sr: int, owned: bool = False,
-                 declick_in: bool = True, declick_out: bool = True) -> np.ndarray:
-    """Multiply the clip's fade envelope (fades, partial fades, de-click ramps) into the samples,
-    copying first unless ``owned`` (never write into the cached decoded source). Only the
-    varying regions are touched; the envelope spans the clip's whole loop length."""
-    n = len(samples)
-    length = n / sr
-    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out)
-    out = samples if owned else np.array(samples, dtype=np.float32, copy=True)
-    a = min(n, int(np.ceil(env["in_end"] * sr)))
-    b = max(a, n - int(np.ceil((length - env["out_start"]) * sr)) - 1)
-    for lo, hi in ((0, a), (b, n)):
-        if hi > lo:
-            tau = np.arange(lo, hi, dtype=np.float64) / sr
-            out[lo:hi] *= envelope_gain(tau, env).astype(np.float32)[:, None]
-    return out
-
-
 def _clip_samples(clip: dict, source: np.ndarray, sr: int,
-                  declick_in: bool = True, declick_out: bool = True) -> np.ndarray:
+                  declick_in: bool = True, declick_out: bool = True,
+                  lo: int = 0, hi: int | None = None) -> np.ndarray:
     """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed),
     with the clip's fade envelope applied (``fadeIn``/``fadeOut``, partial-fade progress, de-click
     ramps except at seamless seams, see ``clip_envelope``).
@@ -266,6 +263,9 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
     ``phase`` (seconds, optional) starts the first pass that far into the segment, so the
     sample at clip time t is segment[(phase + t) mod duration] (model/clipedit.js
     ``sourcePositionAt``, the same mapping the browser schedules).
+
+    ``lo``/``hi`` return only clip frames [lo, hi) (a window of a long looped clip costs the
+    window, not the whole clip). The source array is never written to.
     """
     offset = max(0, int(round(_num(clip.get("offset"), 0.0) * sr)))
     seg = source[offset:]
@@ -276,12 +276,28 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
     total = int(round(len(seg) * loop_count))
     if total == 0 or len(seg) == 0:
         return seg[:0]
+    lo = max(0, lo)
+    hi = total if hi is None else min(total, hi)
+    if hi <= lo:
+        return seg[:0]
     phase = int(round(max(0.0, _num(clip.get("phase"), 0.0)) * sr)) % len(seg)
-    reps = -(-(phase + total) // len(seg))  # ceil
-    flags = {"declick_in": declick_in, "declick_out": declick_out}
-    if reps > 1:
-        return _apply_fades(np.tile(seg, (reps, 1))[phase:phase + total], clip, sr, owned=True, **flags)
-    return _apply_fades(seg[phase:phase + total], clip, sr, **flags)
+    first = (phase + lo) % len(seg)
+    if first + (hi - lo) <= len(seg):
+        out = np.array(seg[first:first + hi - lo], dtype=np.float32, copy=True)
+    else:
+        idx = (np.arange(lo, hi, dtype=np.int64) + phase) % len(seg)
+        out = seg[idx]  # fancy indexing copies
+    # Fade envelope over the clip's whole length; only its varying regions are touched.
+    length = total / sr
+    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out)
+    a = min(total, int(np.ceil(env["in_end"] * sr)))
+    b = max(a, total - int(np.ceil((length - env["out_start"]) * sr)) - 1)
+    for r_lo, r_hi in ((0, a), (b, total)):
+        r_lo, r_hi = max(r_lo, lo), min(r_hi, hi)
+        if r_hi > r_lo:
+            tau = np.arange(r_lo, r_hi, dtype=np.float64) / sr
+            out[r_lo - lo:r_hi - lo] *= envelope_gain(tau, env).astype(np.float32)[:, None]
+    return out
 
 
 def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
@@ -310,7 +326,32 @@ def _pan_into(dest: np.ndarray, buf: np.ndarray, pan: float) -> None:
         dest[:, 1] += left * g_r
 
 
-def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limit: bool = True) -> MixResult:
+def _clip_extent(clip: dict, source: np.ndarray, sr: int) -> tuple[int, int]:
+    """(start frame, frame count) of a clip as ``_clip_samples`` renders it, without rendering."""
+    offset = max(0, int(round(_num(clip.get("offset"), 0.0) * sr)))
+    seg_len = max(0, len(source) - offset)
+    duration = _num(clip.get("duration"), 0.0)
+    if duration > 0:
+        seg_len = min(seg_len, int(round(duration * sr)))
+    total = int(round(seg_len * max(0.0, _num(clip.get("loopCount"), 1.0)))) if seg_len else 0
+    return max(0, int(round(_num(clip.get("startTime"), 0.0) * sr))), total
+
+
+def _check_declared_length(tracks: list[dict]) -> None:
+    """Refuse absurd projects before decoding anything (start + duration × loopCount)."""
+    longest = 0.0
+    for track in tracks:
+        for clip in track.get("clips") or []:
+            if not isinstance(clip, dict):
+                continue
+            span = max(0.0, _num(clip.get("duration"), 0.0)) * max(0.0, _num(clip.get("loopCount"), 1.0))
+            longest = max(longest, max(0.0, _num(clip.get("startTime"), 0.0)) + span)
+    if longest > MAX_RENDER_SECONDS:
+        raise RenderTooLongError(longest)
+
+
+def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limit: bool = True,
+             start: float | None = None, end: float | None = None) -> MixResult:
     """Render the project like the browser plays it (contract 2).
 
     gain(t) = masterVolume × track.volume × automation(t), with automation
@@ -318,94 +359,111 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     are none. Mute/solo follow engine semantics. Pan uses the equal-power
     StereoPannerNode law. A track whose clips are all mono pans as mono, as a
     Web Audio graph does. Peak normalisation to -1 dBFS only happens when
-    ``normalize``; otherwise anything over 0 dBFS is hard-limited and reported.
+    ``normalize``; otherwise anything over 0 dBFS is limited and reported.
+
+    ``start``/``end`` (seconds) render only that window: clips outside it are skipped and
+    past the end is silence. Peak, normalisation and limiting then describe the window.
+    Tracks are rendered one at a time straight into the one mix buffer, so memory is about
+    the mix plus one track, whatever the track count.
 
     Accepts both the engine.js getState() shape (muted, automation.points) and
     project format v2 (mute, automation list, pan, offset/duration, masterVolume).
     With ``limit=False`` the float mix is returned unclipped (for loudness mastering,
     which limits it afterwards).
 
-    Raises MissingClipsError listing every clip file that doesn't exist.
+    Raises MissingClipsError listing every clip file that doesn't exist, and
+    RenderTooLongError past MAX_RENDER_SECONDS.
     """
     sr = MIX_SAMPLE_RATE
     tracks = [t for t in (project.get("tracks") or []) if isinstance(t, dict)]
     any_solo = any(t.get("solo") for t in tracks)
     active = [t for t in tracks if not _is_muted(t) and (not any_solo or t.get("solo"))]
+    if end is not None and end > MAX_RENDER_SECONDS:
+        raise RenderTooLongError(end)
+    _check_declared_length(active)
 
     sources = _load_clips(active, generations_dir)
     master = _num(project.get("masterVolume"), 1.0)
 
-    # (track buffer, start frame, track, stereo-active mask or None)
-    rendered: list[tuple[np.ndarray, int, dict, np.ndarray | None]] = []
-    end_frame = 0
+    # Pass 1: what plays, and where (no audio rendered yet).
+    plan: list[tuple[dict, list[tuple[dict, int, int, bool, bool]]]] = []
+    content_end = 0
     for track in active:
-        placed = []
         clips = [c for c in (track.get("clips") or []) if isinstance(c, dict)]
         seams = seam_edges(clips)  # seamless seams (e.g. split halves) get no de-click
+        placed = []
         for i, clip in enumerate(clips):
             if not clip.get("filename") or clip.get("mute") is True:
                 continue
-            seam_in, seam_out = seams.get(i, (False, False))
-            samples = _clip_samples(clip, sources[clip["filename"]], sr,
-                                    declick_in=not seam_in, declick_out=not seam_out)
-            if len(samples) == 0:
+            c_start, n = _clip_extent(clip, sources[clip["filename"]], sr)
+            if n == 0:
                 continue
-            start = max(0, int(round(_num(clip.get("startTime"), 0.0) * sr)))
-            placed.append((start, samples))
-        if not placed:
-            continue
-        t_start = min(s for s, _ in placed)
-        t_end = max(s + len(x) for s, x in placed)
-        channel_counts = {x.shape[1] for _, x in placed}
-        stereo_active = None
-        if len(placed) == 1:
-            buf = placed[0][1]  # a fresh array from _clip_samples (fades applied)
-        elif len(channel_counts) == 1:
-            buf = np.zeros((t_end - t_start, channel_counts.pop()), dtype=np.float32)
-            for start, samples in placed:
-                buf[start - t_start:start - t_start + len(samples)] += samples
-        else:
-            # Mixed mono + stereo, like the browser's panner input: while a stereo clip
-            # plays, mono clips are up-mixed ("speakers": L = R = mono) and the stereo
-            # pan law applies; elsewhere mono clips stay mono and use the mono pan law.
-            # Column 0..1 = stereo sum, column 2 = mono sum.
-            buf = np.zeros((t_end - t_start, 3), dtype=np.float32)
-            stereo_active = np.zeros(t_end - t_start, dtype=bool)
-            for start, samples in placed:
-                a, b = start - t_start, start - t_start + len(samples)
-                if samples.shape[1] == 2:
-                    buf[a:b, :2] += samples
-                    stereo_active[a:b] = True
-                else:
-                    buf[a:b, 2] += samples[:, 0]
-        rendered.append((buf, t_start, track, stereo_active))
-        end_frame = max(end_frame, t_end)
+            seam_in, seam_out = seams.get(i, (False, False))
+            placed.append((clip, c_start, n, not seam_in, not seam_out))
+            content_end = max(content_end, c_start + n)
+        if placed:
+            plan.append((track, placed))
+    if content_end > MAX_RENDER_SECONDS * sr:
+        raise RenderTooLongError(content_end / sr)
 
-    if end_frame == 0:
+    w0 = 0 if start is None else max(0, int(round(start * sr)))
+    w1 = content_end if end is None else max(w0, int(round(end * sr)))
+    if start is None and end is None and content_end == 0:
         return MixResult(np.zeros((sr, 2), dtype=np.float32), sr, float("-inf"), False, False)
 
-    mix = np.zeros((end_frame, 2), dtype=np.float32)
-    for buf, t_start, track, stereo_active in rendered:
+    # Pass 2: render each track's clips inside the window, gain and pan it into the mix.
+    mix = np.zeros((w1 - w0, 2), dtype=np.float32)
+    for track, placed in plan:
+        inside = [p for p in placed if p[1] < w1 and p[1] + p[2] > w0]
+        if not inside:
+            continue
+        t_start = max(w0, min(p[1] for p in inside))
+        t_end = min(w1, max(p[1] + p[2] for p in inside))
+        stereo = any(sources[p[0]["filename"]].shape[1] == 2 for p in inside)
+        mono = any(sources[p[0]["filename"]].shape[1] == 1 for p in inside)
+        mixed = stereo and mono
+        # Mixed mono + stereo, like the browser's panner input: while a stereo clip
+        # plays, mono clips are up-mixed ("speakers": L = R = mono) and the stereo
+        # pan law applies; elsewhere mono clips stay mono and use the mono pan law.
+        # Column 0..1 = stereo sum, column 2 = mono sum.
+        buf = np.zeros((t_end - t_start, 3 if mixed else (2 if stereo else 1)), dtype=np.float32)
+        stereo_active = np.zeros(t_end - t_start, dtype=bool) if mixed else None
+        for clip, c_start, n, declick_in, declick_out in inside:
+            lo, hi = max(c_start, t_start), min(c_start + n, t_end)
+            if hi <= lo:
+                continue
+            part = _clip_samples(clip, sources[clip["filename"]], sr, declick_in=declick_in,
+                                 declick_out=declick_out, lo=lo - c_start, hi=hi - c_start)
+            a, b = lo - t_start, lo - t_start + len(part)
+            if not mixed:
+                buf[a:b] += part
+            elif part.shape[1] == 2:
+                buf[a:b, :2] += part
+                stereo_active[a:b] = True
+            else:
+                buf[a:b, 2] += part[:, 0]
+            del part
+
         gain = master * _num(track.get("volume"), 1.0)
         points = _automation_points(track)
         if points:
-            # Interpolate in frame units (relative to this track's buffer) to skip a divide.
-            xp = [t * sr - t_start for t, _ in points]
-            curve = np.interp(np.arange(len(buf), dtype=np.float32), xp, [v * gain for _, v in points])
-            buf = buf * curve.astype(np.float32, copy=False)[:, None]
+            # Interpolate in absolute frames (float64: float32 can't hold frame numbers past 2^24).
+            xp = [t * sr for t, _ in points]
+            frames = np.arange(t_start, t_end, dtype=np.float64)
+            buf *= np.interp(frames, xp, [v * gain for _, v in points]).astype(np.float32)[:, None]
         elif gain != 1.0:
-            buf = buf * np.float32(gain)
-        dest = mix[t_start:t_start + len(buf)]
+            buf *= np.float32(gain)
+        dest = mix[t_start - w0:t_end - w0]
         pan = _num(track.get("pan"), 0.0)
         if stereo_active is None:
             _pan_into(dest, buf, pan)
         else:
-            mono = buf[:, 2]
-            stereo = buf[:, :2] + np.where(stereo_active, mono, 0)[:, None]
-            _pan_into(dest, stereo, pan)
-            _pan_into(dest, np.where(stereo_active, 0, mono)[:, None], pan)
+            mono_col = buf[:, 2]
+            _pan_into(dest, buf[:, :2] + np.where(stereo_active, mono_col, 0)[:, None], pan)
+            _pan_into(dest, np.where(stereo_active, 0, mono_col)[:, None], pan)
+        del buf
 
-    peak = float(max(mix.max(), -mix.min()))
+    peak = float(max(mix.max(), -mix.min())) if len(mix) else 0.0
     peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")
     clipped = False
     if normalize and peak > 0:
