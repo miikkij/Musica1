@@ -98,16 +98,26 @@ def check_source(source: Any) -> float:
             raise GeneratorInputError(f"Can't read {source['clip']}: {e}") from e
         length = info.frames / info.samplerate
     elif isinstance(source.get("project"), dict):
-        try:
-            start, end = float(source.get("start", 0)), float(source["end"])
-        except (KeyError, TypeError, ValueError) as e:
-            raise GeneratorInputError("source needs numeric start and end (seconds)") from e
+        if "end" not in source:
+            raise GeneratorInputError("source needs numeric start and end (seconds)")
+        # as_float rejects NaN/inf, which would pass every comparison below
+        start, end = as_float(source.get("start", 0), "source start"), as_float(source["end"], "source end")
         if start < 0 or end <= start:
             raise GeneratorInputError("source end must be after start")
-        for track in source["project"].get("tracks") or []:
-            for clip in (track or {}).get("clips") or []:
+        tracks = source["project"].get("tracks") or []
+        if not isinstance(tracks, list):
+            raise GeneratorInputError("source project tracks must be a list")
+        for track in tracks:
+            if track is None:
+                continue
+            clips = track.get("clips") if isinstance(track, dict) else None
+            if not isinstance(track, dict) or not isinstance(clips or [], list):
+                raise GeneratorInputError("source project tracks must be objects with a clips list")
+            for clip in clips or []:
+                if not isinstance(clip, dict):
+                    raise GeneratorInputError("source project clips must be objects")
                 if clip.get("filename"):
-                    resolve_clip(clip["filename"])
+                    resolve_clip(str(clip["filename"]))
         length = end - start
     else:
         raise GeneratorInputError("source must be {clip} or {project, start, end}")

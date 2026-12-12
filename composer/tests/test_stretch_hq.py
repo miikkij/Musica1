@@ -137,15 +137,6 @@ def test_route_rejects_traversal(client, tmp_generations):
     assert client.post("/api/stretch", json={"filename": "../config.json", "semitones": 1}).status_code == 400
 
 
-def test_loop_route_handles_float_wavs(client, tmp_generations, loop):
-    stretched = client.post("/api/stretch", json={"filename": loop, "semitones": 1}).json()["output_filename"]
-    resp = client.post("/api/loop", json={"filename": stretched, "repeat_count": 3})
-    assert resp.status_code == 200
-    out = tmp_generations / resp.json()["output_filename"]
-    assert sf.info(str(out)).frames == 3 * sf.info(str(tmp_generations / stretched)).frames
-    assert sf.info(str(out)).subtype == "FLOAT"
-
-
 def test_cache_key_includes_source_tempo(client, tmp_generations):
     """Same file and target tempo from a different source tempo must render again."""
     path = tmp_generations / "Loops" / "beat.wav"

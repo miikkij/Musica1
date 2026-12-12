@@ -7,7 +7,7 @@ import pytest
 import soundfile as sf
 
 from composer.server.services import analysis, events, jobs
-from composer.tests.test_bpm import create_click_track_wav
+from composer.tests.conftest import create_click_track_wav
 
 SR = 22050
 
@@ -166,11 +166,6 @@ def test_analyze_route_long_clip_is_a_job(client, clip, monkeypatch):
 @pytest.mark.parametrize("name,status", [("missing.wav", 404), ("../config.json", 400), ("C:\\Windows\\win.ini", 400)])
 def test_analyze_route_rejects_bad_paths(client, tmp_generations, name, status):
     assert client.post("/api/analyze", json={"filename": name}).status_code == status
-
-
-def test_bpm_route_wraps_analysis(client, clip):
-    data = client.post("/api/bpm", json={"filename": clip}).json()
-    assert data == {"filename": clip, "bpm": 120.0, "status": "detected"}
 
 
 def test_clip_list_carries_meta(client, clip, tmp_generations, monkeypatch):

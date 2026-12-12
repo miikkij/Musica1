@@ -33,21 +33,6 @@ export async function fetchClips() {
   return handleResponse(res);
 }
 
-/** GET /api/clips/{filename} — returns full URL for a clip */
-export function clipUrl(filename) {
-  return `${BASE}/clips/${encodeURIComponent(filename)}`;
-}
-
-/** POST /api/bpm — detect BPM for a given filename */
-export async function detectBpm(filename) {
-  const res = await fetch(`${BASE}/bpm`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename }),
-  });
-  return handleResponse(res);
-}
-
 /** GET /api/generators — generators with capabilities, availability (+reason) and params_schema */
 export async function fetchGenerators({ fresh = false } = {}) {
   return handleResponse(await fetch(`${BASE}/generators${fresh ? '?fresh=1' : ''}`));
@@ -125,20 +110,6 @@ export async function exportMix(project, format = 'wav', { targetLufs = null, st
   blob.lufs = num('X-Musica1-LUFS');
   blob.truePeak = num('X-Musica1-True-Peak');
   return blob;
-}
-
-/**
- * POST /api/loop — repeat a clip N times
- * @param {string} filename
- * @param {number} repeatCount
- */
-export async function loopClip(filename, repeatCount) {
-  const res = await fetch(`${BASE}/loop`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename, repeat_count: repeatCount }),
-  });
-  return handleResponse(res);
 }
 
 /**

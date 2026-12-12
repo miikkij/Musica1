@@ -9,24 +9,20 @@ app = FastAPI(title="Composer API")
 
 from composer.server.routes.peaks import router as peaks_router  # noqa: E402
 from composer.server.routes.clips import router as clips_router  # noqa: E402
-from composer.server.routes.bpm import router as bpm_router  # noqa: E402
 from composer.server.routes.project import router as project_router  # noqa: E402
 from composer.server.routes.export import router as export_router  # noqa: E402
 from composer.server.routes.stretch import router as stretch_router  # noqa: E402
 from composer.server.routes.generate import router as generate_router  # noqa: E402
-from composer.server.routes.loop import router as loop_router  # noqa: E402
 from composer.server.routes.events import router as events_router  # noqa: E402
 from composer.server.routes.jobs import router as jobs_router  # noqa: E402
 from composer.server.routes.analyze import router as analyze_router  # noqa: E402
 from composer.server.routes.stems import router as stems_router  # noqa: E402
 app.include_router(peaks_router)  # before clips: /api/clips/{path:path} would match .../peaks
 app.include_router(clips_router)
-app.include_router(bpm_router)
 app.include_router(project_router)
 app.include_router(export_router)
 app.include_router(stretch_router)
 app.include_router(generate_router)
-app.include_router(loop_router)
 app.include_router(events_router)
 app.include_router(jobs_router)
 app.include_router(analyze_router)
@@ -41,8 +37,9 @@ _install_analysis_listener()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        # Gradio's "Send to Composer" button. The Vite dev server (port 3000) proxies /api,
+        # so its requests are same-origin and need no CORS entry.
         "http://localhost:7860", "http://127.0.0.1:7860",
-        "http://localhost:3000", "http://127.0.0.1:3000",
     ],
     allow_methods=["*"],
     allow_headers=["*"],

@@ -490,19 +490,6 @@ def encode_mix(result: MixResult, fmt: str) -> tuple[bytes, str, str]:
     return buf.getvalue(), "audio/wav", "wav"
 
 
-def loop_clip(filepath: Path, repeat_count: int, output_dir: Path) -> Path:
-    """Repeat a WAV file N times and save as a new file (same sample format).
-    If repeat_count is 1, returns the original path unchanged.
-    """
-    if repeat_count <= 1:
-        return filepath
-    info = sf.info(str(filepath))
-    audio, sr = sf.read(str(filepath), dtype="float32", always_2d=True)
-    output_path = output_dir / f"{filepath.stem}_loop{repeat_count}.wav"
-    sf.write(str(output_path), np.tile(audio, (repeat_count, 1)), sr, subtype=info.subtype)
-    return output_path
-
-
 def crop_mix(result: MixResult, start: float | None = None, end: float | None = None) -> MixResult:
     """Cut a rendered mix to [start, end) seconds; past the end is padded with silence.
 

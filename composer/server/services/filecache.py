@@ -38,6 +38,31 @@ def _atomic_write(target: Path, data: bytes) -> None:
         raise
 
 
+def atomic_write_bytes(target: Path, data: bytes) -> None:
+    """Write ``data`` to ``target`` via a unique temp file in the same folder and os.replace."""
+    _atomic_write(Path(target), data)
+
+
+def write_audio_atomic(target: Path, data, sample_rate: int, subtype: str = "FLOAT") -> None:
+    """Write a WAV so readers never see a half-written file: a temp file in the same folder
+    (a dot name, which the library scan skips), then os.replace. Used for every derived file
+    (stretch, stems) whose existence and mtime count as a cache hit."""
+    import soundfile as sf
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-", suffix=".wav")
+    os.close(fd)
+    try:
+        sf.write(tmp, data, sample_rate, subtype=subtype, format="WAV")
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def read_json(kind: str, key: str) -> dict | None:
     try:
         with open(cache_path(kind, key, ".json"), encoding="utf-8") as f:

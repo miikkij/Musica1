@@ -273,7 +273,11 @@ def build_args(schema: list[ParamSpec], params: dict[str, Any]) -> tuple[list[An
 
 # ── Client cache ────────────────────────────────────────────────────────────
 
+# _lock guards the cached client/schema and is never held during network I/O, so
+# cached_schema() (polled by GET /api/generators) never waits on a hung Gradio.
+# _connect_lock lets one thread connect at a time; the others wait for its result.
 _lock = threading.Lock()
+_connect_lock = threading.Lock()
 _client: Client | None = None
 _schema: list[ParamSpec] | None = None
 
@@ -288,19 +292,30 @@ def reset_client() -> None:
         _schema = None
 
 
+def _cached() -> tuple[Client, list[ParamSpec]] | None:
+    with _lock:
+        return (_client, _schema) if _client is not None and _schema is not None else None
+
+
 def _get_client() -> tuple[Client, list[ParamSpec]]:
     global _client, _schema
-    with _lock:
-        if _client is None or _schema is None:
-            url = _config.GRADIO_URL
-            try:
-                client = Client(url, auth=_config.GRADIO_AUTH, verbose=False, download_files=False)
-                api_info = client.view_api(return_format="dict", print_info=False)
-            except Exception as e:
-                raise GenerationError(f"Cannot connect to Gradio at {url}: {e}", unavailable=True) from e
-            _schema = parse_schema(api_info)
-            _client = client
-        return _client, _schema
+    hit = _cached()
+    if hit:
+        return hit
+    with _connect_lock:
+        hit = _cached()  # another thread may have connected while we waited
+        if hit:
+            return hit
+        url = _config.GRADIO_URL
+        try:
+            client = Client(url, auth=_config.GRADIO_AUTH, verbose=False, download_files=False)
+            api_info = client.view_api(return_format="dict", print_info=False)
+        except Exception as e:
+            raise GenerationError(f"Cannot connect to Gradio at {url}: {e}", unavailable=True) from e
+        schema = parse_schema(api_info)
+        with _lock:
+            _client, _schema = client, schema
+        return client, schema
 
 
 def _with_reconnect(fn):

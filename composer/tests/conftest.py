@@ -1,8 +1,29 @@
 import struct
 import wave
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+
+
+def create_click_track_wav(path, bpm=120.0, duration_s=4.0, sample_rate=44100):
+    """A 16-bit mono WAV with a 20 ms 1 kHz click on every beat at ``bpm``."""
+    n_samples = int(duration_s * sample_rate)
+    samples = np.zeros(n_samples, dtype=np.float32)
+    beat_period = sample_rate * 60.0 / bpm
+    click_len = int(0.02 * sample_rate)
+    beat = 0
+    while (pos := int(beat * beat_period)) < n_samples:
+        end = min(pos + click_len, n_samples)
+        t = np.arange(end - pos) / sample_rate
+        samples[pos:end] += np.sin(2 * np.pi * 1000 * t) * 0.8
+        beat += 1
+    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
+    with wave.open(str(path), "w") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(sample_rate)
+        f.writeframes(pcm.tobytes())
 
 
 def create_test_wav(path, duration_s=1.0, sample_rate=44100, value=0):

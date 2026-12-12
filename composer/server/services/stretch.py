@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from composer.server.services import mlutil
+from composer.server.services import filecache, mlutil
 from composer.server.services.paths import rel_posix
 
 ENGINES = ("signalsmith", "librosa")
@@ -145,6 +145,5 @@ def stretch_file(gen_dir: Path, src: Path, *, original_bpm: float | None = None,
                 "duration": info.frames / info.samplerate, "cached": True}
     audio, sr = sf.read(str(src), dtype="float32", always_2d=True)
     out = stretch_audio(audio, sr, rate=rate, semitones=semitones, engine=engine, seamless=loop)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(out_path), out, sr, subtype="FLOAT")
+    filecache.write_audio_atomic(out_path, out, sr)
     return {"output_filename": out_rel, "engine": engine, "rate": rate, "duration": len(out) / sr, "cached": False}

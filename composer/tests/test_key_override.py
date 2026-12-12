@@ -2,7 +2,7 @@
 import pytest
 
 from composer.server.services import analysis, events
-from composer.tests.test_bpm import create_click_track_wav
+from composer.tests.conftest import create_click_track_wav
 
 
 @pytest.fixture

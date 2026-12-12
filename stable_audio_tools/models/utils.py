@@ -7,7 +7,20 @@ def load_ckpt_state_dict(ckpt_path):
     if ckpt_path.endswith(".safetensors"):
         state_dict = load_file(ckpt_path)
     else:
-        state_dict = torch.load(ckpt_path, map_location="cpu")["state_dict"]
+        # Musica1: a .ckpt is a pickle, and torch.load without weights_only runs any code in it
+        # (CVE-2025-32434 class). Load tensors only; an old checkpoint that needs full
+        # unpickling must be trusted explicitly with MUSICA1_TRUST_CKPT=1.
+        import os
+        try:
+            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        except Exception as e:
+            if os.environ.get("MUSICA1_TRUST_CKPT") != "1":
+                raise RuntimeError(
+                    f"{ckpt_path} can't be loaded as plain weights ({e}). If you trust this file, set "
+                    "MUSICA1_TRUST_CKPT=1 to load it fully, or convert it to .safetensors."
+                ) from e
+            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        state_dict = ckpt["state_dict"]
     
     return state_dict
 

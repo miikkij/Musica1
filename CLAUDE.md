@@ -26,14 +26,12 @@ Musica1/
 │   │   │   ├── jobs.py              # GET /api/jobs, GET /api/jobs/{id}, POST /api/jobs/{id}/cancel
 │   │   │   ├── generate.py          # GET /api/generators, POST /api/generate (-> job)
 │   │   │   ├── analyze.py           # POST /api/analyze (inline < 30 s, else a job), POST /api/analyze/override (manual key)
-│   │   │   ├── bpm.py               # POST /api/bpm: thin wrapper over analysis (old shape)
 │   │   │   ├── stems.py             # GET /api/stems/presets, POST /api/stems (-> GPU job)
 │   │   │   ├── stretch.py           # POST /api/stretch: time-stretch / transpose (Signalsmith)
-│   │   │   ├── loop.py              # POST /api/loop: render a clip repeated N times
 │   │   │   ├── project.py           # Save/load project JSON
 │   │   │   └── export.py            # Mix to WAV/MP3 (+ start/end, target_lufs, normalize)
 │   │   └── services/
-│   │       ├── audio.py             # Contract-2 mix-down (gain, pan laws, clip mute, -1 dBTP limiter), crop, WAV/MP3 encode, loop render
+│   │       ├── audio.py             # Contract-2 mix-down (gain, pan laws, clip mute, -1 dBTP limiter), windowed render, crop, WAV/MP3 encode
 │   │       ├── events.py            # In-process pub/sub: publish(event), add_listener(fn)
 │   │       ├── jobs.py              # Job runner: CPU pool + single-thread GPU executor, progress, cancel
 │   │       ├── analysis.py          # BPM/beats/downbeats (beat_this, librosa fallback), key, LUFS; cache; bg worker
@@ -77,7 +75,6 @@ Musica1/
 │   │   │   ├── keys.js              # Canonical shortcut strings (eventToKey, normalizeKey, formatKey)
 │   │   │   ├── midi.js              # Dependency-free SMF parser (notes, tempo map), midiPathOf(clip)
 │   │   │   ├── clipboard.js         # Clip copy/paste as data (relative tracks/times)
-│   │   │   ├── clipname.js          # Short clip display names (displayName / fullName)
 │   │   │   ├── automation.js        # Automation value at t, point edits, per-window events
 │   │   │   ├── mix.js               # Contract 2 gain law, mute/solo, equal-power pan
 │   │   │   ├── transport.js         # PlaybackClock (loop wraps), metronome, structureSignature
@@ -102,7 +99,8 @@ Musica1/
 │   │   │   ├── context.js           # The shared AudioContext
 │   │   │   ├── player.js            # Lookahead scheduler, loop, auto-stop, metronome
 │   │   │   ├── mixer.js             # Live node graph per track (gain, automation, pan, master)
-│   │   │   ├── buffers.js           # Decoded-audio LRU cache (1.5 GB), folder-safe clip URLs
+│   │   │   ├── buffers.js           # Decoded-audio LRU cache (1.5 GB), folder-safe clip URLs, 60 s fetch timeout
+│   │   │   ├── envelope.js          # Applies fade envelope param ops to a clip GainNode
 │   │   │   └── peaks-source.js      # Pluggable waveform peaks source (server, local fallback)
 │   │   ├── view/waveform.js         # Cached waveform bitmaps per clip pass and zoom
 │   │   ├── features/
@@ -190,7 +188,7 @@ Musica1/
 - **Foundation-1.2 (verified 2026-10-09 on the HF API, repo sha `7b10fbbb`, upstream `43dcbb4`):** `Foundation-1.2-Samples.safetensors` and `Foundation-1.2-Keybeds.safetensors` (2.43 GB each) live in the same `RoyalCities/Foundation-1` repo as `Foundation_1.safetensors` and share its `model_config.json`, so `config.json` `hffs` needs no new entry. Upstream's downloader always fetches the whole repo (all three, ~7.3 GB); to get one file use `hf_hub_download("RoyalCities/Foundation-1", "Foundation-1.2-Samples.safetensors", local_dir="models/RoyalCities-Foundation-1")`. The model dropdown lists every checkpoint under `models/` and auto-loads a name matching `foundation…1.2…samples` first. Keybed behaviour is chosen by file name (`keybed` in the name), so don't rename the files. Same BPM/bars choices as Foundation-1.
 - **Output folders (v1.4):** `generations/Loops/`, `One_Shots/`, `Batch_Generation/{Loops,One_Shots}/<run>/`. `Keybed_Source/`, `Layered_Keybed_Source/` and `Sampler_Exports/` are instrument internals and are not listed in the library.
 - **Clip identifier (contract 1):** POSIX path relative to the generations root (`Loops/x.wav`, legacy `x.wav`). Served at `GET /api/clips/{path:path}`. List items: `filename, name, folder, duration, sampleRate, modified, midi, meta` (+ legacy `file_size`, `created_at`). `meta` is the cached analysis `{bpm, bpmSource, key, keyConfidence, lufs}` or `{}`.
-- **Security:** every user-supplied path goes through `services/paths.safe_join()` (400 on absolute paths, drive letters, `..`, NUL, `:`, or anything resolving outside the base). Project names: `^[\w\- .]{1,64}$`, no leading dot, no Windows device names. Project bodies: a JSON object, max 5 MB, stored verbatim. `TrustedHostMiddleware` only answers `Host: 127.0.0.1` / `localhost` (DNS rebinding); tests use `TestClient(app, base_url="http://127.0.0.1")`. Projects and autosaves are untrusted input: generation options go through `model/genopts.js` `sanitizeGenOpts()` and are set as DOM properties, never interpolated into HTML.
+- **Security:** every user-supplied path goes through `services/paths.safe_join()` (400 on absolute paths, drive letters, `..`, NUL, `:`, or anything resolving outside the base). Project names: `^[\w\- .]{1,64}$`, no leading dot, no Windows device names. Project bodies: a JSON object, max 5 MB (also enforced while streaming a chunked upload), stored verbatim through an atomic write in a worker thread. **Derived audio** (stretch, stems) is written with `filecache.write_audio_atomic` (dot-named temp file in the same folder, then `os.replace`), because a file's existence and mtime count as a cache hit; the library scan prunes excluded and dot folders before descending and skips dot files. The library watcher logs and retries a failed scan. The Gradio client's state lock is never held during network I/O (`_connect_lock` serialises connects), and built-in generators register under a re-entrant lock. `TrustedHostMiddleware` only answers `Host: 127.0.0.1` / `localhost` (DNS rebinding); tests use `TestClient(app, base_url="http://127.0.0.1")`. Projects and autosaves are untrusted input: generation options go through `model/genopts.js` `sanitizeGenOpts()` and are set as DOM properties, never interpolated into HTML.
 - **Events (contract 4):** `GET /api/events` is SSE with unnamed `data: {"type": ...}` messages, so use `EventSource.onmessage` and dispatch on `type`. Keepalive every 15 s. Backend code calls `services.events.publish({...})` (thread-safe). Types: `clip_added`, `clips_changed` (2 s mtime poll, only while subscribed; `{added, removed}` plus `analyzed: [...]` when background analysis finished), `job_progress`, `job_done`, `job_error`. In-process hooks use `events.add_listener(fn)` (called synchronously in the publisher's thread; keep it quick). The frontend opens **one** EventSource in `features/events.js`; never create another.
 - **Clip fades (contract 2):** every clip has an envelope `P(xIn(τ)) · P(xOut(τ))` over its whole timeline span, `P(x) = sin(π/2·clamp(x,0,1))`, τ = time since the clip start (across loop passes, not per pass), with the fade progress `xIn(τ) = fadeInFrom + (fadeInTo − fadeInFrom)·τ/fadeIn` and `xOut(τ) = fadeOutTo + (fadeOutFrom − fadeOutTo)·(length−τ)/fadeOut`. With the default progress (0→1, 1→0) that is the plain `sin(π/2·τ/fadeIn) · sin(π/2·(length−τ)/fadeOut)`.
   - **Partial fades:** non-default progress describes part of a longer curve; progress keeps changing linearly past the fade's own span until it reaches 1, so a partial fade-in on a left half carries on if the clip is lengthened. Splitting (`splitFadeFields`) splits each fade as a curve: the left half keeps the first part (e.g. `fadeIn: d, fadeInTo: d/F`), the right half continues it (`fadeInFrom: d/F`). Dragging a fade handle or setting a fade (`setClipFades`) makes it a plain fade again.
@@ -272,7 +270,7 @@ Musica1/
   - **Stems** (`services/stems.py`):
     - Demucs 4.1 presets: `vocals` (the vocals specialist of htdemucs_ft; instrumental = mix − vocals), `4stem` (htdemucs_ft) and `6stem` (htdemucs_6s). Weights come from the HF hub into `models/separator/` (`separator_models_directory`); the first run downloads about 320 MB.
     - Runs as a `gpu=True` job; afterwards the model is dropped and `torch.cuda.empty_cache()` runs. Measured on an RTX 4090: 4 stems of an 8 s loop in 2.9 s, peak about 0.6 GiB VRAM.
-    - Output: `Stems/<clip path slug>/<preset>/<stem>.wav` (float, source length).
+    - Output: `Stems/<clip path slug>-<8-hex sha1 of the clip path>/<preset>/<stem>.wav` (float, source length); the hash keeps sources with colliding slugs apart.
     - The composer adds one track per stem below the source (`<clip> – <stem>`, same start/offset/duration/loopCount, `meta.stemOf`) and mutes the source, as one commit.
     - `vocals-roformer` (BS-RoFormer) runs the **audio-separator CLI** as a subprocess (output to a temp log file, never an undrained pipe; errors quote its last 800 chars; killed after `CLI_TIMEOUT`, 30 min) (`audio_separator_cmd`, or `audio-separator` on PATH). It can't live in our venv: every Roformer-capable release needs scipy>=1.13 (we cap scipy<1.12), and onnx needs protobuf>=3.20 (descript-audiotools pins <3.20). Install it isolated with `uv tool install "audio-separator[gpu]"`.
   - **Peaks** (`services/peaks.py`):
@@ -342,7 +340,7 @@ First-time e2e setup: `cd composer && npx playwright install chromium`. The "aut
 
 - **Version caps that matter (verified live, Oct 2026):** `transformers>=5.10,<5.19` — 5.19+ calls `torch.accelerator` (torch>=2.6) and breaks the T5 conditioner on our torch 2.5.1, which only shows up when a model loads (pytest doesn't load one). `scipy>=1.10,<1.12` and `sentencepiece>=0.2.1` replaced upstream's 1.8.1 / 0.1.99 pins (seeded generation is bit-identical). Still pinned by upstream and accepted: protobuf 3.19 (descript-audiotools), pytorch-lightning 2.1 (training only), setuptools<81 (librosa 0.9 uses pkg_resources). After any dependency change, load a model in `run_gradio.py` and generate once before merging.
 - **`audio-ml` extra:** `beat-this`, `python-stretch` and `demucs` (`uv sync --extra audio-ml`). `pyloudnorm` is a base dependency. Before installing anything into the shared venv, dry-run with a constraints file pinning `torch==2.5.1+cu121`, `torchaudio==2.5.1+cu121`, `numpy==1.24.4`, `scipy==1.11.4`, `librosa==0.9.2` and `protobuf==3.19.6`, e.g. `uv pip install --dry-run -c constraints.txt <pkg>`.
-- **Config overrides:** `MUSICA1_GENERATIONS_DIR`, `MUSICA1_PROJECTS_DIR`, `MUSICA1_GRADIO_URL`, `MUSICA1_GRADIO_AUTH` (`user:pass`), `MUSICA1_CACHE_DIR`, `MUSICA1_AUDIO_ML_DEVICE` (`auto|cuda|cpu`), `MUSICA1_AUTO_ANALYZE` (`0` turns background analysis off) and `MUSICA1_AUDIO_SEPARATOR_CMD`. The same settings exist in `config.json` as `cache_directory`, `audio_ml_device`, `auto_analyze`, `audio_separator_cmd` and `separator_models_directory`.
+- **Config overrides:** `MUSICA1_GENERATIONS_DIR`, `MUSICA1_PROJECTS_DIR`, `MUSICA1_GRADIO_URL`, `MUSICA1_GRADIO_AUTH` (`user:pass`), `MUSICA1_CACHE_DIR`, `MUSICA1_AUDIO_ML_DEVICE` (`auto|cuda|cpu`), `MUSICA1_AUTO_ANALYZE` (`0` turns background analysis off), `MUSICA1_AUDIO_SEPARATOR_CMD`, `MUSICA1_ACE_STEP_URL`, `MUSICA1_ACE_STEP_API_KEY` and `MUSICA1_TRUST_CKPT` (`1` lets a `.ckpt` model that isn't plain weights be unpickled; by default `torch.load(weights_only=True)`). A broken `config.json` stops the server with a `ConfigError` naming the line and column; an unknown `audio_ml_device` falls back to `auto` with a warning. The same settings exist in `config.json` as `cache_directory`, `audio_ml_device`, `auto_analyze`, `audio_separator_cmd` and `separator_models_directory`.
 
 ## Git Remotes
 

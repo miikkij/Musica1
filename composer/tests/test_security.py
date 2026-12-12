@@ -43,8 +43,7 @@ def test_nested_clip_served(client, secret_files):
 
 
 @pytest.mark.parametrize("route,extra", [
-    ("/api/bpm", {}),
-    ("/api/loop", {"repeat_count": 2}),
+    ("/api/analyze", {}),
     ("/api/stretch", {"original_bpm": 120, "target_bpm": 140}),
 ])
 @pytest.mark.parametrize("filename", ["../config.json", "..\\config.json", "C:\\Windows\\win.ini", "/etc/passwd"])

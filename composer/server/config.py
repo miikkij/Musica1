@@ -4,8 +4,11 @@ Resolution order for each setting: environment variable, then config.json,
 then a built-in default. Relative paths resolve against the repo root.
 """
 import json
+import logging
 import os
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 CONFIG_PATH = ROOT_DIR / "config.json"
@@ -13,12 +16,31 @@ CONFIG_PATH = ROOT_DIR / "config.json"
 DEFAULT_GRADIO_URL = "http://127.0.0.1:7860"
 
 
-def load_config() -> dict:
+class ConfigError(RuntimeError):
+    """config.json can't be used; the message says where and why."""
+
+
+def load_config(path: Path = CONFIG_PATH) -> dict:
     try:
-        with open(CONFIG_PATH) as f:
-            return json.load(f)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
     except FileNotFoundError:
         return {}
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"{path} is not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}") from None
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"{path} is not UTF-8 text: {e}") from None
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must contain a JSON object ({{...}}), not {type(data).__name__}")
+    return data
+
+
+def _choice(value: str, allowed: tuple[str, ...], name: str) -> str:
+    """A setting with fixed values: an unknown one falls back to the first, with a warning."""
+    if value in allowed:
+        return value
+    log.warning("%s=%r is not one of %s; using %r", name, value, "/".join(allowed), allowed[0])
+    return allowed[0]
 
 
 def _resolve_dir(value: str) -> Path:
@@ -65,7 +87,8 @@ CACHE_DIR = _resolve_dir(os.environ.get("MUSICA1_CACHE_DIR") or config.get("cach
 SEPARATOR_MODELS_DIR = _resolve_dir(config.get("separator_models_directory", "models/separator"))
 # auto | cuda | cpu: where Demucs stem separation runs. Beat tracking (beat_this) always
 # runs on the CPU so it never competes with the generator for the GPU.
-AUDIO_ML_DEVICE = (os.environ.get("MUSICA1_AUDIO_ML_DEVICE") or config.get("audio_ml_device") or "auto").lower()
+AUDIO_ML_DEVICE = _choice(str(os.environ.get("MUSICA1_AUDIO_ML_DEVICE") or config.get("audio_ml_device") or "auto").lower(),
+                          ("auto", "cuda", "cpu"), "audio_ml_device")
 # Analyse new and listed clips in the background (BPM/key badges).
 AUTO_ANALYZE = str(os.environ.get("MUSICA1_AUTO_ANALYZE", config.get("auto_analyze", "1"))).lower() not in ("0", "false", "no", "off")
 # Optional external audio-separator CLI (isolated install, e.g. `uv tool install "audio-separator[gpu]"`)

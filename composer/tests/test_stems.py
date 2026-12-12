@@ -49,9 +49,21 @@ def test_presets_listing(client, monkeypatch):
     assert listed["6stem"]["available"] == mlutil.has_module("demucs")
 
 
+def _h(src_rel):
+    import hashlib
+    return hashlib.sha1(src_rel.encode()).hexdigest()[:8]
+
+
 def test_output_dir_slug(tmp_path):
-    assert stems.output_dir(tmp_path, "Loops/my song.wav", "4stem") == tmp_path / "Stems" / "Loops__my_song" / "4stem"
-    assert stems.output_dir(tmp_path, "x.wav", "vocals") == tmp_path / "Stems" / "x" / "vocals"
+    assert stems.output_dir(tmp_path, "Loops/my song.wav", "4stem") == \
+        tmp_path / "Stems" / f"Loops__my_song-{_h('Loops/my song.wav')}" / "4stem"
+    assert stems.output_dir(tmp_path, "x.wav", "vocals") == tmp_path / "Stems" / f"x-{_h('x.wav')}" / "vocals"
+
+
+def test_output_dirs_of_different_sources_never_collide(tmp_path):
+    names = ["Loops/a.wav", "Loops__a.wav", "a b.wav", "a_b.wav", "a&b.wav"]
+    dirs = {stems.output_dir(tmp_path, n, "4stem") for n in names}
+    assert len(dirs) == len(names)
 
 
 def test_split_job_writes_stems_and_is_cached(client, tmp_generations, song, monkeypatch):
@@ -66,7 +78,7 @@ def test_split_job_writes_stems_and_is_cached(client, tmp_generations, song, mon
     result = job.result
     assert result["preset"] == "4stem" and result["source"] == song and result["cached"] is False
     names = [s["filename"] for s in result["stems"]]
-    assert names == [f"Stems/Loops__song/4stem/{n}.wav" for n in ("drums", "bass", "other", "vocals")]
+    assert names == [f"Stems/Loops__song-{_h('Loops/song.wav')}/4stem/{n}.wav" for n in ("drums", "bass", "other", "vocals")]
     for name in names:
         info = sf.info(str(tmp_generations / name))
         assert info.frames == SR and info.subtype == "FLOAT"

@@ -2,7 +2,9 @@ import json
 
 import composer.server.config as _config
 from fastapi import APIRouter, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
+from composer.server.services.filecache import atomic_write_bytes
 from composer.server.services.paths import safe_join, validate_project_name
 
 router = APIRouter(prefix="/api/project", tags=["project"])
@@ -40,9 +42,14 @@ async def save_project(name: str, request: Request):
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_PROJECT_BYTES:
         raise HTTPException(status_code=413, detail="Project too large (max 5 MB)")
-    raw = await request.body()
-    if len(raw) > MAX_PROJECT_BYTES:
-        raise HTTPException(status_code=413, detail="Project too large (max 5 MB)")
+    # Read in chunks so a chunked upload without Content-Length stops at the limit too.
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_PROJECT_BYTES:
+            raise HTTPException(status_code=413, detail="Project too large (max 5 MB)")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     try:
         project = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
@@ -50,9 +57,11 @@ async def save_project(name: str, request: Request):
     if not isinstance(project, dict):
         raise HTTPException(status_code=422, detail="Project must be a JSON object")
 
-    filepath.parent.mkdir(parents=True, exist_ok=True)
-    tmp = filepath.with_suffix(".json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(project, f, indent=2, ensure_ascii=False)
-    tmp.replace(filepath)
+    # Serialising and writing up to 5 MB is blocking work: keep it off the event loop.
+    # A unique temp file per save, so two saves of one name can't trip over each other.
+    def write() -> None:
+        data = json.dumps(project, indent=2, ensure_ascii=False).encode("utf-8")
+        atomic_write_bytes(filepath, data)
+
+    await run_in_threadpool(write)
     return {"status": "saved", "name": name}

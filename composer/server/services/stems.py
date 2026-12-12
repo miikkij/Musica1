@@ -16,6 +16,7 @@ rate, same length as the source), reused while newer than the source.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -31,7 +32,7 @@ import numpy as np
 import soundfile as sf
 
 import composer.server.config as _config
-from composer.server.services import mlutil
+from composer.server.services import filecache, mlutil
 from composer.server.services.jobs import JobCancelled
 from composer.server.services.paths import rel_posix
 
@@ -89,8 +90,11 @@ def list_presets() -> list[dict]:
 
 
 def output_dir(gen_dir: Path, src_rel: str, preset: str) -> Path:
+    """Stems/<readable slug>-<hash of the source path>/<preset>. The hash keeps sources whose
+    slugs collide (Loops/a.wav vs Loops__a.wav, "a b.wav" vs "a_b.wav") apart."""
     slug = re.sub(r"[^\w\-.]+", "_", Path(src_rel).with_suffix("").as_posix().replace("/", "__"))
-    return Path(gen_dir) / OUTPUT_DIR / slug / preset
+    digest = hashlib.sha1(src_rel.encode("utf-8")).hexdigest()[:8]
+    return Path(gen_dir) / OUTPUT_DIR / f"{slug[:80]}-{digest}" / preset
 
 
 def cached_result(gen_dir: Path, src: Path, preset: Preset) -> dict | None:
@@ -287,6 +291,6 @@ def separate(gen_dir: Path, src: Path, preset_id: str, *, device: str | None = N
     files = []
     for name in preset.stems:
         path = out / f"{name}.wav"
-        sf.write(str(path), stems[name], sr, subtype="FLOAT")
+        filecache.write_audio_atomic(path, stems[name], sr)
         files.append(path)
     return _result(gen_dir, src_rel, preset, files, cached=False)

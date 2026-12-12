@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import glob
+import logging
+import os
 from pathlib import Path
 
 import soundfile as sf
@@ -20,19 +22,23 @@ EXCLUDED_DIRS = {"Keybed_Source", "Layered_Keybed_Source", "Sampler_Exports"}
 
 POLL_SECONDS = 2.0
 
+log = logging.getLogger(__name__)
+
 _meta_cache: dict[tuple[str, int, int], dict] = {}
 
 
 def iter_audio_files(gen_dir: Path):
+    """Audio files under ``gen_dir``. Excluded and dot folders are pruned before descending
+    (the scan runs every 2 s while the library is open), and dot files such as the
+    ``.tmp-*`` files of an atomic write in progress are skipped."""
     if not gen_dir.is_dir():
         return
-    for path in gen_dir.rglob("*"):
-        if path.suffix.lower() not in AUDIO_EXTENSIONS or not path.is_file():
-            continue
-        rel_parts = path.relative_to(gen_dir).parts[:-1]
-        if any(part in EXCLUDED_DIRS or part.startswith(".") for part in rel_parts):
-            continue
-        yield path
+    for root, dirs, files in os.walk(gen_dir):
+        dirs[:] = [d for d in dirs if d not in EXCLUDED_DIRS and not d.startswith(".")]
+        for name in files:
+            if name.startswith(".") or os.path.splitext(name)[1].lower() not in AUDIO_EXTENSIONS:
+                continue
+            yield Path(root) / name
 
 
 def find_midi(wav: Path) -> Path | None:
@@ -101,7 +107,13 @@ async def _watch(get_dir, interval: float) -> None:
     previous = await asyncio.to_thread(snapshot, get_dir())
     while events.subscriber_count() > 0:
         await asyncio.sleep(interval)
-        current = await asyncio.to_thread(snapshot, get_dir())
+        try:
+            current = await asyncio.to_thread(snapshot, get_dir())
+        except Exception:
+            # One failed scan (a folder vanishing mid-walk, a permission error) must not
+            # end live library updates for the rest of the session.
+            log.exception("library scan failed; retrying")
+            continue
         if current != previous:
             added = sorted(set(current) - set(previous))
             removed = sorted(set(previous) - set(current))

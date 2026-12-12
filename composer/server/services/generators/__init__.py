@@ -50,13 +50,27 @@ def unregister(gen_id: str) -> None:
         _health.pop(gen_id, None)
 
 
+# Re-entrant: register() calls _ensure_defaults(), and register_defaults() calls register().
+_defaults_lock = threading.RLock()
+_defaults_loading = False
+
+
 def _ensure_defaults() -> None:
-    global _defaults_loaded
+    """Register the built-in generators once. Concurrent first requests wait for it (the
+    flag used to be set before registering, so a second request saw an empty registry)."""
+    global _defaults_loaded, _defaults_loading
     if _defaults_loaded:
         return
-    _defaults_loaded = True
-    from composer.server.services.generators.defaults import register_defaults
-    register_defaults()
+    with _defaults_lock:
+        if _defaults_loaded or _defaults_loading:  # loading: re-entered from register()
+            return
+        _defaults_loading = True
+        try:
+            from composer.server.services.generators.defaults import register_defaults
+            register_defaults()
+            _defaults_loaded = True
+        finally:
+            _defaults_loading = False
 
 
 def all_generators() -> list[Generator]:
