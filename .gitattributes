@@ -1,0 +1,18 @@
+# Line endings: everything is stored with LF. Windows batch files are checked out with CRLF,
+# because cmd.exe misparses labels and goto in LF batch files.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.wav binary
+*.mp3 binary
+*.flac binary
+*.mid binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.safetensors binary
+*.ckpt binary
