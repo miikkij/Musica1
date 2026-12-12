@@ -150,3 +150,27 @@ test('unsaved changes: "Save first" saves, then goes on; projects can be deleted
   await page.click('.dialog-box .dialog-ok:has-text("Delete")');
   await expect.poll(() => deleted).toEqual(['Old']);
 });
+
+test('files still uploading when New is pressed stay in the library, not in the new project', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await page.route('**/api/clips/import**', async (route) => {
+    await gate; // the upload is slow
+    api.clips.push('Imported/hum.wav');
+    return route.fulfill({ json: { filename: 'Imported/hum.wav', duration: 2, sampleRate: 44100 } });
+  });
+  await page.goto('/');
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  const dt = await page.evaluateHandle((bytes) => {
+    const d = new DataTransfer();
+    d.items.add(new File([new Uint8Array(bytes)], 'hum.wav', { type: 'audio/wav' }));
+    return d;
+  }, [...makeWav()]);
+  const at = { clientX: box.x + timeX(2) + 2, clientY: box.y + trackY(0) };
+  await page.dispatchEvent('#timeline-canvas', 'drop', { dataTransfer: dt, ...at });
+  await page.click('#btn-new'); // nothing to discard: no dialog
+  release();
+  await expect(page.locator('.toast', { hasText: 'were not placed' })).toBeVisible();
+  expect((await getState(page)).tracks).toHaveLength(0);
+});

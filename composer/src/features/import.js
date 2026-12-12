@@ -8,6 +8,7 @@ import { importAudioFile } from '../api.js';
 import { toast } from '../toast.js';
 import { setFileDropHandler, placeClipAt, getSelectedTrack } from '../engine.js';
 import * as player from '../audio/player.js';
+import { documentGeneration, isRestoring } from '../store.js';
 import { refreshClipLibrary } from './library/library.js';
 
 const AUDIO_EXT = /\.(wav|wave|flac|ogg|oga|aif|aiff|mp3)$/i;
@@ -24,15 +25,25 @@ async function importAndPlace(files, { track = null, startTime = 0 } = {}) {
     return [];
   }
   const placed = [];
+  const notPlaced = [];
+  const gen = documentGeneration(); // the project the files were dropped into
   for (const [i, file] of list.entries()) {
     try {
       toast(`Importing ${file.name}...`, 'info', 2000);
       const res = await importAudioFile(file);
+      // New or Load while uploading: keep the file in the library, don't place it elsewhere.
+      if (gen !== documentGeneration() || isRestoring()) {
+        notPlaced.push(res.filename);
+        continue;
+      }
       const clip = await placeClipAt({ filename: res.filename, duration: res.duration, meta: {} }, i === 0 ? track : null, startTime);
       if (clip) placed.push(clip);
     } catch (err) {
       toast(`Import failed for ${file.name}: ${err.message}`, 'error', 8000);
     }
+  }
+  if (notPlaced.length) {
+    toast(`The project changed during the import: ${notPlaced.length} file(s) are in the library (Imported/) but were not placed`, 'warning', 8000);
   }
   refreshClipLibrary();
   return placed;
