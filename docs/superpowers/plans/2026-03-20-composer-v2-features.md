@@ -1,5 +1,7 @@
 # Composer v2 Features Implementation Plan
 
+> **Status (2026-12-12): historical.** This plan was carried out in March 2026 and later superseded (the composer was rebuilt in the October 2026 sessions; see CHANGELOG.md). The unchecked boxes are not open work. Current plan: the public AIMEAT organism Musica1, workspace Development (see CLAUDE.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add DAW-standard timeline interactions to the composer: mode toolbar, clip looping, multi-clip tracks, minimap, loop regions, song length target, and right-click context menu.
