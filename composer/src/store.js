@@ -42,10 +42,12 @@ export const doc = {
 
 const history = new History();
 const missingFiles = new Set();
-let restoring = false;
 // Bumped whenever the whole document is replaced (load, new). Async work started
-// against one document (AI generations) checks it before writing into the document.
+// against one document (loads, drops, AI generations) checks it before writing into it.
 let generation = 0;
+// Generation of the load in progress (0 = none). Only the newest load counts: a New or a
+// later load supersedes it, and the superseded load writes nothing when it finishes.
+let activeLoad = 0;
 
 const subs = { change: new Set(), history: new Set(), applied: new Set() };
 
@@ -61,7 +63,7 @@ function emit(event, arg) {
 }
 
 // ── Queries ──────────────────────────────────────────────────────────────────
-export function isRestoring() { return restoring; }
+export function isRestoring() { return activeLoad !== 0; }
 /** Identity of the open document: changes on load and New, not on edits or undo. */
 export function documentGeneration() { return generation; }
 export function findTrack(id) { return doc.tracks.find(t => t.id === id) || null; }
@@ -88,6 +90,28 @@ export function getState() {
   };
 }
 
+// ── Gestures ─────────────────────────────────────────────────────────────────
+// A drag mutates the document live and commits once at the end. Anything else that commits,
+// undoes or redoes meanwhile (a generation finishing, a key press) would capture or discard
+// the half-dragged state, so the view registers a finisher that ends its gesture first.
+let gestureFinisher = null;
+let finishing = false;
+
+/** `fn()` ends the active gesture (committing it), or does nothing when there is none. */
+export function setGestureFinisher(fn) { gestureFinisher = fn; }
+
+/**
+ * End the active gesture now. Async work calls this right before it writes into the
+ * document, so the drag is committed on its own and not mixed into the async edit.
+ */
+export function endGesture() { finishGesture(); }
+
+function finishGesture() {
+  if (!gestureFinisher || finishing) return;
+  finishing = true;
+  try { gestureFinisher(); } catch (e) { console.error('finishing the gesture failed:', e); } finally { finishing = false; }
+}
+
 // ── History ──────────────────────────────────────────────────────────────────
 function snapshot() {
   return serializeProject(getState(), { history: true });
@@ -95,7 +119,8 @@ function snapshot() {
 
 /** Record the current document as action `label`. Safe to call when nothing changed. */
 export function commit(label, opts = {}) {
-  if (restoring) return false;
+  if (activeLoad) return false;
+  finishGesture();
   const changed = history.commit(label, snapshot(), opts);
   emit('change', { label });
   if (changed) emit('history', history.info());
@@ -122,7 +147,8 @@ export function currentSnapshotJson() {
 }
 
 export function undo() {
-  if (restoring) return null;
+  if (activeLoad) return null;
+  finishGesture();
   const label = history.undoLabel();
   const snap = history.undo();
   if (!snap) return null;
@@ -132,7 +158,8 @@ export function undo() {
 }
 
 export function redo() {
-  if (restoring) return null;
+  if (activeLoad) return null;
+  finishGesture();
   const label = history.redoLabel();
   const snap = history.redo();
   if (!snap) return null;
@@ -193,11 +220,14 @@ function applySnapshot(snap) {
  * Replace the document with `model` (output of deserializeProject), loading audio.
  * Clips whose audio cannot be loaded are kept, flagged `missing`, drawn as placeholders,
  * skipped by playback and saved unchanged.
- * @returns {Promise<{missing: string[]}>}
+ *
+ * Loading is async. When New or another load happens meanwhile, this load is superseded:
+ * it changes nothing and resolves with `stale: true`.
+ * @returns {Promise<{missing: string[], stale?: boolean}>}
  */
 export async function loadDocument(model) {
-  generation += 1;
-  restoring = true;
+  const myLoad = ++generation;
+  activeLoad = myLoad;
   try {
     const tracks = (model.tracks || []).map(t => ({
       ...t,
@@ -209,6 +239,7 @@ export async function loadDocument(model) {
     }));
     const files = [...new Set(tracks.flatMap(t => t.clips.map(c => c.filename)))];
     const results = await Promise.allSettled(files.map(f => loadAudioBuffer(f)));
+    if (myLoad !== generation) return { missing: [], stale: true };
     const buffers = new Map();
     const missing = [];
     missingFiles.clear();
@@ -240,7 +271,7 @@ export async function loadDocument(model) {
     }
     doc.tracks = tracks;
   } finally {
-    restoring = false;
+    if (activeLoad === myLoad) activeLoad = 0;
   }
   resetHistory('Open project');
   emit('applied', { reason: 'load' });
@@ -251,6 +282,7 @@ export async function loadDocument(model) {
 /** Empty document, cold buffer cache, fresh history. */
 export function clearDocument() {
   generation += 1;
+  activeLoad = 0; // a load still in flight is superseded and will write nothing
   doc.bpm = 120;
   doc.timeSignature = [...DEFAULT_TIME_SIGNATURE];
   doc.masterVolume = 1;
@@ -297,13 +329,22 @@ export function addTrack(name) {
 /**
  * Load `filename` and place it on a track. With `newTrackName`, a new track is created
  * for it (only once the audio has loaded, so a failed load leaves no empty track).
- * One undo entry. Throws when the audio can't be loaded.
+ * One undo entry. Throws when the audio can't be loaded, and a StaleDocumentError when a
+ * project is loading or New/Load happened while the audio loaded (nothing is placed).
  */
 export async function addClipFromLibrary({ trackId = null, newTrackName = null, filename, startTime, meta = {} }) {
+  const expect = generation;
+  const checkStale = () => {
+    if (activeLoad) throw new StaleDocumentError('A project is loading');
+    if (expect !== generation) throw new StaleDocumentError('The project changed while the clip loaded');
+  };
+  checkStale();
   const buffer = await loadAudioBuffer(filename);
   missingFiles.delete(filename);
+  checkStale();
+  finishGesture();
   const track = trackId ? findTrack(trackId) : createTrack(newTrackName);
-  if (!track) throw new Error('Track no longer exists');
+  if (!track) throw new StaleDocumentError('The target track was deleted');
   const clip = {
     id: newId(),
     trackId: track.id,
@@ -354,6 +395,7 @@ export async function placeGeneratedClip({
   const buffer = await loadAudioBuffer(filename);
   missingFiles.delete(filename);
   checkStale(); // loading is async: check again right before writing
+  finishGesture();
   const track = (trackId && findTrack(trackId)) || createTrack(newTrackName);
   const off = Math.max(0, Math.min(offset, buffer.duration - 0.05));
   const available = buffer.duration - off;

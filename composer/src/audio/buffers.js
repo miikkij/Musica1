@@ -9,6 +9,8 @@ import { audioCtx } from './context.js';
 import { ByteLRU, audioBufferBytes } from '../model/lru.js';
 
 export const BUFFER_CACHE_BYTES = 1.5 * 1024 ** 3;
+/** A clip fetch that takes longer than this fails (and the clip becomes a placeholder). */
+export const FETCH_TIMEOUT_MS = 60_000;
 
 const cache = new ByteLRU(BUFFER_CACHE_BYTES, audioBufferBytes);
 const pending = new Map();  // filename -> Promise<AudioBuffer>
@@ -30,7 +32,8 @@ export function loadAudioBuffer(filename) {
 
   const gen = generation;
   const p = (async () => {
-    const res = await fetch(clipPathUrl(filename));
+    // A hung backend must not keep a project load (and its paused autosave) waiting forever.
+    const res = await fetch(clipPathUrl(filename), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const arrayBuffer = await res.arrayBuffer();
     const buffer = await audioCtx.decodeAudioData(arrayBuffer);

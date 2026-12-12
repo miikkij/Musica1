@@ -14,7 +14,9 @@ import { clearWaveformCache } from './view/waveform.js';
 /** Project-level keys the engine doesn't own (kept from the loaded file). */
 let docExtras = {};
 let projectName = '';
-let applying = false;
+// Token of the newest applyProject in progress (0 = none). A superseded apply changes nothing.
+let applying = 0;
+let applySeq = 0;
 
 /** Keys main.js keeps in projectState and stores as top-level extras in the file. */
 const STATE_EXTRAS = ['keyNote', 'keyScale', 'targetLength'];
@@ -24,7 +26,7 @@ export function setProjectName(name) { projectName = String(name || ''); }
 
 /** True while a project is being applied; autosave must not run then. */
 export function isApplyingProject() {
-  return applying;
+  return applying !== 0;
 }
 
 /** Current project as v2 JSON. */
@@ -59,16 +61,24 @@ export function syncTransportInputs(projectState) {
 /**
  * Load any supported project shape (v2, v1 file, v1 autosave) into the app.
  * Missing audio files are kept as placeholders and reported once.
- * @returns {Promise<{missing: string[]}>}
+ *
+ * When New or another load happens while the audio loads, this apply is superseded: it
+ * changes nothing (name, key, generation options, document) and resolves with `stale: true`.
+ * @returns {Promise<{missing: string[], stale?: boolean}>}
  */
 export async function applyProject(json, projectState, { label = 'Project' } = {}) {
   const doc = deserializeProject(json);
-  applying = true;
+  const token = ++applySeq;
+  applying = token;
   try {
+    player.stop();
+    const { missing, stale } = await loadDocument(doc);
+    if (stale) return { missing: [], stale: true };
+
+    // Only now that the document is in: the project-level values that go with it.
     projectName = doc.name || '';
     docExtras = { ...doc.extras };
     for (const k of STATE_EXTRAS) delete docExtras[k];
-
     projectState.bpm = doc.bpm;
     projectState.masterVolume = doc.masterVolume;
     projectState.keyNote = doc.extras.keyNote ?? '';   // projects without a key stay keyless
@@ -76,8 +86,6 @@ export async function applyProject(json, projectState, { label = 'Project' } = {
     projectState.targetLength = doc.extras.targetLength ?? null;
     loadGenOpts(doc.generationOpts || {});
 
-    player.stop();
-    const { missing } = await loadDocument(doc);
     resetView();
     syncTransportInputs(projectState);
     if (missing.length) {
@@ -86,12 +94,13 @@ export async function applyProject(json, projectState, { label = 'Project' } = {
     }
     return { missing };
   } finally {
-    applying = false;
+    if (applying === token) applying = 0;
   }
 }
 
 /** Reset to an empty project (also clears the decoded audio cache). */
 export function resetProject(projectState) {
+  applying = 0; // an apply still loading is superseded (clearDocument makes its load stale)
   projectName = '';
   docExtras = {};
   Object.assign(projectState, { bpm: 120, keyNote: '', keyScale: 'minor', masterVolume: 1, targetLength: null });
@@ -166,7 +175,8 @@ export async function loadProjectUI(projectState) {
     return false;
   }
 
-  await applyProject({ ...loaded, name: loaded.name || selected }, projectState, { label: `"${selected}"` });
+  const { stale } = await applyProject({ ...loaded, name: loaded.name || selected }, projectState, { label: `"${selected}"` });
+  if (stale) return false; // New or another load won meanwhile
   toast(`Project "${selected}" loaded.`, 'success');
   return true;
 }

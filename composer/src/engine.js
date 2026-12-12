@@ -23,9 +23,9 @@ import {
   headerLayout, headerHitTest, formatDb, panAfterDrag, clampTrackHeight, TRACK_HEIGHT_DEFAULT,
 } from './model/trackheader.js';
 import {
-  doc, subscribe, commit, touch, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
+  doc, subscribe, commit, touch, setGestureFinisher, findTrack, findClip, moveClipToTrack, addClipFromLibrary,
   setTrackMute, setTrackSolo, toggleAutomationLane, addAutomationPoint, deleteAutomationPoint, renameTrack,
-  removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades, setTrackColor, setTrackHeight,
+  removeTrack, setTrackPan, setTrackVolume, setLoopRegion, setClipFades, setTrackHeight,
   removeClips, duplicateClips, pasteClips, trackOfClip, sortMarkersInPlace,
 } from './store.js';
 import * as player from './audio/player.js';
@@ -1317,6 +1317,11 @@ function setupInteraction() {
   });
   window.addEventListener('mousemove', onDragMove);
   window.addEventListener('mouseup', onMouseUp);
+  // A drag whose mouseup never arrives (alt-tab, a system dialog) ends instead of
+  // following the pointer with no button held.
+  window.addEventListener('blur', () => { if (dragState) onMouseUp({}); });
+  // Commits, undo and redo from elsewhere end the drag first (see store setGestureFinisher).
+  setGestureFinisher(() => { if (dragState) onMouseUp({}); });
   canvas.addEventListener('dblclick', onDblClick);
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -1469,8 +1474,11 @@ function onMouseDown(e) {
     const autoHit = automationPointAtPos(pos.x, pos.y);
     if (autoHit) {
       if (e.button === 2) {
-        if (selectedAutomationPoint?.trackId === autoHit.track.id && selectedAutomationPoint?.pointIndex === autoHit.pointIndex) {
-          selectedAutomationPoint = null;
+        const sel = selectedAutomationPoint;
+        if (sel?.trackId === autoHit.track.id) {
+          // Deleting a point shifts the later ones down: keep the selection on the same point.
+          if (sel.pointIndex === autoHit.pointIndex) selectedAutomationPoint = null;
+          else if (sel.pointIndex > autoHit.pointIndex) sel.pointIndex -= 1;
         }
         deleteAutomationPoint(autoHit.track.id, autoHit.pointIndex);
         return;
@@ -1576,6 +1584,11 @@ function onDragMove(e) {
   if (!canvas) return;
   const pos = getCanvasPos(e);
 
+  // Every drag starts with the left button: if it is no longer held, the mouseup was lost.
+  if (dragState && !(e.buttons & 1)) {
+    onMouseUp(e);
+    return;
+  }
   if (dragState) {
     if (dragState.type === 'move') {
       const d = dragState;
@@ -1921,7 +1934,8 @@ async function onDrop(e) {
       toast(`New track: ${newTrack.name}`, 'success', 2000);
     }
   } catch (err) {
-    toast(`Failed to load ${clipData.filename}: ${err.message}`, 'error');
+    if (err.stale) toast(`Not added: ${err.message}`, 'warning', 4000);
+    else toast(`Failed to load ${clipData.filename}: ${err.message}`, 'error');
   }
 }
 

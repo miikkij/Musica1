@@ -12,7 +12,9 @@ import { trackJob } from './jobs.js';
 import { addContextMenuItems } from '../context-menu.js';
 import { setClipDecorator, requestDraw, getSelectedClip, getRenderVersion, hitTest } from '../engine.js';
 import { setClipRowDecorator, refreshClipLibrary } from '../sidebar.js';
-import { doc, commit, subscribe, findClip, trackOfClip, createTrack } from '../store.js';
+import {
+  doc, commit, subscribe, findClip, trackOfClip, createTrack, endGesture, documentGeneration, isRestoring,
+} from '../store.js';
 import { newId } from '../model/ids.js';
 import { fadeProgressFields } from '../model/fades.js';
 import { loadAudioBuffer } from '../audio/buffers.js';
@@ -216,6 +218,7 @@ export async function correctKey(filename, meta = {}) {
   }
   const { key, manual } = applyLibraryKey(filename, res);
 
+  endGesture();
   let changed = false;
   for (const t of doc.tracks) {
     for (const c of t.clips) {
@@ -277,6 +280,7 @@ async function analyzeSelected() {
     const analysis = await analyzeFile(clip.filename);
     const meta = metaFromAnalysis(analysis);
     libraryMeta.set(clip.filename, { ...(libraryMeta.get(clip.filename) || {}), ...meta, lufs: analysis.lufs });
+    endGesture();
     let changed = false;
     for (const t of doc.tracks) {
       for (const c of t.clips) {
@@ -310,6 +314,7 @@ async function clipTempo(clip) {
  * and swap it in place (same start, loop count; offset and length rescaled). One commit.
  */
 async function renderDerived(clip, { targetBpm, semitones, label, meta = {} }) {
+  const gen = documentGeneration();
   const plan = planRender(clip, { currentBpm: effectiveMeta(clip).bpm ?? null, targetBpm, semitones });
   let filename = plan.source;
   if (!plan.identity) {
@@ -320,8 +325,10 @@ async function renderDerived(clip, { targetBpm, semitones, label, meta = {} }) {
     filename = res.output_filename;
   }
   const buffer = await loadAudioBuffer(filename);
+  if (gen !== documentGeneration() || isRestoring()) return toast(`${label}: the project changed meanwhile, not applied`, 'warning');
   const live = findClip(clip.id);
   if (!live) return toast('The clip was removed meanwhile', 'warning');
+  endGesture();
   Object.assign(live, rescaleClip(live, plan.ratio, buffer.duration, live.buffer?.duration ?? null));
   live.filename = filename;
   live.buffer = buffer;
@@ -378,11 +385,15 @@ async function transpose() {
  * start/offset/duration/loopCount (meta.stemOf = source file); the source track is muted.
  * One commit.
  */
-async function placeStems(clipId, result) {
+async function placeStems(clipId, result, gen) {
   const buffers = await Promise.all(result.stems.map((s) => loadAudioBuffer(s.filename)));
+  if (gen !== documentGeneration() || isRestoring()) {
+    return toast('Stems are in the library; the project changed meanwhile, so no tracks were added', 'warning', 6000);
+  }
   const src = findClip(clipId);
   const srcTrack = trackOfClip(clipId);
   if (!src || !srcTrack) return toast('The source clip was removed meanwhile', 'warning');
+  endGesture();
   const base = clipName(src.filename).slice(0, 24);
   const { bpm, key, keyConfidence } = effectiveMeta(src);
   const created = result.stems.map((stem, i) => {
@@ -436,10 +447,11 @@ async function splitToStems() {
   const choice = await dialogSelect(`Split "${name}" to stems`, available.map((p) => p.label));
   const preset = available.find((p) => p.label === choice);
   if (!preset) return;
+  const gen = documentGeneration();
   try {
     const res = await splitStems(clip.filename, preset.id);
     const result = res.status === 'done' ? res.result : await trackJob(res.job, { label: `Stems: ${name}` });
-    await placeStems(clip.id, result);
+    await placeStems(clip.id, result, gen);
   } catch (err) {
     // Job failures are already shown by the jobs panel.
     if (!err.cancelled && !err.jobFailed) toast(`Stem separation failed: ${err.message}`, 'error');

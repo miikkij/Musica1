@@ -335,7 +335,9 @@ setOnSelect(() => {
 if (savedView.pixelsPerSecond) setPixelsPerSecond(savedView.pixelsPerSecond);
 if (saved) {
   applyProject(saved, projectState, { label: 'Autosave' })
-    .then(() => {
+    .then(({ stale }) => {
+      // New or Load during the restore won: they set up autosave and the save state themselves.
+      if (stale) { setOnboardingReady(); return; }
       const n = doc.tracks.length;
       if (n) toast(`Restored ${n} track(s)`, 'info', 3000);
       autosaveReady = true;
