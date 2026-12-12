@@ -15,6 +15,7 @@ The plan and the status of each item live in the public AIMEAT organism "Musica1
 - Export: "One file per track (stems)".
 - Command palette entries for the Tempo & Key tools, stems and the AI actions; Ctrl+Enter generates.
 - Project list with dates (newest first), "Delete a saved project...", and "Save first" in the unsaved-changes dialog.
+- Crossfades: overlapping clips on the same track crossfade automatically (equal-power, over the overlap) in playback and export; the waveform shows the crossfade curve in blue.
 - Library: star takes (☆ or F) with a ★ Favorites filter; delete takes (✕ or Delete) into a recoverable `.trash` with Undo, with a warning when saved projects or the timeline use the file.
 - CI (GitHub Actions: lint, Vitest, build, Playwright, ruff, pytest on Ubuntu and Windows, nightly), `npm run gate`, ruff and eslint, `.gitattributes` / `.editorconfig`.
 #### Fixed

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DECLICK, equalPower, effectiveFades, fadeGainAt, clipEnvelope, envelopeEvents, evaluateEvents,
   envelopeParamOps, curveAsRamps, CURVE_GAP,
-  isSeamless, seamEdges, declickOptions, fadeProgress, fadeProgressFields, passEnvelopeOptions,
+  isSeamless, seamEdges, declickOptions, fadeProgress, fadeProgressFields, passEnvelopeOptions, crossfadeEdges,
 } from '../src/model/fades.js';
 import { splitClipFields } from '../src/model/clipedit.js';
 import { passesInWindow } from '../src/model/loop.js';
@@ -323,3 +323,53 @@ describe('loop-wrap de-click ramps (playback only)', () => {
       .toEqual({ declickIn: false, declickOut: true, rampIn: 0, rampOut: 0 });
   });
 });
+
+describe('crossfades', () => {
+  for (const c of fixture.crossfadeCases) {
+    it(`crossfade rule: ${c.name}`, () => {
+      const clips = c.clips.map((clip, i) => ({ id: `c${i}`, ...clip }));
+      const edges = crossfadeEdges(clips);
+      const got = Object.fromEntries([...edges].map(([id, e]) => [id.slice(1), [e.in, e.out]]));
+      expect(Object.keys(got).sort()).toEqual(Object.keys(c.edges).sort());
+      for (const [k, [fin, fout]] of Object.entries(c.edges)) {
+        expect(got[k][0]).toBeCloseTo(fin, 9);
+        expect(got[k][1]).toBeCloseTo(fout, 9);
+      }
+    });
+  }
+
+  it('is an equal-power crossfade over the overlap', () => {
+    const a = { id: 'a', startTime: 0, duration: 4, loopCount: 1 };
+    const b = { id: 'b', startTime: 3, duration: 4, loopCount: 1 };
+    const xf = crossfadeEdges([a, b]);
+    const envA = clipEnvelope(a, undefined, declickOptions(null, a, xf));
+    const envB = clipEnvelope(b, undefined, declickOptions(null, b, xf));
+    expect(envA.fadeOut).toBe(1);
+    expect(envB.fadeIn).toBe(1);
+    for (let t = 3; t <= 4; t += 0.125) {
+      const gA = fadeGainAt(t - a.startTime, envA);
+      const gB = fadeGainAt(t - b.startTime, envB);
+      expect(gA ** 2 + gB ** 2).toBeCloseTo(1, 9);
+    }
+  });
+
+  it('keeps a longer explicit fade and leaves partial fades alone', () => {
+    const a = { id: 'a', startTime: 0, duration: 4, loopCount: 1, fadeOut: 2 };
+    const b = { id: 'b', startTime: 3.5, duration: 4, loopCount: 1, fadeIn: 1, fadeInFrom: 0.5 };
+    const xf = crossfadeEdges([a, b]);
+    expect(clipEnvelope(a, undefined, declickOptions(null, a, xf)).fadeOut).toBe(2);
+    const envB = clipEnvelope(b, undefined, declickOptions(null, b, xf));
+    expect(envB.fadeIn).toBe(1);
+    expect(envB.inFrom).toBe(0.5);
+  });
+
+  it('reaches the scheduled playback envelope', () => {
+    const a = { id: 'a', startTime: 0, duration: 4, loopCount: 1 };
+    const b = { id: 'b', startTime: 3, duration: 4, loopCount: 1 };
+    const xf = crossfadeEdges([a, b]);
+    const [pass] = passesInWindow(a, 0, 10);
+    const events = envelopeEvents(a, pass.time, pass.time + pass.length, passEnvelopeOptions(null, a, pass, xf));
+    expect(evaluateEvents(events, 3.5)).toBeCloseTo(Math.SQRT1_2, 4); // float32 curve points
+  });
+});
+

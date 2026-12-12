@@ -649,5 +649,233 @@
    "seamless": false
   }
  ],
- "_comment_partial": "partialCases: clips with partial-fade progress (fadeInFrom/fadeInTo/fadeOutFrom/fadeOutTo) and per-edge de-click flags (false = seamless seam); points [clip time, gain]. seamCases: is_seamless(left, right)."
+ "_comment_partial": "partialCases: clips with partial-fade progress (fadeInFrom/fadeInTo/fadeOutFrom/fadeOutTo) and per-edge de-click flags (false = seamless seam); points [clip time, gain]. seamCases: is_seamless(left, right).",
+ "_comment_crossfade": "Crossfades (crossfadeEdges / crossfade_edges): a staggered overlap of two audible clips on one track gives the left clip a fade-out and the right one a fade-in as long as the overlap (equal-power crossfade). edges: clip index -> [fade-in s, fade-out s]; indexes not listed get none.",
+ "crossfadeCases": [
+  {
+   "name": "staggered overlap",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 3,
+     "duration": 4,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     0,
+     1
+    ],
+    "1": [
+     1,
+     0
+    ]
+   }
+  },
+  {
+   "name": "clip inside another",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 1,
+     "duration": 1,
+     "loopCount": 1
+    }
+   ],
+   "edges": {}
+  },
+  {
+   "name": "same start",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 0,
+     "duration": 2,
+     "loopCount": 1
+    }
+   ],
+   "edges": {}
+  },
+  {
+   "name": "touching clips",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 4,
+     "duration": 4,
+     "loopCount": 1
+    }
+   ],
+   "edges": {}
+  },
+  {
+   "name": "muted neighbour",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 3,
+     "duration": 4,
+     "loopCount": 1,
+     "mute": true
+    }
+   ],
+   "edges": {}
+  },
+  {
+   "name": "missing neighbour",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 3,
+     "duration": 4,
+     "loopCount": 1,
+     "missing": true
+    }
+   ],
+   "edges": {}
+  },
+  {
+   "name": "chain of three",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 3,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 6,
+     "duration": 2,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     0,
+     1
+    ],
+    "1": [
+     1,
+     1
+    ],
+    "2": [
+     1,
+     0
+    ]
+   }
+  },
+  {
+   "name": "looped left clip",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 1,
+     "loopCount": 4
+    },
+    {
+     "startTime": 3.5,
+     "duration": 2,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     0,
+     0.5
+    ],
+    "1": [
+     0.5,
+     0
+    ]
+   }
+  },
+  {
+   "name": "order in the list does not matter",
+   "clips": [
+    {
+     "startTime": 3,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     1,
+     0
+    ],
+    "1": [
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "name": "longest overlap wins",
+   "clips": [
+    {
+     "startTime": 0,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 3.5,
+     "duration": 4,
+     "loopCount": 1
+    },
+    {
+     "startTime": 2,
+     "duration": 3,
+     "loopCount": 1
+    }
+   ],
+   "edges": {
+    "0": [
+     0,
+     2
+    ],
+    "1": [
+     1.5,
+     0
+    ],
+    "2": [
+     2,
+     1.5
+    ]
+   }
+  }
+ ]
 }

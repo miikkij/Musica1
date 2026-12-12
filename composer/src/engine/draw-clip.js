@@ -7,7 +7,7 @@ import { CLIP_PADDING, RESIZE_HANDLE_WIDTH, TRACK_HEADER_WIDTH } from './constan
 import { baseHeight, fadeHandleXs, timeToX } from './geometry.js';
 import { S } from './state.js';
 
-export function drawClip(clip, track, trackY) {
+export function drawClip(clip, track, trackY, xfades = null) {
   const { ctx } = S;
   const x1 = timeToX(clip.startTime);
   const x2 = timeToX(clipEnd(clip));
@@ -69,7 +69,7 @@ export function drawClip(clip, track, trackY) {
   ctx.restore();
 
   drawEdgeHandles(clip, x1, x2, clipY, clipH, isSelected);
-  drawFades(clip, x1, x2, clipY, clipH, isSelected); // fade handles sit on top of the edge zones
+  drawFades(clip, x1, x2, clipY, clipH, isSelected, xfades?.get(clip.id)); // fade handles sit on top of the edge zones
 
   if (clipW > 40) {
     ctx.fillStyle = '#e0e0e0';
@@ -93,12 +93,15 @@ export function drawClip(clip, track, trackY) {
  * Fade curves (equal-power, model/fades.js) shaded over the waveform, plus the corner
  * handles in Move mode for the hovered or selected clip.
  */
-export function drawFades(clip, x1, x2, y, h, isSelected) {
+export function drawFades(clip, x1, x2, y, h, isSelected, xfade = null) {
   const { ctx } = S;
   const len = clipEnd(clip) - clip.startTime;
-  // Explicit fades only (no de-click), including partial fades left by a split.
-  const env = clipEnvelope(clip, 0);
-  const drawCurve = (fromT, toT) => {
+  // Explicit fades (no de-click), partial fades left by a split, and crossfades with
+  // overlapping clips (drawn in blue where the crossfade is longer than the clip's own fade).
+  const env = clipEnvelope(clip, 0, { xfadeIn: xfade?.in || 0, xfadeOut: xfade?.out || 0 });
+  const xIn = (xfade?.in || 0) > (clip.fadeIn || 0);
+  const xOut = (xfade?.out || 0) > (clip.fadeOut || 0);
+  const drawCurve = (fromT, toT, crossfade) => {
     const xa = timeToX(clip.startTime + fromT);
     const xb = timeToX(clip.startTime + toT);
     const steps = Math.max(2, Math.min(64, Math.ceil(xb - xa)));
@@ -116,7 +119,7 @@ export function drawFades(clip, x1, x2, y, h, isSelected) {
     ctx.fill();
     ctx.beginPath();
     pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-    ctx.strokeStyle = 'rgba(255, 210, 127, 0.9)';
+    ctx.strokeStyle = crossfade ? 'rgba(116, 192, 252, 0.95)' : 'rgba(255, 210, 127, 0.9)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   };
@@ -124,8 +127,8 @@ export function drawFades(clip, x1, x2, y, h, isSelected) {
   ctx.beginPath();
   ctx.rect(x1, y, x2 - x1, h);
   ctx.clip();
-  if (env.fadeIn > 0) drawCurve(0, env.inEnd);
-  if (env.fadeOut > 0) drawCurve(env.outStart, len);
+  if (env.fadeIn > 0) drawCurve(0, env.inEnd, xIn);
+  if (env.fadeOut > 0) drawCurve(env.outStart, len, xOut);
   ctx.restore();
 
   const dragging = S.dragState?.type === 'fade' && S.dragState.clip === clip;

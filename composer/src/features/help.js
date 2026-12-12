@@ -99,6 +99,7 @@ export function showHelp() {
     <p>Drag clips from the Clip Library onto existing tracks or below all tracks to create a new one. Without the mouse: focus a library or Generate result row and press <kbd>Shift</kbd>+<kbd>Enter</kbd> (or double-click it) to insert it at the playhead, on the track you selected last (else a new track). <kbd>Enter</kbd> previews it.</p>
     <p>${keysOf('generate')} generates, also while you type the prompt. Tempo &amp; Key tools (Analyze, Match Tempo, Transpose) work on every selected clip; "Match all clips to the project tempo" is in the command palette (${keysOf('palette')}), with the AI actions.</p>
     <p>In Move mode, drag the right edge of a clip to extend it — audio loops to fill. The left edge trims the start, even on looped clips.</p>
+    <p>Overlap two clips on the same track to crossfade them: the earlier one fades out and the later one fades in over the overlap (equal-power, drawn in blue), in playback and export.</p>
     <p>Every clip gets a tiny automatic fade (5 ms) at its edges so cuts don't click, except where the halves of a split clip meet (a split is seamless, even inside a fade); export renders the same fades.</p>
     <p>Snap (toolbar) aligns moves, trims, splits, loop edges, markers and pastes to bars or note values (1/2 to 1/16), or Off. Hold <kbd>Alt</kbd> while dragging to place freely.</p>
     <p>The dot next to the project name means there are changes since the last Save, Load or New. Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>

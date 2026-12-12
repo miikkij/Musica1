@@ -15,6 +15,12 @@
  * de-click length (max); an edge that starts or ends mid-curve gets an extra 5 ms ramp
  * multiplied in; an edge that is a seamless seam (seamEdges: the neighbouring clip continues
  * the same audio) gets none. Plain fades that would overlap are scaled down to meet.
+ *
+ * Crossfades (crossfadeEdges): where two audible clips on one track overlap, staggered (the
+ * right one starts later and ends later), the left one fades out and the right one fades in
+ * over the overlap. The fade law is equal-power, so that is an equal-power crossfade. Each
+ * edge gets max(its own fade, the overlap); an edge with a partial fade keeps it. Nothing is
+ * stored: crossfades follow the clips' positions (moves, trims, undo).
  * services/audio.py renders the identical curve on export (contract 2);
  * test/fixtures/fade-curve.json pins the values for both test suites. Pure module.
  */
@@ -94,12 +100,17 @@ export function plainFadeProgress(which) {
  * scaling, the progress fields, extra de-click ramps (dcIn/dcOut) for mid-curve edges, and
  * where the gain stops/starts varying (inEnd, outStart; clip seconds).
  * `declickIn` / `declickOut` false = that edge is a seamless seam (no de-click).
+ * `xfadeIn` / `xfadeOut` (seconds, crossfadeEdges): the overlap with a neighbouring clip; a
+ * plain edge fades over at least that long.
  */
-export function clipEnvelope(clip, declick = DECLICK, { declickIn = true, declickOut = true } = {}) {
+export function clipEnvelope(clip, declick = DECLICK, { declickIn = true, declickOut = true, xfadeIn = 0, xfadeOut = 0 } = {}) {
   const length = clipLength(clip);
   const { inFrom, inTo, outFrom, outTo } = fadeProgress(clip);
   let fi = clip.fadeIn > 0 ? clip.fadeIn : 0;
   let fo = clip.fadeOut > 0 ? clip.fadeOut : 0;
+  // Crossfades lengthen plain edges only (a partial fade keeps its curve).
+  if (xfadeIn > fi && inFrom <= PEPS) fi = xfadeIn;
+  if (xfadeOut > fo && outTo <= PEPS) fo = xfadeOut;
   const env = { fadeIn: 0, fadeOut: 0, length, inFrom, inTo, outFrom, outTo, dcIn: 0, dcOut: 0, inEnd: 0, outStart: length > 0 ? length : 0, scaled: false };
   if (!(length > 0)) return env;
   // Does an explicit fade still vary at the opposite edge (a fade longer than the clip, or
@@ -228,18 +239,55 @@ export function seamEdges(clips) {
   return out;
 }
 
-/** clipEnvelope options for a clip from seamEdges(): seamless edges get no de-click. */
-export function declickOptions(seams, clip) {
-  const s = seams && seams.get(clip.id);
-  return { declickIn: !(s && s.in), declickOut: !(s && s.out) };
+// ── Crossfades ───────────────────────────────────────────────────────────────
+
+const audible = (c) => c && !c.mute && !c.missing && c.duration > 0 && c.loopCount > 0;
+
+/**
+ * Crossfades of a track's clips: Map(clip id -> {in, out}) in seconds, for every staggered
+ * overlap of two audible clips (the right one starts after the left one starts, before it
+ * ends, and ends after it). A clip inside another, clips starting together, and muted or
+ * missing clips get none. services/audio.py `crossfade_edges` applies the same rule.
+ */
+export function crossfadeEdges(clips) {
+  const out = new Map();
+  const list = (clips || []).filter(audible).map((c) => ({ c, start: c.startTime, end: clipEnd(c) }));
+  if (list.length < 2) return out;
+  list.sort((a, b) => a.start - b.start);
+  const edge = (id) => out.get(id) || { in: 0, out: 0 };
+  for (let i = 0; i < list.length; i++) {
+    const A = list[i];
+    for (let j = i + 1; j < list.length && list[j].start < A.end - SEAM_EPS; j++) {
+      const B = list[j];
+      if (B.start <= A.start + SEAM_EPS || B.end <= A.end + SEAM_EPS) continue;
+      const overlap = A.end - B.start;
+      const a = edge(A.c.id);
+      const b = edge(B.c.id);
+      out.set(A.c.id, { in: a.in, out: Math.max(a.out, overlap) });
+      out.set(B.c.id, { in: Math.max(b.in, overlap), out: b.out });
+    }
+  }
+  return out;
 }
 
 /**
- * envelopeEvents options for one playback pass (loop.js passesInWindow): the clip's seams,
- * plus DECLICK ramps where the pass is cut by, or resumes after, a loop-region wrap.
+ * clipEnvelope options for a clip from seamEdges() (seamless edges get no de-click) and,
+ * optionally, crossfadeEdges() (overlaps fade over at least the overlap).
  */
-export function passEnvelopeOptions(seams, clip, pass) {
-  return { ...declickOptions(seams, clip), rampIn: pass.wrapIn ? DECLICK : 0, rampOut: pass.wrapOut ? DECLICK : 0 };
+export function declickOptions(seams, clip, xfades = null) {
+  const s = seams && seams.get(clip.id);
+  const opts = { declickIn: !(s && s.in), declickOut: !(s && s.out) };
+  if (!xfades) return opts;
+  const x = xfades.get(clip.id);
+  return { ...opts, xfadeIn: x ? x.in : 0, xfadeOut: x ? x.out : 0 };
+}
+
+/**
+ * envelopeEvents options for one playback pass (loop.js passesInWindow): the clip's seams and
+ * crossfades, plus DECLICK ramps where the pass is cut by, or resumes after, a loop-region wrap.
+ */
+export function passEnvelopeOptions(seams, clip, pass, xfades = null) {
+  return { ...declickOptions(seams, clip, xfades), rampIn: pass.wrapIn ? DECLICK : 0, rampOut: pass.wrapOut ? DECLICK : 0 };
 }
 
 // ── Split ────────────────────────────────────────────────────────────────────
@@ -366,8 +414,10 @@ function varyingPieces(comps, lo, hi) {
  * holds. `declickIn` / `declickOut` false = seamless seam (see seamEdges). `rampIn` /
  * `rampOut` (seconds) add playback-only de-click ramps at a and b (the loop-region wrap).
  */
-export function envelopeEvents(clip, a, b, { declick = DECLICK, declickIn = true, declickOut = true, rampIn = 0, rampOut = 0 } = {}) {
-  const env = clipEnvelope(clip, declick, { declickIn, declickOut });
+export function envelopeEvents(clip, a, b, {
+  declick = DECLICK, declickIn = true, declickOut = true, xfadeIn = 0, xfadeOut = 0, rampIn = 0, rampOut = 0,
+} = {}) {
+  const env = clipEnvelope(clip, declick, { declickIn, declickOut, xfadeIn, xfadeOut });
   const S = clip.startTime;
   const at = (t) => {
     let g = fadeGainAt(t - S, env);

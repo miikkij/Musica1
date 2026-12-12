@@ -95,3 +95,40 @@ test('the loop-region wrap is de-clicked on both sides', async ({ page, pageErro
   expect(r.nearEnd).toBeLessThan(0.2);   // ramped down into the wrap ...
   expect(r.nearStart).toBeLessThan(0.2); // ... and up again after it
 });
+
+test('overlapping clips on one track are scheduled as an equal-power crossfade', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { scheduleEnvelope } = await import('/src/audio/envelope.js');
+    const { envelopeEvents, crossfadeEdges, passEnvelopeOptions } = await import('/src/model/fades.js');
+    const { passesInWindow } = await import('/src/model/loop.js');
+    const sr = 16000;
+    const a = { id: 'a', startTime: 0, offset: 0, duration: 2, loopCount: 1 };
+    const b = { id: 'b', startTime: 1.5, offset: 0, duration: 2, loopCount: 1 };
+    const xf = crossfadeEdges([a, b]);
+    const render = async (clip) => {
+      const ctx = new OfflineAudioContext(1, Math.ceil(sr * 4), sr);
+      const src = new ConstantSourceNode(ctx, { offset: 1 });
+      const g = ctx.createGain();
+      src.connect(g);
+      g.connect(ctx.destination);
+      for (const pass of passesInWindow(clip, 0, 100, { fromStart: true })) {
+        scheduleEnvelope(g.gain, envelopeEvents(clip, pass.time, pass.time + pass.length, passEnvelopeOptions(null, clip, pass, xf)), (t) => t, 0);
+      }
+      src.start(0);
+      return (await ctx.startRendering()).getChannelData(0);
+    };
+    const ga = await render(a);
+    const gb = await render(b);
+    const power = [1.55, 1.625, 1.75, 1.875, 1.95].map((t) => {
+      const i = Math.round(t * sr);
+      return ga[i] ** 2 + gb[i] ** 2;
+    });
+    return { power, before: ga[Math.round(1.2 * sr)], after: gb[Math.round(2.5 * sr)], mid: ga[Math.round(1.75 * sr)] };
+  });
+  for (const p of result.power) expect(p).toBeCloseTo(1, 2);
+  expect(result.before).toBeCloseTo(1, 3);
+  expect(result.after).toBeCloseTo(1, 3);
+  expect(result.mid).toBeCloseTo(Math.SQRT1_2, 2);
+});

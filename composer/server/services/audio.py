@@ -146,15 +146,22 @@ def _progress(clip: dict) -> tuple[float, float, float, float]:
 
 
 def clip_envelope(clip: dict, length: float, declick: float = DECLICK_SECONDS,
-                  declick_in: bool = True, declick_out: bool = True) -> dict:
+                  declick_in: bool = True, declick_out: bool = True,
+                  xfade_in: float = 0.0, xfade_out: float = 0.0) -> dict:
     """Effective envelope of a clip ``length`` s long (model/fades.js ``clipEnvelope``): fade spans
     after de-click and overlap scaling, progress fields, extra de-click ramps for mid-curve edges,
-    and where the gain stops/starts varying. ``declick_in``/``declick_out`` False = seamless seam."""
+    and where the gain stops/starts varying. ``declick_in``/``declick_out`` False = seamless seam.
+    ``xfade_in``/``xfade_out`` (seconds, ``crossfade_edges``): a plain edge fades at least that long."""
     in_from, in_to, out_from, out_to = _progress(clip)
     fi = _num(clip.get("fadeIn"), 0.0)
     fo = _num(clip.get("fadeOut"), 0.0)
     fi = fi if fi > 0 else 0.0
     fo = fo if fo > 0 else 0.0
+    # Crossfades lengthen plain edges only (a partial fade keeps its curve).
+    if xfade_in > fi and in_from <= _PEPS:
+        fi = xfade_in
+    if xfade_out > fo and out_to <= _PEPS:
+        fo = xfade_out
     env = {"fade_in": 0.0, "fade_out": 0.0, "length": length, "in_from": in_from, "in_to": in_to,
            "out_from": out_from, "out_to": out_to, "dc_in": 0.0, "dc_out": 0.0, "in_end": 0.0,
            "out_start": max(length, 0.0), "scaled": False}
@@ -253,9 +260,33 @@ def seam_edges(clips: list[dict]) -> dict[int, tuple[bool, bool]]:
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
+def crossfade_edges(spans: list[tuple[float, float]]) -> dict[int, tuple[float, float]]:
+    """Crossfades of a track's audible clips (model/fades.js ``crossfadeEdges``): for each staggered
+    overlap (the right clip starts after the left starts, before it ends, and ends after it) the left
+    fades out and the right fades in over the overlap. ``spans`` are (start, end) seconds; returns
+    index -> (fade-in s, fade-out s) for the clips that have one."""
+    order = sorted(range(len(spans)), key=lambda i: spans[i][0])
+    out: dict[int, list[float]] = {}
+    for a_pos, i in enumerate(order):
+        a_start, a_end = spans[i]
+        for j in order[a_pos + 1:]:
+            b_start, b_end = spans[j]
+            if b_start >= a_end - SEAM_EPS:
+                break
+            if b_start <= a_start + SEAM_EPS or b_end <= a_end + SEAM_EPS:
+                continue
+            overlap = a_end - b_start
+            ea = out.setdefault(i, [0.0, 0.0])
+            eb = out.setdefault(j, [0.0, 0.0])
+            ea[1] = max(ea[1], overlap)
+            eb[0] = max(eb[0], overlap)
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
 def _clip_samples(clip: dict, source: np.ndarray, sr: int,
                   declick_in: bool = True, declick_out: bool = True,
-                  lo: int = 0, hi: int | None = None) -> np.ndarray:
+                  lo: int = 0, hi: int | None = None,
+                  xfade_in: float = 0.0, xfade_out: float = 0.0) -> np.ndarray:
     """Segment [offset, offset+duration) of the source, tiled loopCount times (fractional allowed),
     with the clip's fade envelope applied (``fadeIn``/``fadeOut``, partial-fade progress, de-click
     ramps except at seamless seams, see ``clip_envelope``).
@@ -289,7 +320,8 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
         out = seg[idx]  # fancy indexing copies
     # Fade envelope over the clip's whole length; only its varying regions are touched.
     length = total / sr
-    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out)
+    env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out,
+                        xfade_in=xfade_in, xfade_out=xfade_out)
     a = min(total, int(np.ceil(env["in_end"] * sr)))
     b = max(a, total - int(np.ceil((length - env["out_start"]) * sr)) - 1)
     for r_lo, r_hi in ((0, a), (b, total)):
@@ -386,7 +418,7 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     master = _num(project.get("masterVolume"), 1.0)
 
     # Pass 1: what plays, and where (no audio rendered yet).
-    plan: list[tuple[dict, list[tuple[dict, int, int, bool, bool]]]] = []
+    plan: list[tuple[dict, list[tuple[dict, int, int, bool, bool, float, float]]]] = []
     content_end = 0
     for track in active:
         clips = [c for c in (track.get("clips") or []) if isinstance(c, dict)]
@@ -402,6 +434,13 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
             placed.append((clip, c_start, n, not seam_in, not seam_out))
             content_end = max(content_end, c_start + n)
         if placed:
+            # Overlapping audible clips crossfade (equal-power), as the browser plays them.
+            spans = []
+            for clip, _c_start, n, _di, _do in placed:
+                t0 = max(0.0, _num(clip.get("startTime"), 0.0))
+                spans.append((t0, t0 + n / sr))
+            xf = crossfade_edges(spans)
+            placed = [(*p, *xf.get(k, (0.0, 0.0))) for k, p in enumerate(placed)]
             plan.append((track, placed))
     if content_end > MAX_RENDER_SECONDS * sr:
         raise RenderTooLongError(content_end / sr)
@@ -428,12 +467,13 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
         # Column 0..1 = stereo sum, column 2 = mono sum.
         buf = np.zeros((t_end - t_start, 3 if mixed else (2 if stereo else 1)), dtype=np.float32)
         stereo_active = np.zeros(t_end - t_start, dtype=bool) if mixed else None
-        for clip, c_start, n, declick_in, declick_out in inside:
+        for clip, c_start, n, declick_in, declick_out, xfade_in, xfade_out in inside:
             lo, hi = max(c_start, t_start), min(c_start + n, t_end)
             if hi <= lo:
                 continue
             part = _clip_samples(clip, sources[clip["filename"]], sr, declick_in=declick_in,
-                                 declick_out=declick_out, lo=lo - c_start, hi=hi - c_start)
+                                 declick_out=declick_out, lo=lo - c_start, hi=hi - c_start,
+                                 xfade_in=xfade_in, xfade_out=xfade_out)
             a, b = lo - t_start, lo - t_start + len(part)
             if not mixed:
                 buf[a:b] += part

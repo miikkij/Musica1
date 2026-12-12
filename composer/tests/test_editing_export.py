@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 from composer.server.services.audio import (
-    DECLICK_SECONDS, clip_envelope, effective_fades, envelope_gain, fade_gain, is_seamless, mix_down,
+    DECLICK_SECONDS, clip_envelope, crossfade_edges, effective_fades, envelope_gain, fade_gain, is_seamless,
+    mix_down,
 )
 from composer.tests.test_export import SR, write_wav
 
@@ -205,3 +206,37 @@ def test_fades_are_skipped_on_muted_clips_and_absent_fields_mean_declick_only(tm
     assert out[0] == 0
     assert out[W] == pytest.approx(1.0, abs=1e-6)
     assert out[SR // 2] == pytest.approx(1.0, abs=1e-6)
+
+
+# ── Crossfades: overlapping clips on one track (contract 2) ──────────────────
+
+@pytest.mark.parametrize("case", FADE_FIXTURE["crossfadeCases"], ids=lambda c: c["name"])
+def test_crossfade_rule_matches_the_shared_fixture(case):
+    audible = [i for i, c in enumerate(case["clips"]) if not c.get("mute") and not c.get("missing")]
+    spans = []
+    for i in audible:
+        c = case["clips"][i]
+        spans.append((c["startTime"], c["startTime"] + c["duration"] * c.get("loopCount", 1)))
+    got = {str(audible[k]): list(v) for k, v in crossfade_edges(spans).items()}
+    assert sorted(got) == sorted(case["edges"])
+    for k, edge in case["edges"].items():
+        assert got[k] == pytest.approx(edge, abs=1e-9)
+
+
+def test_exported_overlap_is_an_equal_power_crossfade(tmp_generations):
+    """Two DC clips overlapping by 1 s: the left fades out, the right fades in, gA² + gB² = 1."""
+    write_wav(tmp_generations / "dc.wav", np.full((4 * SR, 2), 0.5, dtype=np.float32))
+    a = {"filename": "dc.wav", "startTime": 0, "duration": 4, "loopCount": 1}
+    b = {"filename": "dc.wav", "startTime": 3, "duration": 4, "loopCount": 1}
+    out = render(tmp_generations, [a, b]) / 0.5
+    for t in (3.1, 3.25, 3.5, 3.75, 3.9):
+        s = t - 3.0
+        g_a, g_b = np.cos(np.pi / 2 * s), np.sin(np.pi / 2 * s)
+        assert out[int(round(t * SR))] == pytest.approx(g_a + g_b, abs=1e-3)
+        assert g_a ** 2 + g_b ** 2 == pytest.approx(1.0)
+    assert out[int(2.5 * SR)] == pytest.approx(1.0, abs=1e-6)   # before the overlap: only a, full level
+    assert out[int(5.0 * SR)] == pytest.approx(1.0, abs=1e-6)   # after it: only b
+    # a muted clip doesn't crossfade
+    out_muted = render(tmp_generations, [a, {**b, "mute": True}]) / 0.5
+    assert out_muted[int(3.5 * SR)] == pytest.approx(1.0, abs=1e-6)
+
