@@ -27,7 +27,7 @@ The plan and the status of each item live in the public AIMEAT organism "Musica1
 - Export: renders only the requested range, mixes track by track into one buffer, refuses renders over 1 hour (422), automation is sample-accurate past 6:20, true peak is measured in blocks.
 #### Changed
 - Playback reschedules at most every 120 ms during a drag (was every mouse move); the mixer only updates changed values; off-screen clips aren't drawn; track layout is O(1) per lookup; autosave and the minimap are idle when nothing changes.
-- `.ckpt` models load with `torch.load(weights_only=True)` unless `MUSICA1_TRUST_CKPT=1`.
+- `.ckpt` models (pickles that can run code) load only from the folders the built-in downloader makes for the repos in `config.json` `hffs`, or with `MUSICA1_TRUST_CKPT=1`. (`torch.load(weights_only=True)` is no safeguard on the locked torch 2.5.1: CVE-2025-32434.)
 #### Removed
 - The unused `/api/bpm` and `/api/loop` routes; CORS for `localhost:3000`.
 
