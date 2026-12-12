@@ -54,3 +54,14 @@ def test_rejects_what_it_cannot_use(client, tmp_generations, monkeypatch):
     monkeypatch.setattr(importer, "MAX_IMPORT_BYTES", 100)
     assert client.post("/api/clips/import?name=big.wav", content=wav_bytes()).status_code == 413
     assert not (tmp_generations / "Imported").exists() or not any((tmp_generations / "Imported").iterdir())
+
+
+def test_length_is_checked_before_decoding(client, tmp_generations, monkeypatch):
+    """A long compressed file is refused from its header, without decoding it."""
+    monkeypatch.setattr(importer, "MAX_IMPORT_SECONDS", 0.2)
+    decoded = []
+    real_read = importer.sf.read
+    monkeypatch.setattr(importer.sf, "read", lambda *a, **k: decoded.append(1) or real_read(*a, **k))
+    resp = client.post("/api/clips/import?name=long.flac", content=wav_bytes(seconds=0.5, fmt="FLAC"))
+    assert resp.status_code == 422 and "min long" in resp.json()["detail"]
+    assert decoded == []

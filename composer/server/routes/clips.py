@@ -79,15 +79,14 @@ def delete_clip(path: str, force: bool = False):
 async def import_clip(request: Request, name: str = Query(..., min_length=1, max_length=255)):
     """Import the user's own audio: the request body is the file's bytes, ``name`` its file name.
     Stored as ``Imported/<name>.wav`` (never overwriting), announced as ``clip_added``."""
-    chunks, size = [], 0
+    body = bytearray()  # one buffer (a chunk list + join held the upload twice)
     async for chunk in request.stream():
-        size += len(chunk)
-        if size > importer.MAX_IMPORT_BYTES:
+        if len(body) + len(chunk) > importer.MAX_IMPORT_BYTES:
             raise HTTPException(status_code=413, detail=f"The file is over {importer.MAX_IMPORT_BYTES // (1024 * 1024)} MB")
-        chunks.append(chunk)
+        body += chunk
     gen_dir = _config.GENERATIONS_DIR
     try:
-        result = await run_in_threadpool(importer.import_audio, gen_dir, name, b"".join(chunks))
+        result = await run_in_threadpool(importer.import_audio, gen_dir, name, bytes(body))
     except importer.ImportRejected as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
     path = safe_join(gen_dir, result["filename"])

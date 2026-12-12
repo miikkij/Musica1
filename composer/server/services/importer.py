@@ -46,18 +46,26 @@ def import_audio(gen_dir: Path, original_name: str, data: bytes) -> dict:
     """Decode ``data`` and store it as Imported/<stem>.wav. Returns {filename, duration, sampleRate}."""
     if not data:
         raise ImportRejected("The file is empty")
+    # Check the length from the header first: a small compressed file can decode to gigabytes.
+    try:
+        info = sf.info(io.BytesIO(data))
+    except Exception as e:  # libsndfile names the problem ("Format not recognised" etc.)
+        raise ImportRejected(f"Not an audio file this server can read (WAV, FLAC, OGG, AIFF, MP3): {e}") from None
+    if info.frames > 0 and info.samplerate > 0 and info.frames / info.samplerate > MAX_IMPORT_SECONDS:
+        raise ImportRejected(
+            f"The file is {info.frames / info.samplerate / 60:.0f} min long; the limit is {MAX_IMPORT_SECONDS // 60} min")
     try:
         audio, sr = sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
-    except Exception as e:  # libsndfile names the problem ("Format not recognised" etc.)
+    except Exception as e:
         raise ImportRejected(f"Not an audio file this server can read (WAV, FLAC, OGG, AIFF, MP3): {e}") from None
     if len(audio) == 0:
         raise ImportRejected("The file has no audio")
     seconds = len(audio) / sr
-    if seconds > MAX_IMPORT_SECONDS:
+    if seconds > MAX_IMPORT_SECONDS:  # formats whose header doesn't know the length
         raise ImportRejected(f"The file is {seconds / 60:.0f} min long; the limit is {MAX_IMPORT_SECONDS // 60} min")
     if audio.shape[1] > 2:
         audio = audio[:, :2]
-    audio = np.clip(audio, -1.0, 1.0)
+    np.clip(audio, -1.0, 1.0, out=audio)
     folder = Path(gen_dir) / IMPORT_DIR
     folder.mkdir(parents=True, exist_ok=True)
     target = free_path(folder, safe_stem(original_name))
