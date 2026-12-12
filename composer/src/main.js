@@ -1,6 +1,6 @@
 import './style.css';
 import './chrome.css';
-import { refreshClipLibrary, initGeneratePanel, cycleClipSort } from './sidebar.js';
+import { refreshClipLibrary, initGeneratePanel, cycleClipSort, getGenOpts } from './sidebar.js';
 import { initToolbar, setMode as setToolbarMode, setHistoryState, setSnapSelect } from './toolbar.js';
 import {
   saveProjectUI, loadProjectUI, exportMixUI, buildProject, applyProject, resetProject,
@@ -77,7 +77,7 @@ import {
   getFollowPlayhead,
 } from './engine.js';
 import {
-  doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory,
+  doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory, currentSnapshotJson,
   setBpm, setMasterVolume, moveTrack, findTrack, findClip,
   setTimeSignature, splitClips, setClipsMute, setClipsLoopCount, loopClipsUntil,
   findMarker, deleteMarker, setMarkerColor,
@@ -114,11 +114,24 @@ const projectState = {
 // restore can never overwrite the stored project with an empty one.
 let autosaveReady = false;
 
-function autoSave() {
+// What the last autosave wrote, so an idle project isn't serialised and stored every 3 s.
+// The undo snapshot string only changes on a commit, so comparing it is enough for the document.
+let lastAutosave = { snapshot: null, rest: null, view: null };
+
+function autoSave({ force = false } = {}) {
   if (!autosaveReady || isRestoring() || isApplyingProject()) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(buildProject(projectState)));
-    localStorage.setItem(VIEW_KEY, JSON.stringify(viewPrefs()));
+    const snapshot = currentSnapshotJson();
+    const rest = JSON.stringify([projectState, getProjectName(), getGenOpts()]);
+    if (force || snapshot !== lastAutosave.snapshot || rest !== lastAutosave.rest) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(buildProject(projectState)));
+      lastAutosave = { ...lastAutosave, snapshot, rest };
+    }
+    const view = JSON.stringify(viewPrefs());
+    if (force || view !== lastAutosave.view) {
+      localStorage.setItem(VIEW_KEY, view);
+      lastAutosave.view = view;
+    }
   } catch (e) {
     console.warn('Autosave failed:', e);
   }
@@ -139,7 +152,8 @@ function viewPrefs() {
 }
 
 setInterval(autoSave, 3000);
-window.addEventListener('beforeunload', autoSave);
+// Leaving the page writes whatever is current (a drag in progress isn't in the snapshot).
+window.addEventListener('beforeunload', () => autoSave({ force: true }));
 
 syncTransportInputs(projectState);
 
@@ -288,6 +302,7 @@ async function newProject() {
   if (!(await confirmDiscard('Start a new, empty project anyway?', 'Discard and start new'))) return;
   resetProject(projectState);
   localStorage.removeItem(STORAGE_KEY);
+  lastAutosave = { snapshot: null, rest: null, view: null };
   // A fresh document is safe to autosave, even if the startup restore had failed.
   autosaveReady = true;
   markClean();

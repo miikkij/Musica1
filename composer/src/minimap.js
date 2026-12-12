@@ -11,7 +11,7 @@ import {
   getCanvasWidth,
   getTrackHeaderWidth,
   getVerticalView,
-  getRenderVersion,
+  addDrawListener,
 } from './engine.js';
 
 let canvas = null;
@@ -32,20 +32,10 @@ export function initMinimap(playlistContainer) {
   document.addEventListener('mousemove', onMouseMove);
   document.addEventListener('mouseup', onMouseUp);
 
-  // Re-render only when the timeline redrew or the minimap was resized.
-  let lastVersion = -1;
-  let lastW = 0;
-  function tick() {
-    const v = getRenderVersion();
-    const w = canvas.clientWidth;
-    if (v !== lastVersion || w !== lastW) {
-      lastVersion = v;
-      lastW = w;
-      renderMinimap();
-    }
-    requestAnimationFrame(tick);
-  }
-  tick();
+  // Re-render only when the timeline redrew or the minimap was resized (no polling loop).
+  addDrawListener(renderMinimap);
+  new ResizeObserver(() => renderMinimap()).observe(canvas);
+  renderMinimap();
 }
 
 function getViewport() {
@@ -106,9 +96,13 @@ export function renderMinimap() {
   const displayW = canvas.clientWidth;
   const displayH = canvas.clientHeight;
 
-  if (canvas.width !== displayW * dpr || canvas.height !== displayH * dpr) {
-    canvas.width = displayW * dpr;
-    canvas.height = displayH * dpr;
+  // Compare against the rounded size the canvas really gets (a fractional DPR used to
+  // reallocate the canvas on every render).
+  const pw = Math.round(displayW * dpr);
+  const ph = Math.round(displayH * dpr);
+  if (canvas.width !== pw || canvas.height !== ph) {
+    canvas.width = pw;
+    canvas.height = ph;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 

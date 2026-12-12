@@ -83,7 +83,8 @@ let overlay = null;   // playhead layer, redrawn every frame during playback
 let octx = null;
 let drawQueued = false;
 let overlayQueued = false;
-let renderVersion = 0; // bumps on every static redraw (minimap polls it)
+let renderVersion = 0; // bumps on every static redraw
+const drawListeners = []; // run after every static redraw (the minimap follows it)
 
 const tracks = () => doc.tracks;
 
@@ -468,6 +469,8 @@ function requestOverlay() {
 }
 
 export function getRenderVersion() { return renderVersion; }
+/** fn() runs after every static redraw of the timeline. */
+export function addDrawListener(fn) { drawListeners.push(fn); }
 
 const overlayListeners = [];
 let trackMeterPainter = null;
@@ -557,6 +560,16 @@ function drawOverlay(force = false) {
 function draw() {
   if (!canvas || !ctx) return;
   renderVersion++;
+  try {
+    drawStatic();
+  } finally {
+    for (const fn of drawListeners) {
+      try { fn(); } catch (e) { console.error('draw listener failed:', e); }
+    }
+  }
+}
+
+function drawStatic() {
   const dpr = window.devicePixelRatio || 1;
   const displayW = canvas.width / dpr;
   const displayH = canvas.height / dpr;
