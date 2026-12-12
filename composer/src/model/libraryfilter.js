@@ -2,7 +2,8 @@
  * Clip library search and filter chips (pure, no DOM).
  *
  * Clip items are GET /api/clips list items ({filename, folder, meta: {bpm, key, ...}}).
- * Filter state: {query, folder, fitsTempo, fitsKey}, persisted per browser.
+ * Filter state: {query, folder, fitsTempo, fitsKey, favorites}, persisted per browser.
+ * A starred take carries `favorite: true` (GET /api/clips).
  */
 import { parseKey, keysCompatible } from './musickey.js';
 
@@ -15,7 +16,7 @@ export const FOLDER_CHIPS = [
   { id: 'other', label: 'Other' },
 ];
 
-export const DEFAULT_FILTER = Object.freeze({ query: '', folder: 'all', fitsTempo: false, fitsKey: false });
+export const DEFAULT_FILTER = Object.freeze({ query: '', folder: 'all', fitsTempo: false, fitsKey: false, favorites: false });
 
 const FOLDER_IDS = new Set(FOLDER_CHIPS.map((c) => c.id));
 const BPM_TOLERANCE = 0.5;
@@ -74,6 +75,7 @@ export function filterClips(clips, filter = {}, ctx = {}) {
   const useKey = !!filter.fitsKey && !!parseKey(ctx.projectKey);
   return (clips || []).filter((clip) => {
     if (folder !== 'all' && folderCategory(clip.folder) !== folder) return false;
+    if (filter.favorites && clip.favorite !== true) return false;
     const meta = clip.meta || {};
     if (filter.fitsTempo && !tempoFits(meta.bpm ?? clip.bpm, ctx.projectBpm)) return false;
     if (useKey && !keyFits(meta.key, ctx.projectKey)) return false;
@@ -88,7 +90,7 @@ export function filterClips(clips, filter = {}, ctx = {}) {
 /** True when anything narrows the list (for the "12 / 52" count and an empty-state hint). */
 export function isFiltering(filter, ctx = {}) {
   return !!(searchTerms(filter?.query).length || (filter?.folder && filter.folder !== 'all')
-    || filter?.fitsTempo || (filter?.fitsKey && parseKey(ctx.projectKey)));
+    || filter?.fitsTempo || filter?.favorites || (filter?.fitsKey && parseKey(ctx.projectKey)));
 }
 
 /** Stored filter state (localStorage can hold anything): validated, with defaults. */
@@ -103,5 +105,6 @@ export function parseLibraryFilter(raw) {
     folder: FOLDER_IDS.has(data.folder) ? data.folder : 'all',
     fitsTempo: data.fitsTempo === true,
     fitsKey: data.fitsKey === true,
+    favorites: data.favorites === true,
   };
 }

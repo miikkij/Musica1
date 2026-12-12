@@ -18,6 +18,7 @@ import {
 import { doc } from '../../store.js';
 import { clipPayload, attachClipDrag, attachClipInsert } from './drag.js';
 import { addPreviewControls, initPreviewUi } from './preview-ui.js';
+import { toggleFavorite, deleteTake, trackKeyboardFocus, hasKeyboardFocus } from './takes.js';
 
 const SORT_KEY = 'composer_clip_sort';
 const FILTER_KEY = 'composer_library_filter';
@@ -89,6 +90,7 @@ export function clipTooltip(clip) {
     `Folder: ${clip.folder || '(root)'}`,
     facts.join(' · '),
     'Drag onto the timeline, or double-click / Shift+Enter to insert at the playhead',
+    'F: star · Delete: delete (to the trash, with Undo)',
   ].filter(Boolean).join('\n');
 }
 
@@ -154,11 +156,12 @@ function renderChips() {
     title: hasKey ? `Key shares the pitch set of ${shortKey(ctx.projectKey)} (same or relative key)` : 'Set a project key first',
     disabled: !hasKey,
   });
+  const favorites = chip('favorites', '★ Favorites', filter.favorites, { title: 'Show only starred takes (F stars the focused row)' });
   const sep = document.createElement('span');
   sep.className = 'lib-chip-sep';
   // Keep keyboard focus on the chip that was just toggled.
   const focused = box.contains(document.activeElement) ? document.activeElement.dataset.chip : null;
-  box.replaceChildren(...folders, sep, tempo, key);
+  box.replaceChildren(...folders, sep, favorites, tempo, key);
   if (focused) box.querySelector(`[data-chip="${focused}"]`)?.focus();
 }
 
@@ -169,6 +172,7 @@ function onChipClick(e) {
   if (id.startsWith('folder:')) filter.folder = id.slice('folder:'.length);
   else if (id === 'tempo') filter.fitsTempo = !filter.fitsTempo;
   else if (id === 'key') filter.fitsKey = !filter.fitsKey;
+  else if (id === 'favorites') filter.favorites = !filter.favorites;
   saveFilter();
   renderClipList();
 }
@@ -196,6 +200,64 @@ function updateCount(shown, total, filtering) {
 }
 
 // ── Rows ────────────────────────────────────────────────────────────────────
+
+function rowButton(className, text) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = className;
+  b.textContent = text;
+  b.tabIndex = -1; // the row is the keyboard target (F stars, Delete deletes)
+  return b;
+}
+
+/** Star and delete for a library row (buttons on hover; F / Delete on the focused row). */
+function addTakeControls(li, clip) {
+  const star = rowButton('clip-star', '');
+  const del = rowButton('clip-delete', '✕');
+  del.title = 'Delete this take (Delete): moves it to the trash, with Undo';
+  del.setAttribute('aria-label', 'Delete take');
+  const paint = (on) => {
+    clip.favorite = on;
+    star.textContent = on ? '★' : '☆';
+    star.title = on ? 'Starred: click (or F) to unstar' : 'Star this take (F)';
+    star.setAttribute('aria-label', on ? 'Unstar take' : 'Star take');
+    star.setAttribute('aria-pressed', String(on));
+    li.classList.toggle('starred', on);
+  };
+  paint(clip.favorite === true);
+
+  const onStar = () => toggleFavorite(clip, (on) => {
+    paint(on);
+    if (filter.favorites) renderClipList();
+  });
+  const onDelete = () => {
+    const rows = [...(el('clip-list')?.querySelectorAll('li.clip-row') || [])];
+    const next = rows[rows.indexOf(li) + 1] || rows[rows.indexOf(li) - 1];
+    const nextFile = next?.dataset.filename;
+    deleteTake(clip, {
+      onDeleted: () => {
+        lastClips = lastClips.filter((c) => c.filename !== clip.filename);
+        renderClipList();
+        // Keyboard users carry on with the neighbouring row.
+        if (nextFile) el('clip-list')?.querySelector(`li.clip-row[data-filename="${CSS.escape(nextFile)}"]`)?.focus();
+      },
+      onRestored: () => refreshClipLibrary(),
+    });
+  };
+  star.addEventListener('click', (e) => { e.stopPropagation(); onStar(); li.focus({ preventScroll: true }); });
+  del.addEventListener('click', (e) => { e.stopPropagation(); onDelete(); });
+  trackKeyboardFocus(li);
+  li.addEventListener('keydown', (e) => {
+    if (e.target !== li || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!hasKeyboardFocus(li)) return; // focused by a click or a drag: F / Delete belong to the timeline
+    if (e.key === 'f' || e.key === 'F') onStar();
+    else if (e.key === 'Delete') onDelete();
+    else return;
+    e.preventDefault();
+    e.stopPropagation(); // F zooms and Delete deletes timeline clips everywhere else
+  });
+  li.append(star, del);
+}
 
 /** One draggable, focusable library row. */
 function clipRow(clip, prefix = '') {
@@ -227,6 +289,7 @@ function clipRow(clip, prefix = '') {
 
   attachClipDrag(li, () => clipPayload(clip));
   attachClipInsert(li, () => clipPayload(clip));
+  addTakeControls(li, clip);
 
   if (rowDecorator) {
     try { rowDecorator(li, clip); } catch (err) { console.error('clip row decorator failed', err); }

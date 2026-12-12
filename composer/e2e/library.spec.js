@@ -85,7 +85,7 @@ test('search and filter chips narrow the library, and persist across reloads', a
   await expect(rows(page)).toHaveCount(1);
   await page.waitForTimeout(200);
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('composer_library_filter')));
-  expect(stored).toEqual({ query: 'warm', folder: 'loops', fitsTempo: false, fitsKey: true });
+  expect(stored).toEqual({ query: 'warm', folder: 'loops', fitsTempo: false, fitsKey: true, favorites: false });
   await page.reload();
   await expect(page.locator('#clip-search')).toHaveValue('warm');
   await expect(chip(page, 'Loops')).toHaveAttribute('aria-pressed', 'true');

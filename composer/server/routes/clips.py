@@ -7,9 +7,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from composer.server.services import analysis, events, importer
+from composer.server.services import analysis, events, importer, takes
 from composer.server.services.library import clip_info, find_generated, list_clips
-from composer.server.services.paths import safe_join
+from composer.server.services.paths import rel_posix, safe_join
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
 
@@ -18,7 +18,61 @@ router = APIRouter(prefix="/api/clips", tags=["clips"])
 def get_clips():
     """All audio clips under the generations root, recursively (contract 1).
     ``meta`` carries cached analysis (bpm, key, keyConfidence, lufs) or ``{}``."""
-    return analysis.with_meta(list_clips(_config.GENERATIONS_DIR), _config.GENERATIONS_DIR)
+    clips = analysis.with_meta(list_clips(_config.GENERATIONS_DIR), _config.GENERATIONS_DIR)
+    return takes.mark_favorites(clips)  # starred takes carry favorite: true
+
+
+class FavoriteRequest(BaseModel):
+    filename: str
+    favorite: bool
+
+
+@router.post("/favorite")
+def set_favorite(req: FavoriteRequest):
+    """Star or unstar a take (shared by every browser; GET /api/clips reports ``favorite``)."""
+    gen_dir = _config.GENERATIONS_DIR
+    path = safe_join(gen_dir, req.filename)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Clip not found")
+    filename = rel_posix(gen_dir, path)
+    takes.set_favorite(filename, req.favorite)
+    events.publish({"type": "clips_changed", "added": [], "removed": [], "favorites": [filename]})
+    return {"filename": filename, "favorite": req.favorite}
+
+
+class RestoreRequest(BaseModel):
+    trash: str
+
+
+@router.post("/restore")
+def restore_clip(req: RestoreRequest):
+    """Undo a delete: move a trashed take (and its MIDI) back."""
+    try:
+        result = takes.restore_clip(_config.GENERATIONS_DIR, req.trash)
+    except takes.TakeError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from None
+    events.publish({"type": "clips_changed", "added": [result["filename"]], "removed": []})
+    return result
+
+
+@router.delete("/{path:path}")
+def delete_clip(path: str, force: bool = False):
+    """Delete a take: it moves to <generations>/.trash/<time>/ with its MIDI (POST /restore undoes it).
+    A clip used by a saved project answers 409 with the project names unless ``force``."""
+    gen_dir = _config.GENERATIONS_DIR
+    try:
+        filename = rel_posix(gen_dir, takes.resolve_take(gen_dir, path))  # 400/404/422 first
+        if not force:
+            used = takes.projects_using(_config.PROJECTS_DIR, filename)
+            if used:
+                raise HTTPException(status_code=409, detail={
+                    "message": f"Used by {len(used)} saved project(s): {', '.join(used[:5])}", "projects": used,
+                })
+        result = takes.trash_clip(gen_dir, path)
+    except takes.TakeError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from None
+    events.publish({"type": "clips_changed", "added": [], "removed": [result["filename"]]})
+    return result
 
 
 @router.post("/import")

@@ -62,6 +62,38 @@ export async function importAudioFile(file) {
   return handleResponse(res);
 }
 
+/** POST /api/clips/favorite — star or unstar a take */
+export async function setClipFavorite(filename, favorite) {
+  return handleResponse(await request(`/clips/favorite`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename, favorite: !!favorite }),
+  }));
+}
+
+/**
+ * DELETE /api/clips/{path} — move a take to the trash ({filename, trash, moved}). A take used
+ * by saved projects rejects with err.status 409 and err.projects unless `force`.
+ */
+export async function deleteClip(filename, { force = false } = {}) {
+  const path = filename.split('/').map(encodeURIComponent).join('/');
+  const res = await request(`/clips/${path}${force ? '?force=true' : ''}`, { method: 'DELETE' });
+  if (res.status === 409) {
+    let body = null;
+    try { body = await res.json(); } catch { /* not JSON */ }
+    const err = new Error(body?.detail?.message || 'Used by saved projects');
+    err.status = 409;
+    err.projects = body?.detail?.projects || [];
+    throw err;
+  }
+  return handleResponse(res);
+}
+
+/** POST /api/clips/restore — undo a delete ({trash} from deleteClip) */
+export async function restoreClip(trash) {
+  return handleResponse(await request(`/clips/restore`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trash }),
+  }));
+}
+
 /** GET /api/clips — list all WAV clips with metadata */
 export async function fetchClips() {
   const res = await request(`/clips`);

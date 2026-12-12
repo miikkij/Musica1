@@ -1,0 +1,153 @@
+"""Library culling: favourite (star) takes, and delete takes into a recoverable trash.
+
+Favourites are kept server-side in <cache>/library/favorites.json (every browser and tab sees
+the same stars); the clip list reports them as ``favorite: true``.
+
+Deleting moves the WAV and its MIDI siblings (<stem>.mid, <stem>_basic_pitch.mid) to
+``<generations>/.trash/<timestamp>/<same path>``: dot folders are never listed, and
+``restore`` moves them back. Nothing is removed for good here.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import composer.server.config as _config
+from composer.server.services import filecache
+from composer.server.services.paths import rel_posix, safe_join
+
+TRASH_DIR = ".trash"
+_lock = threading.Lock()
+
+
+class TakeError(ValueError):
+    """Can't do that with this file; the message is for the user (HTTP 4xx)."""
+
+    def __init__(self, message: str, status: int = 422):
+        super().__init__(message)
+        self.status = status
+
+
+# ── Favourites ──────────────────────────────────────────────────────────────
+
+def _favorites_path() -> Path:
+    return Path(_config.CACHE_DIR) / "library" / "favorites.json"
+
+
+def load_favorites() -> set[str]:
+    try:
+        data = json.loads(_favorites_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {f for f in data if isinstance(f, str)} if isinstance(data, list) else set()
+
+
+def _save_favorites(favs: set[str]) -> None:
+    filecache.atomic_write_bytes(_favorites_path(), json.dumps(sorted(favs), indent=1).encode("utf-8"))
+
+
+def set_favorite(filename: str, favorite: bool) -> bool:
+    with _lock:
+        favs = load_favorites()
+        (favs.add if favorite else favs.discard)(filename)
+        _save_favorites(favs)
+    return favorite
+
+
+def mark_favorites(clips: list[dict]) -> list[dict]:
+    """Add ``favorite: true`` to starred clip-list items."""
+    favs = load_favorites()
+    for clip in clips:
+        if clip["filename"] in favs:
+            clip["favorite"] = True
+    return clips
+
+
+# ── Delete (to the trash) and restore ───────────────────────────────────────
+
+def resolve_take(gen_dir: Path, filename: str) -> Path:
+    path = safe_join(gen_dir, filename)  # 400 on traversal, absolute paths, drive letters...
+    rel = Path(filename.replace("\\", "/"))
+    if rel.parts and rel.parts[0] == TRASH_DIR:
+        raise TakeError("That file is already in the trash")
+    if path.suffix.lower() != ".wav":
+        raise TakeError("Only audio clips (.wav) can be deleted here")
+    if not path.is_file():
+        raise TakeError("Clip not found", status=404)
+    return path
+
+
+def _siblings(wav: Path) -> list[Path]:
+    """The WAV plus the MIDI files that belong to it."""
+    out = [wav]
+    for mid in (wav.with_suffix(".mid"), wav.with_name(f"{wav.stem}_basic_pitch.mid")):
+        if mid.is_file():
+            out.append(mid)
+    return out
+
+
+def projects_using(projects_dir: Path, filename: str) -> list[str]:
+    """Saved projects with a clip that plays ``filename`` (they would show it as missing)."""
+    used = []
+    for f in sorted(Path(projects_dir).glob("*.json")):
+        try:
+            project = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        tracks = project.get("tracks") if isinstance(project, dict) else None
+        for track in tracks if isinstance(tracks, list) else []:
+            clips = track.get("clips") if isinstance(track, dict) else None
+            if any(isinstance(c, dict) and (c.get("filename") or c.get("file")) == filename for c in clips or []):
+                used.append(f.stem)
+                break
+    return used
+
+
+def trash_clip(gen_dir: Path, filename: str) -> dict:
+    """Move a clip (and its MIDI) into the trash. Returns {filename, trash, moved}."""
+    gen_dir = Path(gen_dir)
+    wav = resolve_take(gen_dir, filename)
+    rel = rel_posix(gen_dir, wav)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = gen_dir / TRASH_DIR / stamp
+    n = 2
+    while (base / rel).exists():  # the same file twice in one second
+        base = gen_dir / TRASH_DIR / f"{stamp}-{n}"
+        n += 1
+    moved = []
+    for src in _siblings(wav):
+        target = base / rel_posix(gen_dir, src)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(target))
+        moved.append(rel_posix(gen_dir, src))
+    with _lock:
+        favs = load_favorites()
+        if rel in favs:
+            favs.discard(rel)
+            _save_favorites(favs)
+    return {"filename": rel, "trash": f"{base.name}/{rel}", "moved": moved}
+
+
+def restore_clip(gen_dir: Path, trash: str) -> dict:
+    """Move a trashed clip (and its MIDI) back to where it was. ``trash`` is what trash_clip returned."""
+    gen_dir = Path(gen_dir)
+    stamp, _, rel = str(trash).replace("\\", "/").partition("/")
+    if not stamp or not rel or stamp.startswith("."):
+        raise TakeError("Not a trash entry")
+    trash_root = safe_join(gen_dir / TRASH_DIR, stamp)
+    src = safe_join(trash_root, rel)
+    if not src.is_file():
+        raise TakeError("Not in the trash (any more)", status=404)
+    target = safe_join(gen_dir, rel)
+    if target.exists():
+        raise TakeError(f"{rel} exists again; restore it by hand from {TRASH_DIR}/{stamp}", status=409)
+    restored = []
+    for s in _siblings(src):
+        dest = gen_dir / rel_posix(trash_root, s)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(s), str(dest))
+        restored.append(rel_posix(gen_dir, dest))
+    return {"filename": rel, "restored": restored}

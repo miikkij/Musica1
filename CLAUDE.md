@@ -20,7 +20,7 @@ Musica1/
 │   │   ├── app.py                   # App entry, routers, CORS, TrustedHost, static serving (last)
 │   │   ├── config.py                # Shared config (config.json + env overrides)
 │   │   ├── routes/                  # API endpoints
-│   │   │   ├── clips.py             # Recursive list/serve, POST /notify (Send to Composer), POST /import (own audio)
+│   │   │   ├── clips.py             # Recursive list/serve, POST /notify, POST /import, POST /favorite, DELETE + POST /restore
 │   │   │   ├── peaks.py             # GET /api/clips/{path}/peaks (mounted BEFORE clips.py)
 │   │   │   ├── events.py            # GET /api/events (SSE)
 │   │   │   ├── jobs.py              # GET /api/jobs, GET /api/jobs/{id}, POST /api/jobs/{id}/cancel
@@ -42,6 +42,7 @@ Musica1/
 │   │       ├── filecache.py         # .musica1_cache/<kind>/ keyed by path+mtime+size
 │   │       ├── mlutil.py            # Lazy heavy imports -> 501, device choice, free_gpu()
 │   │       ├── library.py           # Recursive clip scan, metadata, mtime watcher
+│   │       ├── takes.py             # Favourite takes (cache/library/favorites.json), delete to .trash, restore
 │   │       ├── importer.py          # Own audio -> Imported/<name>.wav (any libsndfile format, 24-bit WAV, never overwrites)
 │   │       ├── paths.py             # safe_join(), project-name validation
 │   │       ├── gradio_proxy.py      # Name-based Gradio /generate client (submit() jobs)
@@ -194,7 +195,8 @@ Musica1/
 - **Toasts:** at most 4 on screen (`model/toasts.js` `MAX_TOASTS`): a new toast drops the oldest non-error first (errors only when nothing else is left, never the newest); errors stay at least 8 s. The bottom-right stack is capped at the lower half of the window (`#toast-container` max-height, oldest clipped), so it never covers the ruler or the transport bar.
 - **Library & sidebar** (`features/library/`):
   - Rows show `displayName()` (`model/clipname.js`: cleaned prompt, else the file name without timestamp/hash/seed/metadata, max 5 words); the full file name, folder, duration and BPM/key are in the row tooltip. Rows carry `data-filename` (e2e selectors use it). Timeline labels may import the same `displayName`.
-  - Search (name, file name, folder, prompt; all words must match) and chips (folder, Fits tempo ±0.5 BPM or half/double, Fits key = same pitch set) live in `model/libraryfilter.js`; the state persists in `localStorage.composer_library_filter`.
+  - Search (name, file name, folder, prompt; all words must match) and chips (folder, ★ Favorites, Fits tempo ±0.5 BPM or half/double, Fits key = same pitch set) live in `model/libraryfilter.js`; the state persists in `localStorage.composer_library_filter`.
+  - **Culling takes** (`features/library/takes.js`, `services/takes.py`): a row's ☆ button or `F` on the focused row stars it (`POST /api/clips/favorite`, stored server-side in `<cache>/library/favorites.json`, listed as `favorite: true`). ✕ or `Delete` on the focused row asks, then `DELETE /api/clips/{path}` moves the WAV and its MIDI to `<generations>/.trash/<time>/<path>` (dot folders are never listed; nothing is removed for good) and the toast offers Undo (`POST /api/clips/restore {trash}`). A take used by a saved project answers 409 with the project names unless `?force=true`; the dialog also says how many timeline clips use it (they keep playing until a reload, then show as missing). Row `F`/`Delete` only act when the row got its focus from the keyboard (`trackKeyboardFocus`: a row keeps focus after a mouse drag onto the timeline, and then `F` must still zoom to fit and `Delete` delete timeline clips); when they act they stop propagation. `toast(msg, type, ms, {action: {label, run}})` shows one action button.
   - Preview (`preview.js`): one clip at a time on its own GainNode (0.8) on the shared AudioContext straight to the destination (the mixer graph only exists while the transport plays). Starting another preview or an Audition (`exclusive.js` slot), dragging a clip, or timeline Play stops it. Loop toggle: `composer_preview_loop`.
   - Every sidebar drag (library rows, Generate results) goes through `drag.js` (`clipPayload`, `attachClipDrag`), so the timeline gets the same payload.
   - Sidebar width 220-440 px (default 280), collapsed with Ctrl+B / the « button: `localStorage.composer_sidebar`. The timeline follows through its ResizeObserver.
@@ -419,6 +421,7 @@ Before starting improvement work, read the plan there (AIMEAT MCP: `aimeat_works
 | `Ctrl+K` | Command palette |
 | `Ctrl+Enter` | Generate (also while typing the prompt) |
 | Double-click / `Shift+Enter` on a library or result row | Insert the clip at the playhead (selected track, else a new one) |
+| `F` / `Delete` on a focused library row | Star the take / delete it (to the trash, Undo in the toast) |
 | Drop audio files from the computer | Import them (Imported/) and place them where dropped |
 | `Ctrl+B` | Show / hide the sidebar |
 | `H` | Help |

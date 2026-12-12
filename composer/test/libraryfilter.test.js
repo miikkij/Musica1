@@ -138,11 +138,29 @@ describe('isFiltering / parseLibraryFilter', () => {
 
   it('parses stored state defensively', () => {
     expect(parseLibraryFilter('{"query":"warm","folder":"loops","fitsTempo":true,"fitsKey":true}'))
-      .toEqual({ query: 'warm', folder: 'loops', fitsTempo: true, fitsKey: true });
+      .toEqual({ query: 'warm', folder: 'loops', fitsTempo: true, fitsKey: true, favorites: false });
     expect(parseLibraryFilter('not json')).toEqual(DEFAULT_FILTER);
     expect(parseLibraryFilter(null)).toEqual(DEFAULT_FILTER);
     expect(parseLibraryFilter('[]')).toEqual(DEFAULT_FILTER);
     expect(parseLibraryFilter({ query: 5, folder: '<img>', fitsTempo: 'yes', fitsKey: 1 })).toEqual(DEFAULT_FILTER);
     expect(parseLibraryFilter({ query: 'x'.repeat(500) }).query).toHaveLength(200);
+  });
+});
+
+describe('favourites filter', () => {
+  const clips = [
+    { filename: 'Loops/a.wav', folder: 'Loops', favorite: true },
+    { filename: 'Loops/b.wav', folder: 'Loops' },
+    { filename: 'pad.wav', folder: '', favorite: true },
+  ];
+  it('keeps only starred takes, combined with the other chips', () => {
+    expect(filterClips(clips, { ...DEFAULT_FILTER, favorites: true }).map((c) => c.filename)).toEqual(['Loops/a.wav', 'pad.wav']);
+    expect(filterClips(clips, { ...DEFAULT_FILTER, favorites: true, folder: 'loops' }).map((c) => c.filename)).toEqual(['Loops/a.wav']);
+    expect(filterClips(clips, DEFAULT_FILTER)).toHaveLength(3);
+  });
+  it('counts as filtering and survives a reload (validated)', () => {
+    expect(isFiltering({ ...DEFAULT_FILTER, favorites: true })).toBe(true);
+    expect(parseLibraryFilter(JSON.stringify({ favorites: true })).favorites).toBe(true);
+    expect(parseLibraryFilter({ favorites: 'yes' }).favorites).toBe(false);
   });
 });

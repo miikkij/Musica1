@@ -64,13 +64,27 @@ function ensureContainer() {
  * @param {string} message
  * @param {'info'|'success'|'error'|'warning'} type
  * @param {number} durationMs
+ * @param {{action?: {label: string, run: Function}}} [opts] — one button in the toast (e.g. Undo);
+ *   running it closes the toast
  */
-export function toast(message, type = 'info', durationMs = 4000) {
+export function toast(message, type = 'info', durationMs = 4000, { action = null } = {}) {
   const c = ensureContainer();
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
   el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.textContent = message;
+
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action';
+    btn.textContent = action.label;
+    btn.addEventListener('click', () => {
+      el.remove();
+      action.run();
+    });
+    el.appendChild(btn);
+  }
 
   // Close button
   const close = document.createElement('button');

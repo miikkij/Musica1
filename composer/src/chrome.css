@@ -604,6 +604,52 @@ button.dialog-list-item:focus-visible {
   background: transparent;
 }
 
+/* One action in a toast (e.g. Undo after deleting a take) */
+.toast-action {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 3px;
+  background: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+
+.toast-action:hover,
+.toast-action:focus-visible {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* Library takes: star (always shown when starred) and delete (on hover / focus) */
+.clip-star,
+.clip-delete {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s;
+}
+
+.clip-row:hover .clip-star,
+.clip-row:focus-within .clip-star,
+.clip-row.starred .clip-star,
+.clip-row:hover .clip-delete,
+.clip-row:focus-within .clip-delete {
+  opacity: 1;
+}
+
+.clip-row.starred .clip-star { color: #ffd166; }
+.clip-star:hover { color: #ffd166; background: transparent; }
+.clip-delete:hover { color: var(--text-danger); background: transparent; }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
