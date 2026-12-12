@@ -47,6 +47,21 @@ async function handleResponse(res) {
   return res;
 }
 
+/**
+ * POST /api/clips/import — upload one of the user's own audio files (raw body). The server
+ * stores it as Imported/<name>.wav and answers {filename, duration, sampleRate}.
+ * @param {File} file
+ */
+export async function importAudioFile(file) {
+  const res = await request(`/clips/import?name=${encodeURIComponent(file.name || 'audio')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+    timeoutMs: 5 * 60_000, // large files decode on the server
+  });
+  return handleResponse(res);
+}
+
 /** GET /api/clips — list all WAV clips with metadata */
 export async function fetchClips() {
   const res = await request(`/clips`);

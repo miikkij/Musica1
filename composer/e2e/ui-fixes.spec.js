@@ -1,4 +1,4 @@
-import { test, expect, mockApi, getState, getHistory } from './fixtures.js';
+import { test, expect, mockApi, getState, getHistory, makeWav, timeX, trackY } from './fixtures.js';
 
 const RC = {
   id: 'rc_gradio', name: 'Stable Audio (RC Gradio)', capabilities: ['loop'], available: true, reason: '',
@@ -88,4 +88,35 @@ test('the palette lists the tempo/key tools and AI actions; Ctrl+Enter generates
   await expect(palette.locator('.palette-item[data-action="generate"] .palette-kbd')).toHaveText('Ctrl+Enter');
   await expect(palette.locator('.palette-item[data-action="match-tempo-all"]')).toHaveClass(/disabled/); // no clips yet
   await page.keyboard.press('Escape');
+});
+
+test('audio files dropped from the computer are imported and placed where they land', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const uploads = [];
+  await page.route('**/api/clips/import**', async (route) => {
+    const url = new URL(route.request().url());
+    uploads.push({ name: url.searchParams.get('name'), type: route.request().headers()['content-type'] });
+    api.clips.push('Imported/hum.wav');
+    return route.fulfill({ json: { filename: 'Imported/hum.wav', duration: 2, sampleRate: 44100 } });
+  });
+  await page.goto('/');
+  await expect(page.locator('#clip-list li')).toHaveCount(2);
+
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  const wav = makeWav();
+  const dt = await page.evaluateHandle((bytes) => {
+    const d = new DataTransfer();
+    d.items.add(new File([new Uint8Array(bytes)], 'hum.wav', { type: 'audio/wav' }));
+    d.items.add(new File(['not audio'], 'notes.txt', { type: 'text/plain' }));
+    return d;
+  }, [...wav]);
+  const at = { clientX: box.x + timeX(2) + 2, clientY: box.y + trackY(0) }; // on the bar grid (snap)
+  await page.dispatchEvent('#timeline-canvas', 'dragover', { dataTransfer: dt, ...at });
+  await page.dispatchEvent('#timeline-canvas', 'drop', { dataTransfer: dt, ...at });
+
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  expect(uploads).toEqual([{ name: 'hum.wav', type: 'audio/wav' }]); // the .txt was skipped
+  const clip = (await getState(page)).tracks[0].clips[0];
+  expect(clip.filename).toBe('Imported/hum.wav');
+  expect(clip.startTime).toBe(2);
 });

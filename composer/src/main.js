@@ -18,6 +18,7 @@ import { eventToKey, textEntryKind, shortcutAllowedIn } from './model/keys.js';
 import { openPalette } from './features/palette.js';
 import { toggleSidebar, isSidebarCollapsed, setSidebarCollapsed } from './features/library/sidebar-layout.js';
 import { setClipInserter } from './features/library/drag.js';
+import { initImport, pickAndImport } from './features/import.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
 import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction, regionActionCommands } from './features/region-ai.js';
@@ -304,6 +305,8 @@ const playlistContainer = document.getElementById('playlist-container');
 initEngine(playlistContainer);
 // Library and Generate result rows: double-click / Shift+Enter inserts at the playhead.
 setClipInserter(insertClipAtPlayhead);
+// Audio files dropped from the operating system are imported (features/import.js).
+initImport();
 resetHistory('Open');
 
 // Empty-state card (no tracks yet); waits for the startup restore below.
@@ -668,7 +671,8 @@ registerActions([
   { id: 'load', label: 'Load project...', group: 'Project', keywords: 'open', run: loadProject },
   { id: 'new', label: 'New project', group: 'Project', run: newProject },
   { id: 'rename-project', label: 'Rename project...', group: 'Project', run: () => document.getElementById('project-name')?.click() },
-  { id: 'export', label: 'Export mix...', group: 'Project', keywords: 'render bounce wav mp3 lufs', run: () => exportMixUI(projectState) },
+  { id: 'export', label: 'Export mix...', group: 'Project', keywords: 'render bounce wav mp3 lufs stems', run: () => exportMixUI(projectState) },
+  { id: 'import-audio', label: 'Import audio files...', group: 'Project', keywords: 'upload own recording sample wav mp3 flac', run: pickAndImport },
 
   // Generate
   { id: 'gen-focus', label: 'Write a Generate prompt', group: 'Generate', keywords: 'prompt ai', run: focusGeneratePrompt },

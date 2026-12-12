@@ -2,11 +2,12 @@ import mimetypes
 from pathlib import Path
 
 import composer.server.config as _config
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
-from composer.server.services import analysis, events
+from composer.server.services import analysis, events, importer
 from composer.server.services.library import clip_info, find_generated, list_clips
 from composer.server.services.paths import safe_join
 
@@ -18,6 +19,27 @@ def get_clips():
     """All audio clips under the generations root, recursively (contract 1).
     ``meta`` carries cached analysis (bpm, key, keyConfidence, lufs) or ``{}``."""
     return analysis.with_meta(list_clips(_config.GENERATIONS_DIR), _config.GENERATIONS_DIR)
+
+
+@router.post("/import")
+async def import_clip(request: Request, name: str = Query(..., min_length=1, max_length=255)):
+    """Import the user's own audio: the request body is the file's bytes, ``name`` its file name.
+    Stored as ``Imported/<name>.wav`` (never overwriting), announced as ``clip_added``."""
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > importer.MAX_IMPORT_BYTES:
+            raise HTTPException(status_code=413, detail=f"The file is over {importer.MAX_IMPORT_BYTES // (1024 * 1024)} MB")
+        chunks.append(chunk)
+    gen_dir = _config.GENERATIONS_DIR
+    try:
+        result = await run_in_threadpool(importer.import_audio, gen_dir, name, b"".join(chunks))
+    except importer.ImportRejected as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    path = safe_join(gen_dir, result["filename"])
+    info = clip_info(gen_dir.resolve(), path.resolve())
+    events.publish({"type": "clip_added", "filename": result["filename"], "source": "import", "clip": info})
+    return result
 
 
 @router.get("/{path:path}")

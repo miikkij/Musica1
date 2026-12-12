@@ -1913,8 +1913,20 @@ function onWheel(e) {
   requestDraw();
 }
 
+let fileDropHandler = null;
+/** fn(files, {track, startTime}) handles audio files dropped from the operating system. */
+export function setFileDropHandler(fn) { fileDropHandler = fn; }
+
 async function onDrop(e) {
   e.preventDefault();
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.length && !e.dataTransfer.types.includes('application/json')) {
+    if (!fileDropHandler) return;
+    const pos = getCanvasPos(e);
+    const { track } = trackAtY(pos.y);
+    await fileDropHandler(files, { track, startTime: snap(Math.max(0, xToTime(pos.x)), e.altKey) });
+    return;
+  }
   let clipData;
   try {
     clipData = JSON.parse(e.dataTransfer.getData('application/json'));
@@ -1958,6 +1970,11 @@ async function placeLibraryClip(clipData, track, startTime) {
  * playhead, on the track selected last (its header or one of its clips), else on a new track.
  * The new clip becomes the selection.
  */
+/** Place an imported or library clip on `track` (null: a new track) at `startTime`. */
+export function placeClipAt(clipData, track, startTime) {
+  return placeLibraryClip(clipData, track && doc.tracks.includes(track) ? track : null, Math.max(0, startTime));
+}
+
 export async function insertClipAtPlayhead(clipData) {
   if (!clipData?.filename) return null;
   const track = selectedTrack && doc.tracks.includes(selectedTrack) ? selectedTrack : null;

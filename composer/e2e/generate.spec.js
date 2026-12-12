@@ -61,7 +61,8 @@ async function mockGeneration(page, api, { takes = 1 } = {}) {
         body += `data: ${JSON.stringify(progress)}\n\n`;
       } else {
         gen.job = { ...gen.job, state: 'done', progress: 1, message: 'Done', result };
-        api.clips.push(...files);
+        // A re-run writes the same file names: the real list never has a file twice.
+        api.clips.push(...files.filter((f) => !api.clips.includes(f)));
         body += files.map((f) => `data: ${JSON.stringify({ type: 'clip_added', filename: f })}\n\n`).join('');
         body += `data: ${JSON.stringify({ type: 'job_done', ...gen.job })}\n\n`;
       }

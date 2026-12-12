@@ -20,7 +20,7 @@ Musica1/
 │   │   ├── app.py                   # App entry, routers, CORS, TrustedHost, static serving (last)
 │   │   ├── config.py                # Shared config (config.json + env overrides)
 │   │   ├── routes/                  # API endpoints
-│   │   │   ├── clips.py             # Recursive list/serve, POST /notify (Send to Composer)
+│   │   │   ├── clips.py             # Recursive list/serve, POST /notify (Send to Composer), POST /import (own audio)
 │   │   │   ├── peaks.py             # GET /api/clips/{path}/peaks (mounted BEFORE clips.py)
 │   │   │   ├── events.py            # GET /api/events (SSE)
 │   │   │   ├── jobs.py              # GET /api/jobs, GET /api/jobs/{id}, POST /api/jobs/{id}/cancel
@@ -42,6 +42,7 @@ Musica1/
 │   │       ├── filecache.py         # .musica1_cache/<kind>/ keyed by path+mtime+size
 │   │       ├── mlutil.py            # Lazy heavy imports -> 501, device choice, free_gpu()
 │   │       ├── library.py           # Recursive clip scan, metadata, mtime watcher
+│   │       ├── importer.py          # Own audio -> Imported/<name>.wav (any libsndfile format, 24-bit WAV, never overwrites)
 │   │       ├── paths.py             # safe_join(), project-name validation
 │   │       ├── gradio_proxy.py      # Name-based Gradio /generate client (submit() jobs)
 │   │       └── generators/          # Generator protocol + registry
@@ -119,6 +120,7 @@ Musica1/
 │   │   │   ├── export-dialog.js     # The export modal (format, loudness, range, file name, result)
 │   │   │   ├── palette.js           # Command palette (Ctrl+K) over the action registry
 │   │   │   ├── help.js              # Help dialog (H), shortcuts read from the action registry
+│   │   │   ├── import.js            # Own audio: OS file drops on the timeline + "Import audio files..."
 │   │   │   ├── autosave.js          # localStorage autosave: writes only on change, off until the restore finished
 │   │   │   ├── midi-viewer.js       # Piano-roll dialog for a clip's MIDI + Download .mid
 │   │   │   ├── track-color.js       # Track colour palette popover
@@ -190,6 +192,10 @@ Musica1/
 - **No circular imports** — backend config lives in `composer/server/config.py`, not `app.py`. All routes import from config, never from app
 - **Gradio `/generate` API (upstream v1.4): 25 inputs, mapped by name, never by hand-kept position.** Upstream wraps `generate_cond` in `*args`, so `view_api()` only shows `param_0..param_24`. `gradio_proxy.parse_schema()` maps each input real name → component label → known layout position (v1.4 has 25 inputs, legacy 17), and refuses to call if anything stays unresolved. Canonical order: `prompt, negative_prompt, bars, bpm, note, scale, sample_type_loop, sample_type_oneshot, oneshot_note_name, oneshot_octave, wetdry_dry, wetdry_wet, cfg_scale, steps, preview_every, seed, sampler_type, sigma_min, sigma_max, cfg_rescale, init_audio_checkbox, init_audio_input, init_noise_level, generate_midi, generate_spectrogram`. Gotchas: bars/BPM dropdowns validate **ints** even though the schema says strings, and BPM must be one of the model's choices (100/110/120/128/130/140/150 for Foundation-1); the octave dropdown really uses strings; `steps` must stay an int (a float crashes k-diffusion). The MIDI output comes back as `None` via the API, so the proxy finds the `<stem>_basic_pitch.mid` sibling on disk. A snapshot of the real schema lives in `composer/tests/fixtures/`.
 - **Foundation-1.2 (verified 2026-10-09 on the HF API, repo sha `7b10fbbb`, upstream `43dcbb4`):** `Foundation-1.2-Samples.safetensors` and `Foundation-1.2-Keybeds.safetensors` (2.43 GB each) live in the same `RoyalCities/Foundation-1` repo as `Foundation_1.safetensors` and share its `model_config.json`, so `config.json` `hffs` needs no new entry. Upstream's downloader always fetches the whole repo (all three, ~7.3 GB); to get one file use `hf_hub_download("RoyalCities/Foundation-1", "Foundation-1.2-Samples.safetensors", local_dir="models/RoyalCities-Foundation-1")`. The model dropdown lists every checkpoint under `models/` and auto-loads a name matching `foundation…1.2…samples` first. Keybed behaviour is chosen by file name (`keybed` in the name), so don't rename the files. Same BPM/bars choices as Foundation-1.
+- **Own audio (import):** `POST /api/clips/import?name=<file name>` takes the raw file bytes (max 200 MB, 20 min), decodes any libsndfile format and stores `Imported/<sanitised name>.wav` (24-bit, `_2`, `_3`... instead of overwriting), then publishes `clip_added` (source `import`), so analysis and the library pick it up. Files dropped on the timeline from the OS (`engine.setFileDropHandler`) or picked with the palette's "Import audio files..." go through `features/import.js`: the first lands where it was dropped (or at the playhead), the rest on new tracks.
+- **Placing without dragging:** library and Generate result rows insert their clip at the snapped playhead on double-click or Shift+Enter (`drag.js` `attachClipInsert` → `engine.insertClipAtPlayhead`): on the track selected last, else a new track. Enter still previews.
+- **Batch tools and palette:** Analyze, Match Project Tempo and Transpose act on the whole selection in one undo step (`renderDerivedMany`: renders one after another, applies all in one commit, nothing when the project changed); "Match all clips to the project tempo" is a palette command. `audioToolCommands()` and `regionActionCommands()` put the Tempo & Key tools, stems and the AI actions in the action registry. `Ctrl+Enter` generates and works while typing (it is in `TYPING_SHORTCUTS`; no shortcut runs while a dialog is open).
+- **Per-track export:** the export dialog's Files option "One file per track (stems)" exports every heard track (mute/solo as in playback) as its own single-track project, same range and master, no loudness target, named `<name> - <track>` (`model/exportopts.js` `trackStemExports`).
 - **Output folders (v1.4):** `generations/Loops/`, `One_Shots/`, `Batch_Generation/{Loops,One_Shots}/<run>/`. `Keybed_Source/`, `Layered_Keybed_Source/` and `Sampler_Exports/` are instrument internals and are not listed in the library.
 - **Clip identifier (contract 1):** POSIX path relative to the generations root (`Loops/x.wav`, legacy `x.wav`). Served at `GET /api/clips/{path:path}`. List items: `filename, name, folder, duration, sampleRate, modified, midi, meta` (+ legacy `file_size`, `created_at`). `meta` is the cached analysis `{bpm, bpmSource, key, keyConfidence, lufs}` or `{}`.
 - **Security:** every user-supplied path goes through `services/paths.safe_join()` (400 on absolute paths, drive letters, `..`, NUL, `:`, or anything resolving outside the base). Project names: `^[\w\- .]{1,64}$`, no leading dot, no Windows device names. Project bodies: a JSON object, max 5 MB (also enforced while streaming a chunked upload), stored verbatim through an atomic write in a worker thread. **Derived audio** (stretch, stems) is written with `filecache.write_audio_atomic` (dot-named temp file in the same folder, then `os.replace`), because a file's existence and mtime count as a cache hit; the library scan prunes excluded and dot folders before descending and skips dot files. The library watcher logs and retries a failed scan. The Gradio client's state lock is never held during network I/O (`_connect_lock` serialises connects), and built-in generators register under a re-entrant lock. `TrustedHostMiddleware` only answers `Host: 127.0.0.1` / `localhost` (DNS rebinding); tests use `TestClient(app, base_url="http://127.0.0.1")`. Projects and autosaves are untrusted input: generation options go through `model/genopts.js` `sanitizeGenOpts()` and are set as DOM properties, never interpolated into HTML.
@@ -400,6 +406,9 @@ Before starting improvement work, read the plan there (AIMEAT MCP: `aimeat_works
 | `Escape` | Clear the clip and automation selection, close menus and dialogs (in a submenu: back one level) |
 | `Ctrl+S` | Save project (asks for a name only while Untitled) |
 | `Ctrl+K` | Command palette |
+| `Ctrl+Enter` | Generate (also while typing the prompt) |
+| Double-click / `Shift+Enter` on a library or result row | Insert the clip at the playhead (selected track, else a new one) |
+| Drop audio files from the computer | Import them (Imported/) and place them where dropped |
 | `Ctrl+B` | Show / hide the sidebar |
 | `H` | Help |
 | Right-click ruler / marker | Add Marker / rename, colour, select section clips, duplicate or loop section, delete; drag a marker to move it (snapped), double-click to rename |
