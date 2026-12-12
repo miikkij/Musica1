@@ -16,7 +16,7 @@ import {
   FOLDER_CHIPS, DEFAULT_FILTER, filterClips, isFiltering, parseLibraryFilter,
 } from '../../model/libraryfilter.js';
 import { doc } from '../../store.js';
-import { clipPayload, attachClipDrag } from './drag.js';
+import { clipPayload, attachClipDrag, attachClipInsert } from './drag.js';
 import { addPreviewControls, initPreviewUi } from './preview-ui.js';
 
 const SORT_KEY = 'composer_clip_sort';
@@ -88,6 +88,7 @@ export function clipTooltip(clip) {
     fullName(clip.filename),
     `Folder: ${clip.folder || '(root)'}`,
     facts.join(' · '),
+    'Drag onto the timeline, or double-click / Shift+Enter to insert at the playhead',
   ].filter(Boolean).join('\n');
 }
 
@@ -224,8 +225,8 @@ function clipRow(clip, prefix = '') {
   li.append(body);
   addPreviewControls(li, clip.filename, short);
 
-  li.dataset.clip = JSON.stringify(clipPayload(clip));
   attachClipDrag(li, () => clipPayload(clip));
+  attachClipInsert(li, () => clipPayload(clip));
 
   if (rowDecorator) {
     try { rowDecorator(li, clip); } catch (err) { console.error('clip row decorator failed', err); }

@@ -80,7 +80,7 @@ export function addPreviewControls(row, filename, label) {
   row.prepend(btn);
   row.append(bar);
   row.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.target !== row || e.repeat) return;
+    if (e.key !== 'Enter' || e.shiftKey || e.target !== row || e.repeat) return; // Shift+Enter inserts
     e.preventDefault();
     togglePreview(filename, { label });
   });

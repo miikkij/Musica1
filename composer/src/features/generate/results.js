@@ -10,7 +10,7 @@ import { recentResults, rerunRequest, resultSummary } from '../../model/genresul
 import { MODE_LABELS } from '../../model/genform.js';
 import { displayName } from '../../model/clipname.js';
 import { generationMeta } from './state.js';
-import { clipPayload, attachClipDrag } from '../library/drag.js';
+import { clipPayload, attachClipDrag, attachClipInsert } from '../library/drag.js';
 import { addPreviewControls } from '../library/preview-ui.js';
 import { getLibraryClip } from '../library/library.js';
 
@@ -33,7 +33,7 @@ function takeRow(entry, item, prefix = '') {
   li.className = 'clip-row gen-result-take';
   li.tabIndex = 0;
   li.dataset.filename = item.filename;
-  li.title = `${item.filename.split('/').pop()}\nFolder: ${item.filename.split('/').slice(0, -1).join('/') || '(root)'}\nDrag onto the timeline`;
+  li.title = `${item.filename.split('/').pop()}\nFolder: ${item.filename.split('/').slice(0, -1).join('/') || '(root)'}\nDrag onto the timeline, or double-click / Shift+Enter to insert at the playhead`;
 
   const body = document.createElement('div');
   body.className = 'clip-body';
@@ -52,6 +52,7 @@ function takeRow(entry, item, prefix = '') {
   addPreviewControls(li, item.filename, name);
   // Same payload as a library row; the library's list item adds duration/analysis when known.
   attachClipDrag(li, () => clipPayload(getLibraryClip(item.filename) || item));
+  attachClipInsert(li, () => clipPayload(getLibraryClip(item.filename) || item));
   return li;
 }
 

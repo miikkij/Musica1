@@ -10,7 +10,7 @@
 import { analyzeClip, stretchClip, splitStems, fetchStemPresets, overrideClipKey } from '../api.js';
 import { trackJob } from './jobs.js';
 import { addContextMenuItems } from '../context-menu.js';
-import { setClipDecorator, requestDraw, getSelectedClip, getRenderVersion, hitTest } from '../engine.js';
+import { setClipDecorator, requestDraw, getSelectedClip, getSelectedClips, getRenderVersion, hitTest } from '../engine.js';
 import { setClipRowDecorator, refreshClipLibrary } from '../sidebar.js';
 import {
   doc, commit, subscribe, findClip, trackOfClip, createTrack, endGesture, documentGeneration, isRestoring,
@@ -273,30 +273,44 @@ export function metaFromAnalysis(a) {
   };
 }
 
+/** Analyze the selected clips' files (each file once) and update every clip of them in one step. */
 async function analyzeSelected() {
-  const clip = getSelectedClip();
-  if (!clip) return toast('Click a clip first', 'warning');
-  try {
-    const analysis = await analyzeFile(clip.filename);
-    const meta = metaFromAnalysis(analysis);
-    libraryMeta.set(clip.filename, { ...(libraryMeta.get(clip.filename) || {}), ...meta, lufs: analysis.lufs });
-    endGesture();
-    let changed = false;
-    for (const t of doc.tracks) {
-      for (const c of t.clips) {
-        if (c.filename !== clip.filename) continue;
-        c.meta = { ...(c.meta || {}), ...meta };
-        changed = true;
-      }
+  const files = [...new Set(getSelectedClips().map((c) => c.filename))];
+  if (!files.length) return toast('Click a clip first', 'warning');
+  const found = new Map();
+  const failed = [];
+  for (const filename of files) {
+    try {
+      const analysis = await analyzeFile(filename);
+      const meta = metaFromAnalysis(analysis);
+      libraryMeta.set(filename, { ...(libraryMeta.get(filename) || {}), ...meta, lufs: analysis.lufs });
+      found.set(filename, { meta, lufs: analysis.lufs });
+    } catch (err) {
+      if (err.cancelled) return;
+      if (!err.jobFailed) failed.push(`${clipName(filename)}: ${err.message}`);
     }
-    if (changed) commit('Analyze clip');
-    requestDraw();
-    const summary = [meta.bpm ? `${formatBpm(meta.bpm)} BPM` : 'no tempo', meta.key ? shortKey(meta.key) : 'no key'];
-    if (analysis.lufs != null) summary.push(`${analysis.lufs} LUFS`);
-    toast(`${clipName(clip.filename)}: ${summary.join(' · ')}`, 'success', 5000);
-  } catch (err) {
-    if (!err.cancelled && !err.jobFailed) toast(`Analysis failed: ${err.message}`, 'error');
   }
+  endGesture();
+  let changed = false;
+  for (const t of doc.tracks) {
+    for (const c of t.clips) {
+      const hit = found.get(c.filename);
+      if (!hit) continue;
+      c.meta = { ...(c.meta || {}), ...hit.meta };
+      changed = true;
+    }
+  }
+  if (changed) commit(found.size > 1 ? `Analyze ${found.size} clips` : 'Analyze clip');
+  requestDraw();
+  if (found.size === 1) {
+    const [[filename, { meta, lufs }]] = [...found];
+    const summary = [meta.bpm ? `${formatBpm(meta.bpm)} BPM` : 'no tempo', meta.key ? shortKey(meta.key) : 'no key'];
+    if (lufs != null) summary.push(`${lufs} LUFS`);
+    toast(`${clipName(filename)}: ${summary.join(' · ')}`, 'success', 5000);
+  } else if (found.size > 1) {
+    toast(`Analyzed ${found.size} files`, 'success', 3000);
+  }
+  if (failed.length) toast(`Analysis failed for ${failed.length}: ${failed.slice(0, 3).join('; ')}`, 'error', 8000);
 }
 
 // ── Tempo match / transpose ─────────────────────────────────────────────────
@@ -310,70 +324,133 @@ async function clipTempo(clip) {
 }
 
 /**
- * Re-render a clip from its original file with the given total tempo/transposition
- * and swap it in place (same start, loop count; offset and length rescaled). One commit.
+ * Re-render a clip from its original file with the given total tempo/transposition (no
+ * document writes yet): stretch on the server if needed and decode the result.
  */
-async function renderDerived(clip, { targetBpm, semitones, label, meta = {} }) {
-  const gen = documentGeneration();
+async function prepareDerived(clip, { targetBpm, semitones, meta = {} }) {
   const plan = planRender(clip, { currentBpm: effectiveMeta(clip).bpm ?? null, targetBpm, semitones });
   let filename = plan.source;
   if (!plan.identity) {
-    toast(`${label}...`, 'info', 2000);
     const res = await stretchClip(plan.source, {
       originalBpm: plan.sourceBpm, targetBpm: plan.sourceBpm ? plan.targetBpm : null, semitones: plan.semitones,
     });
     filename = res.output_filename;
   }
-  const buffer = await loadAudioBuffer(filename);
-  if (gen !== documentGeneration() || isRestoring()) return toast(`${label}: the project changed meanwhile, not applied`, 'warning');
-  const live = findClip(clip.id);
-  if (!live) return toast('The clip was removed meanwhile', 'warning');
-  endGesture();
+  return { clipId: clip.id, plan, filename, buffer: await loadAudioBuffer(filename), meta };
+}
+
+/** Swap a prepared render into its clip (same start and loop count; offset/length rescaled). */
+function applyDerived({ clipId, plan, filename, buffer, meta }) {
+  const live = findClip(clipId);
+  if (!live) return false;
   Object.assign(live, rescaleClip(live, plan.ratio, buffer.duration, live.buffer?.duration ?? null));
   live.filename = filename;
   live.buffer = buffer;
   live.missing = false;
   live.meta = { ...(live.meta || {}), ...plan.meta, ...meta };
-  commit(label);
-  requestDraw();
+  return true;
 }
 
-async function matchTempo() {
-  const clip = getSelectedClip();
-  if (!clip) return toast('Click a clip first', 'warning');
+/**
+ * Render every `{clip, opts}` (one after another, so the server isn't flooded) and apply all
+ * of them in ONE commit. Nothing is applied when the project changed meanwhile.
+ * @returns {Promise<{applied: number, failed: string[]}>}
+ */
+async function renderDerivedMany(items, label) {
+  const gen = documentGeneration();
+  if (items.length > 1) toast(`${label}...`, 'info', 2000);
+  const prepared = [];
+  const failed = [];
+  for (const { clip, opts } of items) {
+    try {
+      prepared.push(await prepareDerived(clip, opts));
+    } catch (err) {
+      if (err.cancelled) throw err;
+      if (!err.jobFailed) failed.push(`${clipName(clip.filename)}: ${err.message}`);
+    }
+  }
+  if (gen !== documentGeneration() || isRestoring()) {
+    toast(`${label}: the project changed meanwhile, not applied`, 'warning');
+    return { applied: 0, failed };
+  }
+  endGesture();
+  let applied = 0;
+  for (const p of prepared) if (applyDerived(p)) applied += 1;
+  if (applied) commit(label);
+  requestDraw();
+  if (failed.length) toast(`${label}: ${failed.length} failed (${failed.slice(0, 3).join('; ')})`, 'error', 8000);
+  return { applied, failed };
+}
+
+/** Stretch clips to the project tempo: the selection, or `clips` (e.g. every clip). One undo step. */
+async function matchTempo(clips = getSelectedClips()) {
+  const list = clips.filter((c) => !c.missing);
+  if (!list.length) return toast(clips.length ? 'The clips are missing their audio' : 'Click a clip first', 'warning');
   try {
-    const bpm = await clipTempo(clip);
-    if (!bpm) return toast('No tempo detected for this clip', 'warning');
-    if (!bpmMismatch(bpm, doc.bpm, 0.01)) return toast(`Already at ${formatBpm(doc.bpm)} BPM`, 'info');
-    await renderDerived(clip, {
-      targetBpm: doc.bpm, semitones: clip.meta?.semitones || 0, label: 'Match project tempo',
-    });
-    toast(`${formatBpm(bpm)} → ${formatBpm(doc.bpm)} BPM`, 'success', 2500);
+    const targets = [];
+    let already = 0;
+    let unknown = 0;
+    for (const clip of list) {
+      const bpm = await clipTempo(clip);
+      if (!bpm) unknown += 1;
+      else if (!bpmMismatch(bpm, doc.bpm, 0.01)) already += 1;
+      else targets.push({ clip, bpm, opts: { targetBpm: doc.bpm, semitones: clip.meta?.semitones || 0 } });
+    }
+    if (!targets.length) {
+      if (list.length === 1) return toast(unknown ? 'No tempo detected for this clip' : `Already at ${formatBpm(doc.bpm)} BPM`, unknown ? 'warning' : 'info');
+      return toast(`Nothing to stretch: ${already} already at ${formatBpm(doc.bpm)} BPM${unknown ? `, ${unknown} without a tempo` : ''}`, 'info', 4000);
+    }
+    const label = targets.length === 1 ? 'Match project tempo' : `Match tempo (${targets.length} clips)`;
+    const { applied } = await renderDerivedMany(targets, label);
+    if (!applied) return;
+    if (targets.length === 1) toast(`${formatBpm(targets[0].bpm)} → ${formatBpm(doc.bpm)} BPM`, 'success', 2500);
+    else toast(`${applied} clip(s) stretched to ${formatBpm(doc.bpm)} BPM${already ? `, ${already} already there` : ''}${unknown ? `, ${unknown} without a tempo` : ''}`, 'success', 4000);
   } catch (err) {
     // Job failures (analysis or stretch run as jobs) are already toasted by the jobs panel.
     if (!err.cancelled && !err.jobFailed) toast(`Tempo match failed: ${err.message}`, 'error');
   }
 }
 
+/** Every clip in the project with audio: "Match All Clips to Project Tempo". */
+function matchTempoAll() {
+  return matchTempo(doc.tracks.flatMap((t) => t.clips));
+}
+
+/** Transpose the selected clips by the same number of semitones (one undo step). */
 async function transpose() {
-  const clip = getSelectedClip();
-  if (!clip) return toast('Click a clip first', 'warning');
-  const current = clip.meta?.semitones || 0;
+  const clips = getSelectedClips().filter((c) => !c.missing);
+  if (!clips.length) return toast('Click a clip first', 'warning');
+  const primary = getSelectedClip() && clips.includes(getSelectedClip()) ? getSelectedClip() : clips[0];
+  const current = primary.meta?.semitones || 0;
+  const anyShifted = clips.some((c) => c.meta?.semitones);
   const options = [];
   for (let n = 12; n >= -12; n--) if (n !== 0) options.push(n > 0 ? `+${n}` : `${n}`);
-  if (current) options.push('Reset to original pitch');
-  const key = effectiveMeta(clip).key;
-  const title = key ? `Transpose (now ${shortKey(key)}${current ? `, ${current > 0 ? '+' : ''}${current} st` : ''})` : 'Transpose by semitones';
-  const choice = await dialogSelect(title, options);
+  if (anyShifted) options.push('Reset to original pitch');
+  const key = effectiveMeta(primary).key;
+  const what = clips.length > 1 ? `${clips.length} clips` : (key ? `now ${shortKey(key)}${current ? `, ${current > 0 ? '+' : ''}${current} st` : ''}` : '');
+  const choice = await dialogSelect(what ? `Transpose (${what})` : 'Transpose by semitones', options);
   if (!choice) return;
-  const delta = choice.startsWith('Reset') ? -current : parseInt(choice, 10);
+  const reset = choice.startsWith('Reset');
+  const delta = reset ? 0 : parseInt(choice, 10);
   try {
-    const bpm = effectiveMeta(clip).bpm ?? null;
-    const newKey = key ? transposeKey(key, delta) : null;
-    await renderDerived(clip, {
-      targetBpm: bpm, semitones: current + delta, label: 'Transpose clip', meta: newKey ? { key: newKey } : {},
-    });
-    toast(`Transposed ${delta > 0 ? '+' : ''}${delta} st${newKey ? ` → ${shortKey(newKey)}` : ''}`, 'success', 2500);
+    const items = clips
+      .map((clip) => {
+        const now = clip.meta?.semitones || 0;
+        const d = reset ? -now : delta;
+        if (d === 0) return null;
+        const k = effectiveMeta(clip).key;
+        const newKey = k ? transposeKey(k, d) : null;
+        return { clip, opts: { targetBpm: effectiveMeta(clip).bpm ?? null, semitones: now + d, meta: newKey ? { key: newKey } : {} } };
+      })
+      .filter(Boolean);
+    if (!items.length) return;
+    const { applied } = await renderDerivedMany(items, items.length > 1 ? `Transpose ${items.length} clips` : 'Transpose clip');
+    if (!applied) return;
+    if (reset) toast(`Back to the original pitch (${applied} clip${applied > 1 ? 's' : ''})`, 'success', 2500);
+    else {
+      const newKey = items.length === 1 ? items[0].opts.meta.key : null;
+      toast(`Transposed ${delta > 0 ? '+' : ''}${delta} st${newKey ? ` → ${shortKey(newKey)}` : ''}${applied > 1 ? ` (${applied} clips)` : ''}`, 'success', 2500);
+    }
   } catch (err) {
     if (!err.cancelled && !err.jobFailed) toast(`Transpose failed: ${err.message}`, 'error');
   }
@@ -462,6 +539,22 @@ async function splitToStems() {
 /**
  * @param {{getProjectKey: () => string|null}} opts  Project key, e.g. "C minor"
  */
+/** Commands for the action registry (command palette): the clip menu's audio tools, plus
+ * "Match all clips to project tempo". */
+export function audioToolCommands() {
+  const hasSelection = () => getSelectedClips().length > 0 || 'Select clips first';
+  const hasClips = () => doc.tracks.some((t) => t.clips.length) || 'The project has no clips';
+  const group = 'Tempo & Key';
+  return [
+    { id: 'analyze', label: 'Analyze the selected clips (BPM / key)', group, enabled: hasSelection, keywords: 'tempo detect', run: analyzeSelected },
+    { id: 'match-tempo', label: 'Match the selected clips to the project tempo', group, enabled: hasSelection, keywords: 'stretch bpm conform', run: () => matchTempo() },
+    { id: 'match-tempo-all', label: 'Match all clips to the project tempo', group, enabled: hasClips, keywords: 'stretch bpm conform everything', run: matchTempoAll },
+    { id: 'transpose', label: 'Transpose the selected clips...', group, enabled: hasSelection, keywords: 'pitch semitones key', run: transpose },
+    { id: 'set-key', label: 'Set the key of the selected clip...', group, enabled: hasSelection, run: setKeySelected },
+    { id: 'stems', label: 'Split the selected clip to stems...', group: 'AI', enabled: hasSelection, keywords: 'demucs vocals drums separate', run: splitToStems },
+  ];
+}
+
 export function initAudioTools({ getProjectKey }) {
   projectKey = getProjectKey;
   setClipDecorator(drawClipBadge);
@@ -471,7 +564,7 @@ export function initAudioTools({ getProjectKey }) {
   addContextMenuItems('clip', [
     { action: 'analyze', label: 'Analyze (BPM / key)', onClick: analyzeSelected },
     { action: 'set-key', label: 'Set Key...', onClick: setKeySelected },
-    { action: 'match-tempo', label: 'Match Project Tempo', onClick: matchTempo },
+    { action: 'match-tempo', label: 'Match Project Tempo', onClick: () => matchTempo() },
     { action: 'transpose', label: 'Transpose...', onClick: transpose },
     { action: 'stems', label: 'Split to Stems...', onClick: splitToStems },
   ]);

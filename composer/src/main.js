@@ -17,10 +17,11 @@ import { registerActions, actionForEvent, shortcutHint, getAction, actionLabel }
 import { eventToKey, textEntryKind, shortcutAllowedIn } from './model/keys.js';
 import { openPalette } from './features/palette.js';
 import { toggleSidebar, isSidebarCollapsed, setSidebarCollapsed } from './features/library/sidebar-layout.js';
+import { setClipInserter } from './features/library/drag.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
-import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction } from './features/region-ai.js';
-import { initAudioTools, refreshClipBadges } from './features/audio-tools.js';
+import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction, regionActionCommands } from './features/region-ai.js';
+import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
 import { initMeters, meterState } from './features/meters.js';
@@ -40,6 +41,7 @@ import { formatDb } from './model/trackheader.js';
 import { clipEnd, contentEnd } from './model/loop.js';
 import {
   initEngine,
+  insertClipAtPlayhead,
   requestDraw,
   getSelectedClip,
   getSelectedClips,
@@ -300,6 +302,8 @@ document.getElementById('btn-export').addEventListener('click', () => exportMixU
 // ── Init Engine ──────────────────────────────────────────────────────────────
 const playlistContainer = document.getElementById('playlist-container');
 initEngine(playlistContainer);
+// Library and Generate result rows: double-click / Shift+Enter inserts at the playhead.
+setClipInserter(insertClipAtPlayhead);
 resetHistory('Open');
 
 // Empty-state card (no tracks yet); waits for the startup restore below.
@@ -669,10 +673,14 @@ registerActions([
   // Generate
   { id: 'gen-focus', label: 'Write a Generate prompt', group: 'Generate', keywords: 'prompt ai', run: focusGeneratePrompt },
   {
-    id: 'generate', label: 'Generate', group: 'Generate', keywords: 'ai create loop',
+    id: 'generate', label: 'Generate', group: 'Generate', keys: ['Ctrl+Enter'], keywords: 'ai create loop',
     enabled: () => !document.getElementById('btn-generate')?.disabled || 'A generation is already running',
     run: () => document.getElementById('btn-generate')?.click(),
   },
+
+  // Tempo & key, stems and the AI menu actions (palette entries for the clip-menu items)
+  ...audioToolCommands(),
+  ...regionActionCommands(() => getSelectedClip()),
 ]);
 
 // Menu items that mirror an action show its shortcut (Split Here ~ S, Delete ~ Del, ...).

@@ -74,7 +74,7 @@ export function textEntryKind(el) {
 }
 
 /** Shortcuts that work while a text field is focused (they have no meaning for typing). */
-export const TYPING_SHORTCUTS = Object.freeze(['Ctrl+S', 'Ctrl+K']);
+export const TYPING_SHORTCUTS = Object.freeze(['Ctrl+S', 'Ctrl+K', 'Ctrl+Enter']);
 /** Document undo/redo: only from fields without an undo of their own (a select). */
 export const UNDO_SHORTCUTS = Object.freeze(['Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+Y']);
 

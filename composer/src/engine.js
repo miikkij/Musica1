@@ -1924,24 +1924,50 @@ async function onDrop(e) {
   const pos = getCanvasPos(e);
   const startTime = snap(Math.max(0, xToTime(pos.x)), e.altKey);
   const { track, index } = trackAtY(pos.y);
+  if (track || index >= tracks().length) await placeLibraryClip(clipData, track, startTime);
+}
+
+/**
+ * Put a sidebar clip (drag payload) on `track` at `startTime`, or on a new track when
+ * `track` is null. One undo step; reports the result in a toast.
+ */
+async function placeLibraryClip(clipData, track, startTime) {
   const meta = {};
   if (clipData.meta && typeof clipData.meta === 'object') Object.assign(meta, clipData.meta); // e.g. midi, prompt, seed
   if (clipData.bpm != null) meta.bpm = clipData.bpm;
   if (clipData.key) meta.key = clipData.key;
-
   try {
     if (track) {
-      await addClipFromLibrary({ trackId: track.id, filename: clipData.filename, startTime, meta });
+      const placed = await addClipFromLibrary({ trackId: track.id, filename: clipData.filename, startTime, meta });
       toast(`Added to ${track.name}`, 'success', 2000);
-    } else if (index >= tracks().length) {
-      const name = displayName(clipData.filename, clipData.meta || {}).slice(0, 20);
-      const { track: newTrack } = await addClipFromLibrary({ newTrackName: name, filename: clipData.filename, startTime, meta });
-      toast(`New track: ${newTrack.name}`, 'success', 2000);
+      return placed;
     }
+    const name = displayName(clipData.filename, clipData.meta || {}).slice(0, 20);
+    const placed = await addClipFromLibrary({ newTrackName: name, filename: clipData.filename, startTime, meta });
+    toast(`New track: ${placed.track.name}`, 'success', 2000);
+    return placed;
   } catch (err) {
     if (err.stale) toast(`Not added: ${err.message}`, 'warning', 4000);
     else toast(`Failed to load ${clipData.filename}: ${err.message}`, 'error');
+    return null;
   }
+}
+
+/**
+ * Insert a sidebar clip without dragging (double-click, Shift+Enter): at the snapped
+ * playhead, on the track selected last (its header or one of its clips), else on a new track.
+ * The new clip becomes the selection.
+ */
+export async function insertClipAtPlayhead(clipData) {
+  if (!clipData?.filename) return null;
+  const track = selectedTrack && doc.tracks.includes(selectedTrack) ? selectedTrack : null;
+  const placed = await placeLibraryClip(clipData, track, snap(Math.max(0, player.getPlayhead())));
+  if (placed) {
+    selectOnly(placed.clip);
+    selectedTrack = placed.track;
+    requestDraw();
+  }
+  return placed;
 }
 
 // ── Init ─────────────────────────────────────────────────────────────────────

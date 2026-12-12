@@ -46,6 +46,19 @@ export function refreshRegionMenu() {
   refreshGenerators();
 }
 
+/** Commands for the action registry: the AI menu actions, run on the selected clip. */
+export function regionActionCommands(getClip) {
+  const needsClip = () => !!getClip() || 'Select a clip first';
+  const run = (action) => () => runRegionAction(action, { clip: getClip() });
+  return [
+    { id: 'ai-repaint', label: 'AI: Regenerate the region of the selected clip', group: 'AI', enabled: needsClip, keywords: 'repaint redo', run: run('ai-repaint') },
+    { id: 'ai-extend', label: 'AI: Extend the selected clip', group: 'AI', enabled: needsClip, keywords: 'continue outpaint', run: run('ai-extend') },
+    { id: 'ai-add-part', label: 'AI: Add a part (over the region)', group: 'AI', keywords: 'lego layer instrument', run: run('ai-add-part') },
+    { id: 'ai-extract', label: 'AI: Extract an instrument from the selected clip', group: 'AI', enabled: needsClip, keywords: 'stem isolate', run: run('ai-extract') },
+    { id: 'ai-song', label: 'AI: Full song draft...', group: 'AI', keywords: 'ace step lyrics vocals', run: () => runRegionAction('ai-song') },
+  ];
+}
+
 export function isRegionAction(action) {
   return action in ACTIONS;
 }

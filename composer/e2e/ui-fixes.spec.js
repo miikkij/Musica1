@@ -1,4 +1,4 @@
-import { test, expect, mockApi } from './fixtures.js';
+import { test, expect, mockApi, getState, getHistory } from './fixtures.js';
 
 const RC = {
   id: 'rc_gradio', name: 'Stable Audio (RC Gradio)', capabilities: ['loop'], available: true, reason: '',
@@ -50,4 +50,42 @@ test('a double click on Generate starts one job', async ({ page, pageErrors }) =
   await page.waitForTimeout(500);
   expect(posts).toHaveLength(1);
   await expect(page.locator('#btn-generate')).toBeEnabled(); // usable again once the job started
+});
+
+test('Shift+Enter or a double-click inserts a library clip at the playhead, without dragging', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.goto('/');
+  const pad = page.locator('#clip-list li[data-filename="pad.wav"]');
+  const beat = page.locator('#clip-list li[data-filename="Loops/beat.wav"]');
+  await expect(pad).toBeVisible();
+
+  // Nothing selected: a new track at the playhead (0).
+  await pad.focus();
+  await page.keyboard.press('Shift+Enter');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  let state = await getState(page);
+  expect(state.tracks[0].clips).toHaveLength(1);
+  expect(state.tracks[0].clips[0]).toMatchObject({ filename: 'pad.wav', startTime: 0 });
+  expect(await page.locator('.preview-btn.playing, .clip-row.previewing').count()).toBe(0); // no preview started
+
+  // The inserted clip's track is now the selected one: the next insert lands there, at the playhead.
+  await beat.dblclick({ position: { x: 60, y: 10 } });
+  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(2);
+  state = await getState(page);
+  expect(state.tracks).toHaveLength(1);
+  expect(state.tracks[0].clips.map((c) => c.filename).sort()).toEqual(['Loops/beat.wav', 'pad.wav']);
+  expect((await getHistory(page)).undoLabel).toBe('Add clip');
+});
+
+test('the palette lists the tempo/key tools and AI actions; Ctrl+Enter generates from the prompt', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.goto('/');
+  await page.keyboard.press('Control+k');
+  const palette = page.locator('.palette');
+  for (const id of ['analyze', 'match-tempo', 'match-tempo-all', 'transpose', 'stems', 'ai-song', 'ai-extend']) {
+    await expect(palette.locator(`.palette-item[data-action="${id}"]`)).toHaveCount(1);
+  }
+  await expect(palette.locator('.palette-item[data-action="generate"] .palette-kbd')).toHaveText('Ctrl+Enter');
+  await expect(palette.locator('.palette-item[data-action="match-tempo-all"]')).toHaveClass(/disabled/); // no clips yet
+  await page.keyboard.press('Escape');
 });

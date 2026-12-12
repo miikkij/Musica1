@@ -16,8 +16,8 @@ describe('shortcuts while typing', () => {
   });
 
   it('lets only the whitelist through in text fields; undo/redo also from a select', () => {
-    expect(TYPING_SHORTCUTS).toEqual(['Ctrl+S', 'Ctrl+K']);
-    for (const k of ['Ctrl+S', 'Ctrl+K']) {
+    expect(TYPING_SHORTCUTS).toEqual(['Ctrl+S', 'Ctrl+K', 'Ctrl+Enter']);
+    for (const k of ['Ctrl+S', 'Ctrl+K', 'Ctrl+Enter']) {
       expect(shortcutAllowedIn('text', k)).toBe(true);
       expect(shortcutAllowedIn('select', k)).toBe(true);
     }
