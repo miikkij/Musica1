@@ -77,3 +77,22 @@ def test_delete_refuses_what_it_should_not_touch(client, tmp_generations):
     body = client.delete("/api/clips/Loops/a.wav").json()
     assert client.delete(f"/api/clips/.trash/{body['trash']}").status_code == 422
     assert client.post("/api/clips/restore", json={"trash": "../../x"}).status_code in (400, 404, 422)
+
+
+def test_delete_guards_on_the_resolved_path(client, tmp_generations):
+    make(tmp_generations, "Keybed_Source/C4.wav")
+    assert client.delete("/api/clips/Keybed_Source/C4.wav").status_code == 422
+    make(tmp_generations, "Loops/a.wav")
+    body = client.delete("/api/clips/Loops/a.wav").json()
+    upper = ".TRASH/" + body["trash"]
+    assert client.delete(f"/api/clips/{upper}").status_code in (404, 422)  # never trash inside the trash
+    assert (tmp_generations / ".trash" / body["trash"]).is_file()
+
+
+def test_restore_only_takes_trashed_wavs(client, tmp_generations):
+    make(tmp_generations, "Loops/m.wav", midi=True)
+    body = client.delete("/api/clips/Loops/m.wav").json()
+    midi_entry = body["trash"].replace("m.wav", "m_basic_pitch.mid")
+    assert client.post("/api/clips/restore", json={"trash": midi_entry}).status_code == 422
+    assert client.post("/api/clips/restore", json={"trash": body["trash"]}).status_code == 200
+    assert (tmp_generations / "Loops/m_basic_pitch.mid").is_file()

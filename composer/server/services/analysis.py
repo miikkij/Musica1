@@ -255,6 +255,9 @@ def analyze(path: Path, *, use_cache: bool = True, tracker: BeatTracker | None =
         filecache.write_json(CACHE_KIND, key, result)
     except OSError:
         log.warning("could not cache analysis for %s", path)
+    # A forced re-analysis rewrites the cache under the same key: the clip list's memo of
+    # the old result must go, or GET /api/clips keeps serving it until a restart.
+    _meta_memo.clear()
     report(1.0, "Done")
     return result
 

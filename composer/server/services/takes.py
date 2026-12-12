@@ -17,6 +17,7 @@ from pathlib import Path
 
 import composer.server.config as _config
 from composer.server.services import filecache
+from composer.server.services.library import EXCLUDED_DIRS
 from composer.server.services.paths import rel_posix, safe_join
 
 TRASH_DIR = ".trash"
@@ -70,9 +71,14 @@ def mark_favorites(clips: list[dict]) -> list[dict]:
 
 def resolve_take(gen_dir: Path, filename: str) -> Path:
     path = safe_join(gen_dir, filename)  # 400 on traversal, absolute paths, drive letters...
-    rel = Path(filename.replace("\\", "/"))
-    if rel.parts and rel.parts[0] == TRASH_DIR:
+    try:
+        parts = Path(path.relative_to(Path(gen_dir).resolve())).parts
+    except ValueError:
+        parts = Path(filename.replace("\\", "/")).parts
+    if parts and parts[0].lower() == TRASH_DIR:   # case-insensitive: Windows paths
         raise TakeError("That file is already in the trash")
+    if any(p in EXCLUDED_DIRS for p in parts[:-1]):
+        raise TakeError("Instrument sample folders (Keybed_Source, Sampler_Exports...) can't be deleted here")
     if path.suffix.lower() != ".wav":
         raise TakeError("Only audio clips (.wav) can be deleted here")
     if not path.is_file():
@@ -139,6 +145,8 @@ def restore_clip(gen_dir: Path, trash: str) -> dict:
         raise TakeError("Not a trash entry")
     trash_root = safe_join(gen_dir / TRASH_DIR, stamp)
     src = safe_join(trash_root, rel)
+    if src.suffix.lower() != ".wav":
+        raise TakeError("Only trashed audio clips (.wav) can be restored; their MIDI comes along")
     if not src.is_file():
         raise TakeError("Not in the trash (any more)", status=404)
     target = safe_join(gen_dir, rel)

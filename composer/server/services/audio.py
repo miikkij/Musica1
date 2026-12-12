@@ -482,7 +482,7 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
         raise RenderTooLongError(content_end / sr)
 
     w0 = 0 if start is None else max(0, int(round(start * sr)))
-    w1 = content_end if end is None else max(w0, int(round(end * sr)))
+    w1 = max(w0, content_end) if end is None else max(w0, int(round(end * sr)))  # start past the end: empty
     if start is None and end is None and content_end == 0:
         return MixResult(np.zeros((sr, 2), dtype=np.float32), sr, float("-inf"), False, False)
 

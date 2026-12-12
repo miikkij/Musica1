@@ -221,3 +221,15 @@ def test_beat_this_on_click_track(tmp_generations):
     assert result["engines"]["beats"] == "beat_this"
     assert result["bpm"] == 128.0
     assert len(result["downbeats"]) >= 3
+
+
+def test_a_forced_reanalysis_reaches_the_clip_list(client, clip, tmp_generations, monkeypatch):
+    monkeypatch.setattr(analysis, "enqueue", lambda gen_dir, name: False)
+    client.post("/api/analyze", json={"filename": clip})
+    assert {c["filename"]: c for c in client.get("/api/clips").json()}[clip]["meta"]["bpm"] == 120.0
+    # The forced run stores a different result (as when a better engine became available).
+    real_write = analysis.filecache.write_json
+    monkeypatch.setattr(analysis.filecache, "write_json",
+                        lambda kind, key, result: real_write(kind, key, {**result, "bpm": 99.0}))
+    client.post("/api/analyze", json={"filename": clip, "force": True})
+    assert {c["filename"]: c for c in client.get("/api/clips").json()}[clip]["meta"]["bpm"] == 99.0

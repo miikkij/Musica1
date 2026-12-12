@@ -403,3 +403,9 @@ def test_chunked_true_peak_matches_one_pass():
     up = resample_poly(x, loudness.OVERSAMPLE, 1, axis=0)
     env = np.abs(up).max(axis=1)[: len(x) * loudness.OVERSAMPLE].reshape(len(x), -1).max(axis=1)
     np.testing.assert_allclose(loudness._oversampled_peaks(x), np.maximum(env, np.abs(x).max(axis=1)), atol=1e-6)
+
+
+def test_start_past_the_end_without_end_is_a_422_not_a_500(client, tmp_generations):
+    write_wav(tmp_generations / "d.wav", dc(1.0))
+    resp = client.post("/api/export?start=5", json={"tracks": [track([{"filename": "d.wav", "startTime": 0}])]})
+    assert resp.status_code == 422
