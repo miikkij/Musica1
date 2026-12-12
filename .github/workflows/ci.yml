@@ -50,6 +50,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        # The locked soundfile release loads the system libsndfile on Linux (wheels bundle it elsewhere).
+        run: sudo apt-get update && sudo apt-get install -y libsndfile1
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
