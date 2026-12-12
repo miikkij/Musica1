@@ -3,7 +3,7 @@ import './chrome.css';
 import { refreshClipLibrary, initGeneratePanel, cycleClipSort, getGenOpts } from './sidebar.js';
 import { initToolbar, setMode as setToolbarMode, setHistoryState, setSnapSelect } from './toolbar.js';
 import {
-  saveProjectUI, loadProjectUI, exportMixUI, buildProject, applyProject, resetProject,
+  saveProjectUI, loadProjectUI, deleteProjectUI, exportMixUI, buildProject, applyProject, resetProject,
   syncTransportInputs, isApplyingProject, getProjectName, setProjectName,
 } from './project.js';
 import {
@@ -272,7 +272,7 @@ initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectSt
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
 async function newProject() {
-  if (!(await confirmDiscard('Start a new, empty project anyway?', 'Discard and start new'))) return;
+  if (!(await confirmDiscard('Start a new, empty project anyway?', 'Discard and start new', { onSave: () => saveProject() }))) return;
   resetProject(projectState);
   autosave.clearStoredProject();
   // A fresh document is safe to autosave, even if the startup restore had failed.
@@ -282,11 +282,13 @@ async function newProject() {
 }
 
 async function saveProject({ saveAs = false } = {}) {
-  if (await saveProjectUI(projectState, { saveAs })) markClean({ saved: true });
+  const saved = await saveProjectUI(projectState, { saveAs });
+  if (saved) markClean({ saved: true });
+  return saved;
 }
 
 async function loadProject() {
-  if (!(await confirmDiscard('Load another project anyway?', 'Discard and load'))) return;
+  if (!(await confirmDiscard('Load another project anyway?', 'Discard and load', { onSave: () => saveProject() }))) return;
   // A project loaded successfully replaces the one a failed restore protected.
   if (await loadProjectUI(projectState)) {
     autosave.setReady(true);
@@ -669,6 +671,7 @@ registerActions([
   { id: 'save', label: 'Save project', group: 'Project', keys: ['Ctrl+S'], run: () => saveProject() },
   { id: 'save-as', label: 'Save project as...', group: 'Project', run: () => saveProject({ saveAs: true }) },
   { id: 'load', label: 'Load project...', group: 'Project', keywords: 'open', run: loadProject },
+  { id: 'delete-project', label: 'Delete a saved project...', group: 'Project', keywords: 'remove', run: () => deleteProjectUI() },
   { id: 'new', label: 'New project', group: 'Project', run: newProject },
   { id: 'rename-project', label: 'Rename project...', group: 'Project', run: () => document.getElementById('project-name')?.click() },
   { id: 'export', label: 'Export mix...', group: 'Project', keywords: 'render bounce wav mp3 lufs stems', run: () => exportMixUI(projectState) },

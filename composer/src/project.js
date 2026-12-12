@@ -1,4 +1,4 @@
-import { saveProject, loadProject, listProjects } from './api.js';
+import { saveProject, loadProject, listProjects, listProjectDetails, deleteSavedProject } from './api.js';
 import { openExportDialog } from './features/export-dialog.js';
 import { contentEnd } from './model/loop.js';
 import { barDuration } from './model/timebase.js';
@@ -175,21 +175,56 @@ async function confirmOverwrite(name) {
  * List projects, let user choose one, load it.
  * @returns {Promise<boolean>} true when a project was loaded
  */
-export async function loadProjectUI(projectState) {
-  let projects;
+/** "name · 12 Dec 2026 18:40" labels (newest first) and the map back to names. */
+async function pickProject(title) {
+  let rows;
   try {
-    projects = await listProjects();
+    rows = await listProjectDetails();
   } catch (err) {
     toast(`Failed to list projects: ${err.message}`, 'error');
-    return false;
+    return null;
   }
-
-  if (!projects || projects.length === 0) {
+  if (!rows || rows.length === 0) {
     toast('No saved projects found.', 'warning');
+    return null;
+  }
+  const byLabel = new Map();
+  const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  for (const r of rows) {
+    const name = typeof r === 'string' ? r : r.name;
+    const when = typeof r === 'object' && r.modified ? fmt.format(new Date(r.modified * 1000)) : '';
+    byLabel.set(when ? `${name} · ${when}` : name, name);
+  }
+  const choice = await dialogSelect(title, [...byLabel.keys()]);
+  return choice ? byLabel.get(choice) : null;
+}
+
+/** Pick a saved project and delete its file (asks first; the audio stays in the library). */
+export async function deleteProjectUI() {
+  const name = await pickProject('Delete which project?');
+  if (!name) return false;
+  const sure = await new Promise((resolve) => {
+    let answered = false;
+    const body = document.createElement('p');
+    body.textContent = `Delete the saved project "${name}"? This can't be undone. Its audio clips stay in the library.`;
+    showDialog('Delete project?', body.outerHTML, [
+      { label: 'Cancel', action: () => { answered = true; resolve(false); } },
+      { label: 'Delete', primary: true, action: () => { answered = true; resolve(true); } },
+    ], { onClose: () => { if (!answered) resolve(false); } });
+  });
+  if (!sure) return false;
+  try {
+    await deleteSavedProject(name);
+  } catch (err) {
+    toast(`Could not delete "${name}": ${err.message}`, 'error');
     return false;
   }
+  toast(`Deleted the saved project "${name}"`, 'success');
+  return true;
+}
 
-  const selected = await dialogSelect('Load project:', projects);
+export async function loadProjectUI(projectState) {
+  const selected = await pickProject('Load project:');
   if (!selected) return false;
 
   let loaded;

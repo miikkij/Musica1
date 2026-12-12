@@ -120,3 +120,33 @@ test('audio files dropped from the computer are imported and placed where they l
   expect(clip.filename).toBe('Imported/hum.wav');
   expect(clip.startTime).toBe(2);
 });
+
+test('unsaved changes: "Save first" saves, then goes on; projects can be deleted', async ({ page, pageErrors }) => {
+  const api = await mockApi(page, { projects: { Old: { version: 2, name: 'Old', tracks: [] } } });
+  const deleted = [];
+  await page.route('**/api/project/Old', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deleted.push('Old');
+    delete api.projects.Old;
+    return route.fulfill({ json: { status: 'deleted', name: 'Old' } });
+  });
+  await page.goto('/');
+  const pad = page.locator('#clip-list li[data-filename="pad.wav"]');
+  await pad.focus();
+  await page.keyboard.press('Shift+Enter');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+
+  await page.click('#btn-new');
+  await page.click('.dialog-box button:has-text("Save first")');
+  await page.fill('.dialog-input', 'kept');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => api.puts.map((p) => p.name)).toEqual(['kept']);
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(0); // then New went on
+
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('delete a saved');
+  await page.keyboard.press('Enter');
+  await page.click('.dialog-list-item:has-text("Old")');
+  await page.click('.dialog-box .dialog-ok:has-text("Delete")');
+  await expect.poll(() => deleted).toEqual(['Old']);
+});

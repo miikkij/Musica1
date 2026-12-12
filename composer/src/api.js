@@ -116,6 +116,16 @@ export async function listProjects() {
   return handleResponse(res);
 }
 
+/** GET /api/project?details=true — [{name, modified (s since epoch), size}], newest first */
+export async function listProjectDetails() {
+  return handleResponse(await request(`/project?details=true`));
+}
+
+/** DELETE /api/project/{name} */
+export async function deleteSavedProject(name) {
+  return handleResponse(await request(`/project/${encodeURIComponent(name)}`, { method: 'DELETE' }));
+}
+
 /**
  * POST /api/export — mix down all tracks to an audio blob
  * @param {Object} project — full project state

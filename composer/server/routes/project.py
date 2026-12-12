@@ -18,11 +18,33 @@ def _project_path(name: str):
 
 
 @router.get("")
-def list_projects():
+def list_projects(details: bool = False):
+    """Saved project names (sorted). With ``?details=true``: [{name, modified, size}], newest first."""
     projects_dir = _config.PROJECTS_DIR
     if not projects_dir.exists():
         return []
-    return [f.stem for f in sorted(projects_dir.glob("*.json"))]
+    files = [f for f in projects_dir.glob("*.json") if f.is_file()]
+    if not details:
+        return [f.stem for f in sorted(files)]
+    rows = []
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        rows.append({"name": f.stem, "modified": st.st_mtime, "size": st.st_size})
+    rows.sort(key=lambda r: r["modified"], reverse=True)
+    return rows
+
+
+@router.delete("/{name}")
+def delete_project(name: str):
+    """Delete a saved project file (the audio it uses stays in the library)."""
+    filepath = _project_path(name)
+    if not filepath.is_file():
+        raise HTTPException(status_code=404, detail="Project not found")
+    filepath.unlink()
+    return {"status": "deleted", "name": name}
 
 
 @router.get("/{name}")

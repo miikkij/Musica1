@@ -6,6 +6,29 @@ Changes in this fork, on top of the upstream releases listed further down.
 
 ## [Unreleased]
 
+### Project review and improvement plan (December 2026)
+The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
+#### Added
+- Import your own audio: drop WAV/FLAC/OGG/AIFF/MP3 files on the timeline or use "Import audio files..." (stored as `Imported/<name>.wav`).
+- Insert a library or Generate result clip at the playhead with a double-click or Shift+Enter (no drag needed).
+- Analyze, Match Project Tempo and Transpose work on the whole selection in one undo step; "Match all clips to the project tempo".
+- Export: "One file per track (stems)".
+- Command palette entries for the Tempo & Key tools, stems and the AI actions; Ctrl+Enter generates.
+- Project list with dates (newest first), "Delete a saved project...", and "Save first" in the unsaved-changes dialog.
+- CI (GitHub Actions: lint, Vitest, build, Playwright, ruff, pytest on Ubuntu and Windows, nightly), `npm run gate`, ruff and eslint, `.gitattributes` / `.editorconfig`.
+#### Fixed
+- A project load superseded by New or another load no longer overwrites the newer document; library drops, tempo/transpose and stems refuse to write into a project that changed meanwhile.
+- Drags end when the mouse button is no longer held or the window loses focus; commits, undo and async results end a drag first instead of capturing its half-dragged state.
+- Delete removed the wrong automation point after another point was deleted.
+- Full Song Draft no longer loses typed lyrics when the style prompt is empty; Generate can't be double-submitted; Match tempo/Transpose no longer show job errors twice; Save As asks before replacing another project; every API call has a timeout.
+- Backend: the Gradio lock is no longer held during network calls; generator registry first-call race; derived audio is written atomically; stem folders of different clips can no longer collide; the library watcher survives a failed scan; malformed or NaN generator sources are 422s; config.json errors are readable.
+- Export: renders only the requested range, mixes track by track into one buffer, refuses renders over 1 hour (422), automation is sample-accurate past 6:20, true peak is measured in blocks.
+#### Changed
+- Playback reschedules at most every 120 ms during a drag (was every mouse move); the mixer only updates changed values; off-screen clips aren't drawn; track layout is O(1) per lookup; autosave and the minimap are idle when nothing changes.
+- `.ckpt` models load with `torch.load(weights_only=True)` unless `MUSICA1_TRUST_CKPT=1`.
+#### Removed
+- The unused `/api/bpm` and `/api/loop` routes; CORS for `localhost:3000`.
+
 ### Dependencies and docs
 #### Changed
 - Security upgrades: pip-audit on the lock went from 24 vulnerable packages to 4 (fastapi 0.143 / starlette 1.7, gradio 6.30, transformers 5.18, scipy 1.11, sentencepiece 0.2, aiohttp, pillow, tornado, urllib3, …). Verified with a live Foundation-1.2 generation through the Composer.

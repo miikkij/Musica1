@@ -70,17 +70,30 @@ export function restoreSaveState({ hasContent }) {
  * Ask before throwing away unsaved changes. Resolves true when there is nothing to lose
  * or the user confirmed `confirmLabel`.
  */
-export function confirmDiscard(what, confirmLabel) {
+/**
+ * Ask before throwing away unsaved changes. Resolves true to go on. With `onSave`
+ * (async () => boolean) the dialog also offers "Save first": it goes on only if the save worked.
+ */
+export function confirmDiscard(what, confirmLabel, { onSave = null } = {}) {
   if (!isDirty()) return Promise.resolve(true);
   return new Promise((resolve) => {
     let answered = false;
     const answer = (v) => () => { answered = true; resolve(v); };
     const body = document.createElement('p');
     body.textContent = `"${getName() || 'Untitled'}" has changes since the last save. ${what}`;
-    showDialog('Unsaved changes', body.outerHTML, [
-      { label: 'Cancel', action: answer(false) },
-      { label: confirmLabel, primary: true, action: answer(true) },
-    ], { onClose: () => { if (!answered) resolve(false); } });
+    const buttons = [{ label: 'Cancel', action: answer(false) }];
+    if (onSave) {
+      buttons.push({
+        label: 'Save first',
+        action: () => {
+          answered = true;
+          // After this dialog closes (the save may open its own name dialog).
+          setTimeout(() => Promise.resolve(onSave()).then((ok) => resolve(!!ok), () => resolve(false)), 0);
+        },
+      });
+    }
+    buttons.push({ label: confirmLabel, primary: true, action: answer(true) });
+    showDialog('Unsaved changes', body.outerHTML, buttons, { onClose: () => { if (!answered) resolve(false); } });
   });
 }
 
