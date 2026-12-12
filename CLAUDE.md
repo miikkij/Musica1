@@ -350,6 +350,14 @@ git pull upstream main   # sync with upstream
 git push origin main     # push to our repo
 ```
 
+## Plan and progress (AIMEAT)
+
+The improvement plan and its status live on the AIMEAT node (aimeat.io), in the **public** organism **Musica1** (`015fdd7b-8aea-48df-98ae-8f1eeeb21bc0`), workspace **Development** (`ws-mxkn2gjra3v`):
+- `docs` → "Project analysis 2026-12-12": the full review (findings with file:line, reasoning, order of work).
+- `plan` records: the work list, one record per item (`id` like `p3-load-race`, `phase` 1-8, `area`, `status` todo/doing/done/deferred/wontfix, `problem`, `fix`, `evidence`, `commits`).
+
+Before starting improvement work, read the plan there (AIMEAT MCP: `aimeat_workspace_read` / `aimeat_organism_search`). When you finish an item, set its record to `done` with the commit hashes and publish it. The organism is public, so write nothing private there (no secrets, no personal data).
+
 ## Current State (October 2026)
 
 ### Completed
