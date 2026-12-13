@@ -17,6 +17,7 @@ from composer.server.routes.events import router as events_router  # noqa: E402
 from composer.server.routes.jobs import router as jobs_router  # noqa: E402
 from composer.server.routes.analyze import router as analyze_router  # noqa: E402
 from composer.server.routes.stems import router as stems_router  # noqa: E402
+from composer.server.routes.cleanup import router as cleanup_router  # noqa: E402
 app.include_router(peaks_router)  # before clips: /api/clips/{path:path} would match .../peaks
 app.include_router(clips_router)
 app.include_router(project_router)
@@ -27,6 +28,7 @@ app.include_router(events_router)
 app.include_router(jobs_router)
 app.include_router(analyze_router)
 app.include_router(stems_router)
+app.include_router(cleanup_router)
 
 # Analyse clips announced via events (clip_added / clips_changed) in the background.
 from composer.server.services.analysis import install_listener as _install_analysis_listener  # noqa: E402
@@ -69,4 +71,7 @@ if dist_dir.exists():
 
 if __name__ == "__main__":
     import uvicorn
+
+    from composer.server.services import cleanup
+    cleanup.startup()   # background: cache sweep (+ old trash entries when trash_keep_days is set)
     uvicorn.run("composer.server.app:app", host="127.0.0.1", port=8000)

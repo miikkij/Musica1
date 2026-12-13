@@ -275,6 +275,7 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 | `projects_directory` | `projects` | Saved Composer projects |
 | `hffs` | preset list | Models offered by the Gradio downloader |
 | `gradio_url` / `gradio_auth` | `http://127.0.0.1:7860` / none | How the Composer reaches the Gradio app; auth as `["user", "pass"]` |
+| `trash_keep_days` | `0` | Remove trash entries older than this many days at startup (0: keep them until "Empty the trash..." in the command palette) |
 | `ace_music_url` | `http://127.0.0.1:23765` (then 23766–23784) | ACE Music V1 Flash service |
 | `gradio_autostart` | `true` | `false`: `start.bat` starts the Composer without the Gradio app (also `start.bat --no-gradio`) |
 | `ace_music_cmd` / `ace_music_models` / `ace_music_out` | `../ACE-Music/bin/acemusic.exe`, then PATH, then `%USERPROFILE%\.local\bin` / acemusic's own / acemusic's own | Starting ACE Music from the Composer or `start_ace_music.bat` |

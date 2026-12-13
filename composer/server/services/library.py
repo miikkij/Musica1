@@ -24,7 +24,9 @@ POLL_SECONDS = 2.0
 
 log = logging.getLogger(__name__)
 
-_meta_cache: dict[tuple[str, int, int], dict] = {}
+# One entry per clip path: (mtime_ns, size, info). Keyed by path alone, so a file that
+# changes replaces its entry instead of adding one (the dict used to grow forever).
+_meta_cache: dict[str, tuple[int, int, dict]] = {}
 
 
 def iter_audio_files(gen_dir: Path):
@@ -54,15 +56,16 @@ def clip_info(gen_dir: Path, path: Path) -> dict | None:
     except OSError:
         return None
     rel = path.relative_to(gen_dir).as_posix()
-    key = (rel, stat.st_mtime_ns, stat.st_size)
-    cached = _meta_cache.get(key)
-    if cached is None:
+    entry = _meta_cache.get(rel)
+    if entry is not None and entry[:2] == (stat.st_mtime_ns, stat.st_size):
+        cached = entry[2]
+    else:
         try:
             info = sf.info(str(path))
         except Exception:
             return None
         cached = {"duration": round(info.frames / info.samplerate, 3), "sampleRate": info.samplerate}
-        _meta_cache[key] = cached
+        _meta_cache[rel] = (stat.st_mtime_ns, stat.st_size, cached)
     folder = Path(rel).parent.as_posix()
     midi = find_midi(path)
     return {

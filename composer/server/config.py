@@ -100,6 +100,13 @@ PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 # Analysis/peaks caches (gitignored). Models for stem separation live under models/.
 CACHE_DIR = _resolve_dir(os.environ.get("MUSICA1_CACHE_DIR") or config.get("cache_directory", ".musica1_cache"))
 SEPARATOR_MODELS_DIR = _resolve_dir(config.get("separator_models_directory", "models/separator"))
+# Trash entries older than this many days are removed at startup; 0 (the default) keeps
+# the trash until it is emptied from the command palette.
+try:
+    TRASH_KEEP_DAYS = max(0.0, float(os.environ.get("MUSICA1_TRASH_KEEP_DAYS") or config.get("trash_keep_days") or 0))
+except (TypeError, ValueError):
+    log.warning("trash_keep_days must be a number of days; keeping the trash")
+    TRASH_KEEP_DAYS = 0.0
 # auto | cuda | cpu: where Demucs stem separation runs. Beat tracking (beat_this) always
 # runs on the CPU so it never competes with the generator for the GPU.
 AUDIO_ML_DEVICE = _choice(str(os.environ.get("MUSICA1_AUDIO_ML_DEVICE") or config.get("audio_ml_device") or "auto").lower(),

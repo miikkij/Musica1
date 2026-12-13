@@ -445,7 +445,9 @@ def get_generated(filename: str, generated: dict | None = None) -> dict | None:
             "key": entry["key"] if good_key else None, "scale": entry.get("scale") if good_key else None}
 
 
-_meta_memo: dict[tuple, dict | None] = {}
+# Clip-list meta per clip path: (modified, size, meta); keyed by path alone so it stays as
+# small as the library.
+_meta_memo: dict[str, tuple] = {}
 
 
 def with_meta(clips: list[dict], gen_dir: Path) -> list[dict]:
@@ -455,14 +457,15 @@ def with_meta(clips: list[dict], gen_dir: Path) -> list[dict]:
     overrides = load_overrides()
     generated = load_generated()
     for clip in clips:
-        memo_key = (clip["filename"], clip.get("modified"), clip.get("file_size"))
-        if memo_key in _meta_memo and _meta_memo[memo_key] is not None:
-            clip["meta"] = _meta_memo[memo_key]
+        stamp = (clip.get("modified"), clip.get("file_size"))
+        memo = _meta_memo.get(clip["filename"])
+        if memo is not None and memo[:2] == stamp:
+            clip["meta"] = memo[2]
             continue
         hit = cached(gen_dir / clip["filename"])
         meta = clip_meta(apply_override(hit, clip["filename"], overrides, generated))
         if hit is not None:
-            _meta_memo[memo_key] = meta
+            _meta_memo[clip["filename"]] = (*stamp, meta)
             clip["meta"] = meta
         else:
             clip["meta"] = meta or {}   # a manual key shows before the analysis finished

@@ -25,6 +25,7 @@ import {
   initRegionAI, refreshRegionMenu, refreshRegionClipMenu, isRegionAction, runRegionAction, regionActionCommands,
 } from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
+import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
 import { initMeters, meterState } from './features/meters.js';
@@ -691,6 +692,7 @@ registerActions([
   // Tempo & key, stems and the AI menu actions (palette entries for the clip-menu items)
   ...audioToolCommands(),
   ...regionActionCommands(() => getSelectedClip()),
+  ...cleanupCommands(),
 ]);
 
 // Menu items that mirror an action show its shortcut (Split Here ~ S, Delete ~ Del, ...).

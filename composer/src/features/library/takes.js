@@ -30,7 +30,8 @@ export function hasKeyboardFocus(row) {
 }
 
 /** Resolves true when the user confirms. `lines` are plain text (never HTML). */
-function confirmDialog(title, lines, okLabel) {
+/** A yes/no dialog of plain-text lines (escaped). Resolves true for OK. */
+export function confirmDialog(title, lines, okLabel) {
   return new Promise((resolve) => {
     let answered = false;
     const box = document.createElement('div');

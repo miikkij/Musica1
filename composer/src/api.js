@@ -304,3 +304,24 @@ export async function fetchJob(id) {
 export async function cancelJob(id) {
   return handleResponse(await request(`/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }));
 }
+
+// ── Cleanup (routes/cleanup.py) ─────────────────────────────────────────────
+
+const postJson = (path, body) => request(path, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+/** POST /api/cleanup/report {keep}: {trash: {entries, files, bytes}, derived: {count, bytes, files}} */
+export async function cleanupReport(keep) {
+  return handleResponse(await postJson('/cleanup/report', { keep }));
+}
+
+/** POST /api/cleanup/trash/empty: {removed, bytes, failed} */
+export async function emptyTrash() {
+  return handleResponse(await postJson('/cleanup/trash/empty', {}));
+}
+
+/** POST /api/cleanup/derived {keep}: {moved, bytes, skipped} */
+export async function trashUnusedDerived(keep) {
+  return handleResponse(await postJson('/cleanup/derived', { keep }));
+}
