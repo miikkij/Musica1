@@ -66,6 +66,59 @@ export function mixSource(doc, start, end) {
   };
 }
 
+// ── Bounce sources (POST /api/bounce) ────────────────────────────────────────
+
+/**
+ * One track as heard (its volume, pan, automation, clip mutes; no master, no solo of
+ * others) from its first clip's start to its last clip's end, or null without clips.
+ */
+export function trackSource(track) {
+  const clips = (track.clips || []).filter((c) => !c.missing && !c.mute);
+  if (!clips.length) return null;
+  const start = Math.min(...clips.map((c) => c.startTime));
+  const end = Math.max(...clips.map(clipEnd));
+  return {
+    project: {
+      masterVolume: 1,
+      tracks: [{
+        volume: track.volume ?? 1, pan: track.pan || 0, mute: false, solo: false,
+        automation: (track.automation || []).map((p) => ({ time: p.time, value: p.value })),
+        clips: clips.map((c) => clipSpec(c)),
+      }],
+    },
+    start,
+    end,
+  };
+}
+
+/**
+ * The selected clips at unity track gain (each keeps its fades and clip gain; clips of
+ * one track stay on one track, so overlaps crossfade as they do now), over their span.
+ */
+export function clipsSource(clips) {
+  const live = clips.filter((c) => !c.missing && !c.mute);
+  if (!live.length) return null;
+  const byTrack = new Map();
+  for (const c of live) {
+    if (!byTrack.has(c.trackId)) byTrack.set(c.trackId, []);
+    byTrack.get(c.trackId).push(clipSpec(c));
+  }
+  return {
+    project: {
+      masterVolume: 1,
+      tracks: [...byTrack.values()].map((list) => ({ volume: 1, pan: 0, mute: false, solo: false, automation: [], clips: list })),
+    },
+    start: Math.min(...live.map((c) => c.startTime)),
+    end: Math.max(...live.map(clipEnd)),
+  };
+}
+
+/** A file-system friendly name for a bounce: "<what> bounce" (letters, digits, spaces). */
+export function bounceName(label) {
+  const base = String(label || '').replace(/[^\w\- ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return `${base || 'Mix'} bounce`;
+}
+
 /** Part of `region` that overlaps the clip, or null (needs at least `minLength` s). */
 export function regionInClip(clip, region, minLength = 0.5) {
   if (!region) return null;

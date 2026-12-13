@@ -466,6 +466,44 @@ export async function placeGeneratedClip({
   return { track, clip };
 }
 
+/**
+ * Place a bounced file (POST /api/bounce) on a new track right below `afterTrackId` (else
+ * at the end), at `startTime`, the whole file, no fades (it sounds exactly like what it
+ * replaces). `muteTrackId` / `muteClipIds` are muted in the same step. One undo entry.
+ * Throws a StaleDocumentError when another project was opened since `expectGeneration`.
+ */
+export async function placeBounced({
+  filename, startTime, trackName, afterTrackId = null, muteTrackId = null, muteClipIds = [],
+  meta = {}, label = 'Bounce', expectGeneration = null,
+}) {
+  const checkStale = () => {
+    if (activeLoad) throw new StaleDocumentError('A project is loading');
+    if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while bouncing');
+  };
+  checkStale();
+  const buffer = await loadAudioBuffer(filename);
+  missingFiles.delete(filename);
+  checkStale();
+  finishGesture();
+  const track = makeTrack(trackName);
+  const after = afterTrackId ? doc.tracks.findIndex(t => t.id === afterTrackId) : -1;
+  if (after >= 0) doc.tracks.splice(after + 1, 0, track);
+  else doc.tracks.push(track);
+  const clip = {
+    id: newId(), trackId: track.id, filename, startTime: Math.max(0, startTime), offset: 0,
+    duration: buffer.duration, loopCount: 1, meta: { ...meta }, extra: {}, buffer, missing: false,
+  };
+  track.clips.push(clip);
+  const mutedTrack = muteTrackId ? findTrack(muteTrackId) : null;
+  if (mutedTrack && mutedTrack !== track) mutedTrack.mute = true;
+  for (const id of muteClipIds) {
+    const c = findClip(id);
+    if (c && c !== clip) c.mute = true;
+  }
+  commit(label);
+  return { track, clip };
+}
+
 export function removeClip(clipId) {
   for (const track of doc.tracks) {
     const idx = track.clips.findIndex(c => c.id === clipId);

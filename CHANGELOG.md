@@ -9,6 +9,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added
+- Bounce Track / Bounce Clips / Bounce Loop Region: render into one new clip (`Bounced/`, 32-bit float, not limited) on a new track, originals muted.
 - Clip gain (dB per clip, in playback and export) and Match Loudness for the selected clips (clip menu ▸ Gain, palette).
 - Import your own audio: drop WAV/FLAC/OGG/AIFF/MP3 files on the timeline or use "Import audio files..." (stored as `Imported/<name>.wav`).
 - Insert a library or Generate result clip at the playhead with a double-click or Shift+Enter (no drag needed).

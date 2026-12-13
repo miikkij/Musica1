@@ -15,6 +15,14 @@ export const API_TIMEOUT_MS = 30_000;
  * fetch(`/api${path}`) with a timeout, so a hung backend can never leave a dialog or a
  * button waiting forever. A timeout rejects with `err.timeout = true`.
  */
+/** POST /api/bounce: render a range of a project spec to Bounced/<name>.wav. */
+export async function bounceAudio({ project, start, end, name }) {
+  return handleResponse(await request('/bounce', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project, start, end, name }), timeoutMs: 10 * 60_000,
+  }));
+}
+
 /** GET /api/health: {status, version, build}. */
 export async function fetchHealth() {
   return handleResponse(await request('/health', { timeoutMs: 5000 }));

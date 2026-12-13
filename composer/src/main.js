@@ -26,6 +26,7 @@ import {
 } from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
 import { initClipGain, clipGainCommands } from './features/clip-gain.js';
+import { initBounce, bounceCommands, bounceTrack } from './features/bounce.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -279,6 +280,7 @@ initJobs();
 initServerPeaks();
 initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
 initClipGain();
+initBounce();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -512,6 +514,9 @@ initContextMenu(async (action) => {
     case 'track-delete':
       if (menuTrack) confirmDeleteTrack(menuTrack);
       break;
+    case 'track-bounce':
+      if (menuTrack) bounceTrack(menuTrack.id);
+      break;
 
     case 'delete':
       if (ids.length) deleteSelection();
@@ -700,6 +705,7 @@ registerActions([
   // Tempo & key, stems and the AI menu actions (palette entries for the clip-menu items)
   ...audioToolCommands(),
   ...clipGainCommands(),
+  ...bounceCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
 ]);

@@ -98,6 +98,7 @@ Then open:
 - **Trim, split, fades**: drag a clip's left edge to trim its start (also on loops), `S` or Split Here to cut it, drag the top corners for equal-power fades. Every clip edge gets a 5 ms de-click ramp; export renders exactly the same fades
 - **Multi-clip editing**: Shift/Ctrl-click or rubber-band (Move mode) to select several clips, then move them as a group, duplicate, delete, or copy/cut/paste them at the playhead
 - **Undo/redo**: every document edit, up to 200 steps
+- **Bounce**: render a track (as heard), the selected clips or the loop region into one new clip under `Bounced/` on a new track, the originals muted (track and clips); one undo step
 - **Clip gain and Match Loudness** (clip menu ▸ Gain): set a clip's level in dB, or bring the selected clips to the loudness of the one you right-clicked (from each file's measured LUFS); AI takes from different generators sit together without riding track faders
 - **Per-clip mute**: muted clips (and their waveforms) are dimmed and skipped in playback and export
 - **Crossfades**: overlap two clips on the same track and they crossfade (equal-power, drawn in blue), in playback and export; a split is seamless
