@@ -9,6 +9,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added
+- Track effects: 3-band EQ and a reverb send per track (track menu), identical in playback and export (Web Audio biquad coefficients; one impulse response file for both).
 - Generate Takes into Loop Region: N variations sized for the region arrive as take lanes, the first one comped in.
 - Take lanes and comping: takes stack under a track (never played); a take comps onto the track over the loop region (double-click or the take menu) with 20 ms crossfades.
 - Reference tracks (track menu) with A/B listening (`R`), level-matched to the mix's measured loudness; never exported or rendered.

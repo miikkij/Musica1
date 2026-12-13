@@ -564,6 +564,15 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     if start is None and end is None and content_end == 0:
         return MixResult(np.zeros((sr, 2), dtype=np.float32), sr, float("-inf"), False, False)
 
+    # Track effects (services/effects.py): a reverb tail or an EQ's settling reaches into the
+    # window from before it, so a window is rendered with that much pre-roll and cropped.
+    from composer.server.services import effects
+    sends = {id(t): effects.sanitize_send(t.get("reverb")) for t, _ in plan}
+    pre = effects.IR_SECONDS if any(sends.values()) else (
+        effects.EQ_PREROLL if any(effects.sanitize_eq(t.get("eq")) for t, _ in plan) else 0.0)
+    w0_out, w0 = w0, max(0, w0 - int(round(pre * sr)))
+    send_bus = np.zeros((w1 - w0, 2), dtype=np.float32) if any(sends.values()) else None
+
     # Pass 2: render each track's clips inside the window, gain and pan it into the mix.
     mix = np.zeros((w1 - w0, 2), dtype=np.float32)
     for track, placed in plan:
@@ -596,6 +605,9 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
             else:
                 buf[a:b, 2] += part[:, 0]
             del part
+        # The EQ comes first in the track's chain (model/effects.js), before automation and volume.
+        buf = effects.apply_eq(buf, track.get("eq"), sr)
+        send = sends.get(id(track), 0.0)
 
         gain = master * _num(track.get("volume"), 1.0)
         points = _automation_points(track)
@@ -613,7 +625,9 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
                 blk *= np.interp(frames, xp, fp).astype(np.float32)[:, None]
             elif gain != 1.0:
                 blk *= np.float32(gain)
-            dest = mix[t_start - w0 + b0:t_start - w0 + b1]
+            out = mix[t_start - w0 + b0:t_start - w0 + b1]
+            # With a reverb send the track is panned into its own block first: the send taps it.
+            dest = np.zeros_like(out) if send else out
             if stereo_active is None:
                 _pan_into(dest, blk, pan)
             else:
@@ -621,7 +635,16 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
                 mono_col = blk[:, 2]
                 _pan_into(dest, blk[:, :2] + np.where(act, mono_col, 0)[:, None], pan)
                 _pan_into(dest, np.where(act, 0, mono_col)[:, None], pan)
+            if send:
+                out += dest
+                send_bus[t_start - w0 + b0:t_start - w0 + b1] += dest * np.float32(send)
         del buf
+
+    if send_bus is not None:
+        mix += effects.apply_reverb(send_bus, sr)
+        del send_bus
+    if w0 != w0_out:
+        mix = mix[w0_out - w0:]
 
     peak = float(max(mix.max(), -mix.min())) if len(mix) else 0.0
     peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")

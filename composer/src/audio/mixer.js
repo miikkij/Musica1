@@ -7,6 +7,8 @@
  * sync() applies mixer changes while playing, smoothed with setTargetAtTime to avoid clicks.
  */
 import { trackGain } from '../model/mix.js';
+import { eqFilters, sanitizeSend } from '../model/effects.js';
+import { reverbIR, reverbReady } from './reverb.js';
 
 const SMOOTHING = 0.015; // seconds (time constant)
 const METER_FFT = 2048;  // ~43 ms at 48 kHz: covers the 33 ms between meter reads
@@ -38,6 +40,21 @@ export class Mixer {
     // Meters: master peak (post-fader) and a K-weighting pair (high shelf + high pass,
     // BS.1770 stage 1 and 2, approximated with BiquadFilterNodes) for short-term loudness.
     this.masterTap = makeTap(ctx, this.master);
+    // Shared reverb (model/effects.js): track sends -> one ConvolverNode -> master. The
+    // impulse response is export's own; until it is loaded the sends go nowhere.
+    this.reverbIn = ctx.createGain();
+    this.convolver = null;
+    const attach = (buf) => {
+      if (!buf || this.convolver || this.disposed) return;
+      const conv = ctx.createConvolver();
+      conv.normalize = false; // the file is already scaled; export convolves it as is
+      conv.buffer = buf;
+      this.reverbIn.connect(conv);
+      conv.connect(this.master);
+      this.convolver = conv;
+    };
+    if (reverbIR()) attach(reverbIR());
+    else reverbReady().then(attach);
     const shelf = ctx.createBiquadFilter();
     shelf.type = 'highshelf';
     shelf.frequency.value = 1681.97;
@@ -60,18 +77,34 @@ export class Mixer {
   input(track, tracks) {
     let strip = this.strips.get(track.id);
     if (!strip) {
+      // EQ (3 biquads) -> automation -> volume/mute/solo -> pan -> master, and pan -> send -> reverb.
+      const eq = eqFilters(track.eq).map((f) => {
+        const node = this.ctx.createBiquadFilter();
+        node.type = f.type;
+        node.frequency.value = f.freq;
+        node.gain.value = f.gainDb;
+        if (f.type === 'peaking') node.Q.value = f.q;
+        return node;
+      });
       const automation = this.ctx.createGain();
       const gain = this.ctx.createGain();
       const pan = this.ctx.createStereoPanner();
+      const send = this.ctx.createGain();
+      eq[0].connect(eq[1]);
+      eq[1].connect(eq[2]);
+      eq[2].connect(automation);
       automation.connect(gain);
       gain.connect(pan);
       pan.connect(this.master);
+      pan.connect(send);
+      send.connect(this.reverbIn);
       gain.gain.value = trackGain(track, tracks, this.ab);
       pan.pan.value = track.pan || 0;
-      strip = { automation, gain, pan, tap: makeTap(this.ctx, pan) };
+      send.gain.value = sanitizeSend(track.reverb);
+      strip = { eq, automation, gain, pan, send, tap: makeTap(this.ctx, pan) };
       this.strips.set(track.id, strip);
     }
-    return strip.automation;
+    return strip.eq[0];
   }
 
   automationParam(trackId) {
@@ -107,6 +140,11 @@ export class Mixer {
       if (!strip) continue;
       set(strip.gain.gain, trackGain(track, doc.tracks, this.ab));
       set(strip.pan.pan, Math.max(-1, Math.min(1, track.pan || 0)));
+      set(strip.send.gain, sanitizeSend(track.reverb));
+      eqFilters(track.eq).forEach((f, i) => {
+        set(strip.eq[i].frequency, f.freq);
+        set(strip.eq[i].gain, f.gainDb);
+      });
     }
     // Tracks deleted during playback fade out and disconnect.
     for (const [id, strip] of this.strips) {
@@ -119,6 +157,7 @@ export class Mixer {
   }
 
   dispose() {
+    this.disposed = true;
     const now = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(now);
     this.master.gain.setValueAtTime(this.master.gain.value, now);

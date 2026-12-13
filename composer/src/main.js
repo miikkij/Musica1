@@ -30,6 +30,7 @@ import { initBounce, bounceCommands, bounceTrack } from './features/bounce.js';
 import { initReference, referenceCommands, toggleReference, referenceMenuLabel } from './features/reference.js';
 import { initTakeLanes, takeLaneCommands, toggleTakeLanes, takeLanesMenuState, refreshTakeMenu } from './features/take-lanes.js';
 import { initGenerateRegion, generateRegionCommands } from './features/generate-region.js';
+import { openTrackEffects } from './features/track-effects.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -538,6 +539,9 @@ initContextMenu(async (action) => {
       break;
     case 'track-takes':
       if (menuTrack) toggleTakeLanes(menuTrack.id);
+      break;
+    case 'track-effects':
+      if (menuTrack) openTrackEffects(menuTrack.id);
       break;
 
     case 'delete':

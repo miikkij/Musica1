@@ -53,6 +53,8 @@ export function mixSource(doc, start, end) {
     project: {
       masterVolume: doc.masterVolume ?? 1,
       tracks: doc.tracks.filter((t) => !t.reference).map((t) => ({
+        ...(t.eq ? { eq: t.eq } : {}),
+        ...(t.reverb ? { reverb: t.reverb } : {}),
         volume: t.volume,
         pan: t.pan || 0,
         mute: !!t.mute,
@@ -82,6 +84,7 @@ export function trackSource(track) {
       masterVolume: 1,
       tracks: [{
         volume: track.volume ?? 1, pan: track.pan || 0, mute: false, solo: false,
+        ...(track.eq ? { eq: track.eq } : {}), ...(track.reverb ? { reverb: track.reverb } : {}),
         automation: (track.automation || []).map((p) => ({ time: p.time, value: p.value })),
         clips: clips.map((c) => clipSpec(c)),
       }],

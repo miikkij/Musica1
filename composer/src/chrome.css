@@ -674,3 +674,10 @@ button.dialog-list-item:focus-visible {
   font-size: 11px;
   user-select: text;
 }
+
+/* Track Effects dialog (features/track-effects.js). */
+.fx-grid { display: grid; gap: 8px; min-width: 360px; }
+.fx-row { display: grid; grid-template-columns: 150px 1fr 70px; align-items: center; gap: 10px; font-size: 12px; }
+.fx-label { color: var(--text-muted); }
+.fx-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.fx-note { color: var(--text-muted); font-size: 11px; margin: 6px 0 0; }

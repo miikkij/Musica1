@@ -25,6 +25,7 @@ composer/server/
 │   ├── export.py            # Mix to WAV/MP3 (+ start/end, target_lufs, normalize)
 │   ├── cleanup.py           # POST /api/cleanup/report, /trash/empty, /derived
 │   ├── bounce.py            # POST /api/bounce (range -> Bounced/<name>.wav), POST /api/loudness (LUFS of a spec)
+│   ├── effects.py           # GET /api/effects/reverb-ir: the shared reverb's impulse response (WAV)
 │   └── diagnostics.py       # GET /api/diagnostics, POST /api/diagnostics/client-error
 └── services/
     ├── audio.py             # Contract-2 mix-down (gain, pan laws, clip mute, -1 dBTP limiter), windowed render, crop, WAV/MP3 encode
@@ -42,6 +43,7 @@ composer/server/
     ├── filestate.py         # Per-file stores (star, manual key, generator facts) that follow delete/restore
     ├── cleanup.py           # Empty trash, unused Stretched/Stems -> trash, cache sweep (startup)
     ├── bounce.py            # Bounce: contract-2 render of a range, unlimited float WAV, never overwrites
+    ├── effects.py           # Track EQ (Web Audio biquads, scipy lfilter) and the shared reverb (deterministic IR, fftconvolve)
     ├── diagnostics.py       # Rotating log (<cache>/logs/composer.log), startup banner, diagnostics report, page errors
     ├── importer.py          # Own audio -> Imported/<name>.wav (any libsndfile format, 24-bit WAV, never overwrites)
     ├── abc.py               # ABC score (ACE Music Flash) -> type-1 MIDI (voices + chord track), no external tool

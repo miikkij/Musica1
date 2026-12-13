@@ -50,6 +50,7 @@ export function drawHeader(track, y) {
   ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'left';
   let name = track.reference ? `REF · ${track.name}` : track.name; // A/B reference: never in the mix
+  if (track.eq || track.reverb) name = `${name} · FX`; // track effects (model/effects.js)
   if (ctx.measureText(name).width > L.name.w) {
     while (name.length > 1 && ctx.measureText(`${name}…`).width > L.name.w) name = name.slice(0, -1);
     name = `${name}…`;

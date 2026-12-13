@@ -18,6 +18,7 @@ import { cleanMarkers } from './markers.js';
 import { clampTrackHeight } from './trackheader.js';
 import { fadeProgressFields, FADE_PROGRESS_KEYS } from './fades.js';
 import { sanitizeClipGain } from './mix.js';
+import { sanitizeEq, sanitizeSend } from './effects.js';
 
 export const PROJECT_VERSION = 2;
 export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
@@ -25,7 +26,7 @@ export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc0
 export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
-const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'height', 'automation', 'clips', 'takes'];
+const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'eq', 'reverb', 'height', 'automation', 'clips', 'takes'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut',
   ...FADE_PROGRESS_KEYS, 'gain', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
@@ -134,6 +135,9 @@ function migrateTrack(t, index, ctx) {
     solo: !!t.solo,
     // A/B reference track: never rendered or exported; omitted when false.
     ...(t.reference === true ? { reference: true } : {}),
+    // Track effects (model/effects.js): EQ and reverb send; omitted when they do nothing.
+    ...(sanitizeEq(t.eq) ? { eq: sanitizeEq(t.eq) } : {}),
+    ...(sanitizeSend(t.reverb) ? { reverb: sanitizeSend(t.reverb) } : {}),
     // Optional track height in px (header bottom-edge drag); absent = default.
     ...(typeof t.height === 'number' && Number.isFinite(t.height) ? { height: clampTrackHeight(t.height) } : {}),
     automation,
@@ -236,6 +240,8 @@ export function serializeProject(state, { history = false } = {}) {
       mute: !!t.mute,
       solo: !!t.solo,
       ...(t.reference ? { reference: true } : {}),
+      ...(sanitizeEq(t.eq) ? { eq: sanitizeEq(t.eq) } : {}),
+      ...(sanitizeSend(t.reverb) ? { reverb: sanitizeSend(t.reverb) } : {}),
       ...(t.height ? { height: t.height } : {}),
       automation: (t.automation || []).map(p => ({ time: p.time, value: p.value })),
       clips: (t.clips || []).map(serializeClip),
