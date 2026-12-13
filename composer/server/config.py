@@ -78,6 +78,12 @@ DEFAULT_ACE_STEP_URL = "http://127.0.0.1:8011"
 ACE_STEP_URL = os.environ.get("MUSICA1_ACE_STEP_URL") or config.get("ace_step_url") or DEFAULT_ACE_STEP_URL
 ACE_STEP_API_KEY = os.environ.get("MUSICA1_ACE_STEP_API_KEY") or config.get("ace_step_api_key") or None
 ACE_STEP_BASE_MODEL = config.get("ace_step_base_model") or "acestep-v15-base"
+# ACE Music V1 Flash (github.com/ACE-Music/ACE-Music-V1-Flash): its own install and service.
+# Without an explicit URL the generator looks on 23765 and the next ports up to 23784,
+# where the service moves when another program holds its port.
+DEFAULT_ACE_MUSIC_URL = "http://127.0.0.1:23765"
+ACE_MUSIC_URL_SET = bool(os.environ.get("MUSICA1_ACE_MUSIC_URL") or config.get("ace_music_url"))
+ACE_MUSIC_URL = os.environ.get("MUSICA1_ACE_MUSIC_URL") or config.get("ace_music_url") or DEFAULT_ACE_MUSIC_URL
 
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 

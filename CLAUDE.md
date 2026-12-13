@@ -52,6 +52,7 @@ Musica1/
 │   │           ├── defaults.py      # Built-in registration (order = preference per capability)
 │   │           ├── common.py        # as_int/as_float, clip/source resolution, output paths, progress
 │   │           ├── rc_gradio.py     # Foundation/SAO via gradio_proxy: loop, oneshot, variations
+│   │           ├── ace_music.py     # ACE Music V1 Flash client: song, variations (port scan, attribution)
 │   │           └── ace_step.py      # ACE-Step 1.5 REST client: song, repaint, extend, lego, extract
 │   ├── src/                         # Frontend (vanilla JS + Vite)
 │   │   ├── main.js                  # App entry: wiring, autosave, action registrations (shortcuts), help
@@ -171,7 +172,7 @@ Musica1/
     └── plans/                       # Step-by-step implementation plans
 ```
 
-**config.json keys:** `models_directory`, `generations_directory`, `hffs` (upstream model downloader), `projects_directory`, `gradio_url`, `gradio_auth` (`["user", "pass"]`), `cache_directory`, `separator_models_directory`, `audio_ml_device` (`auto|cuda|cpu`, Demucs only), `auto_analyze`, `audio_separator_cmd`, `ace_step_url`, `ace_step_dir`, `ace_step_autostart`, `ace_step_api_key`, `ace_step_base_model`. Only the first few are in the shipped file; the rest have defaults.
+**config.json keys:** `models_directory`, `generations_directory`, `hffs` (upstream model downloader), `projects_directory`, `gradio_url`, `gradio_auth` (`["user", "pass"]`), `cache_directory`, `separator_models_directory`, `audio_ml_device` (`auto|cuda|cpu`, Demucs only), `auto_analyze`, `audio_separator_cmd`, `ace_music_url`, `ace_step_url`, `ace_step_dir`, `ace_step_autostart`, `ace_step_api_key`, `ace_step_base_model`. Only the first few are in the shipped file; the rest have defaults.
 
 ## Key Technical Decisions
 
@@ -260,6 +261,14 @@ Musica1/
   - **Base model:** lego and extract need `acestep-v15-base`, loaded in slot 2 via `ACESTEP_CONFIG_PATH2`. ACE silently falls back to its primary model for an unknown `model`, so we check `/v1/model_inventory` first.
   - **Output:** 48 kHz WAV in `generations/ACE/{Songs,Repaint,Extend,Parts,Stems}/`.
   - **Track names:** `vocals, backing_vocals, drums, bass, guitar, keyboard, percussion, strings, synth, fx, brass, woodwinds`.
+- **ACE Music V1 Flash** (verified against 0.1.1 and live on an RTX 4090, 2026-12-13; code Apache-2.0, weights under the *ACE Music v1 Flash Community License*):
+  - **Install:** its own `acemusic` command and uv-managed Python 3.13 environment, outside this repo (README "ACE Music V1 Flash"). `acemusic service start` (with `ACEMUSIC_LOW_VRAM=1`: ~9 GB VRAM instead of ~15, same speed); `POST /api/shutdown` frees the GPU.
+  - **Finding it:** `ace_music_url` (`MUSICA1_ACE_MUSIC_URL`); without one, 23765 and then 23766–23784 (the service moves up when its port is taken), probed in parallel because a closed localhost port costs ~2 s per connect on Windows; a scan that found nothing is repeated at most every 30 s (`SCAN_RETRY`). Tests set `config.ACE_MUSIC_URL_SET = True` (conftest) so nothing scans.
+  - **Health:** `/api/identity` must say `service: "acemusic"`; `/api/info` `readiness` must be `ready` (`warming`, `cold`, `failed` give the reason).
+  - **Request:** `POST /api/sessions {caption, lyrics, duration, seed, bpm, keyscale, timesignature (numerator), abc}`; empty lyrics = instrumental. Follow `GET /api/sessions/{id}/events?since=N` (pages of at most 256: read on while a page is full); download `/wav` to `generations/ACE-Music/Songs/` (48 kHz, 24-bit, −16 LUFS).
+  - **Variations are one take per request** (seed, seed+1, ...), never the service's `batch`: `/stop` on a queued song of a batch doesn't take it off the queue (seen live), so a cancelled batch went on using the GPU. Cancel = `/stop` on the running song, then wait (≤ 60 s) until it ended.
+  - **Planned tempo and key:** the plan's `bpm`/`keyscale` (else the score's `K:`) go into the take's meta (`bpmSource`/`keySource: "generator"`) and into `<cache>/analysis/generated.json` (`analysis.set_generated`), which `apply_override` applies over the detected values (a manual key still wins). The loop-length prior misreads whole songs (124 → 128, 84 → 80).
+  - **Attribution (licence rule, keep it):** a generator may declare `attribution = {text, url, prefix}`; `describe()` lists it (https only) and the Generate panel (`#gen-credits`, `model/genform.js` `attributionsFor`) shows "Songs by ACE Music" linked to https://acemusic.ai while ACE Music is available or selected; the Help dialog's Credits and the README carry the same link. The licence wants it visible, legible and clickable on the screen where music is made: don't hide it behind hover, a collapsed section or a tooltip.
 - **Timeline AI actions:**
   - **Menus:** the clip menu's AI ▸ submenu has Regenerate Region, Extend Clip, Add Part Over Region and Extract Instrument; the empty-timeline menu has Add Part and Full Song Draft.
   - **Sources** are sent as `{project, start, end}` and rendered server-side with the contract-2 mix (`common.render_source`), so trimmed or looped clips are sent exactly as heard. A clip on its own is rendered at unity gain; Add Part sends the audible mix of the region.
@@ -462,6 +471,7 @@ Before starting improvement work, read the plan there (AIMEAT MCP: `aimeat_works
 - Duplicate Section copies only clips that start inside the section; a clip that starts earlier and runs into it is neither copied nor shifted
 - The MIDI viewer shows the basic-pitch MIDI as written (always 120 BPM, 4/4 in the file); the grid uses the clip's tempo. "Show MIDI" is in the timeline clip menu only (library rows have no menu entry)
 - The leave-page prompt appears whenever the project is dirty, even though the autosave would restore the work
+- ACE Music Flash: only songs and variations are wired in (no retake/repaint, covers or score-to-MIDI yet); a song stopped in ACE Music's own page ends the Musica1 job as an error. Running it next to the Gradio model on one 24 GB GPU was not measured
 - Stable Audio 3 isn't wired in (gated weights; see `docs/superpowers/specs/2026-10-09-sa3-feasibility.md`)
 
 ## Coding Conventions

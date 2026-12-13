@@ -18,6 +18,7 @@ The plan and the status of each item live in the public AIMEAT organism "Musica1
 - Crossfades: overlapping clips on the same track crossfade automatically (equal-power, over the overlap) in playback and export; the waveform shows the crossfade curve in blue.
 - Library: star takes (☆ or F) with a ★ Favorites filter; delete takes (✕ or Delete) into a recoverable `.trash` with Undo, with a warning when saved projects or the timeline use the file.
 - CI (GitHub Actions: lint, Vitest, build, Playwright, ruff, pytest on Ubuntu and Windows, nightly), `npm run gate`, ruff and eslint, `.gitattributes` / `.editorconfig`.
+- ACE Music V1 Flash generator (optional, a separate local service): full songs and song variations at the project tempo, key and time signature; also used by Full Song Draft. Its takes carry the tempo and key the model planned (library badges "from the generator"). The Generate panel shows the "ACE Music" link its weights licence requires, and the Help dialog has a Credits section. Generator health checks run in parallel.
 #### Fixed
 - A project load superseded by New or another load no longer overwrites the newer document; library drops, tempo/transpose and stems refuse to write into a project that changed meanwhile.
 - Drags end when the mouse button is no longer held or the window loses focus; commits, undo and async results end a drag first instead of capturing its half-dragged state.

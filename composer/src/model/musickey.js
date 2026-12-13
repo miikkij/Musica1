@@ -56,6 +56,7 @@ export function shortKey(key) {
 export function keyDescription(meta) {
   if (!parseKey(meta?.key)) return '';
   if (meta.keySource === 'manual') return `Key: ${spellKey(meta.key)} (set by hand)`;
+  if (meta.keySource === 'generator') return `Key: ${spellKey(meta.key)} (from the generator)`;
   const conf = Number.isFinite(meta.keyConfidence) ? `, confidence ${meta.keyConfidence.toFixed(2)}` : '';
   return `Key: ${spellKey(meta.key)} (detected${conf})`;
 }

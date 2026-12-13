@@ -1,0 +1,480 @@
+"""ACE Music V1 Flash (separate local service) as a generator: songs and song variations.
+
+Verified against ACE Music V1 Flash 0.1.1 (github.com/ACE-Music/ACE-Music-V1-Flash,
+docs/API.md) and a live run on an RTX 4090 (2026-12-12). Code Apache-2.0; the weights
+are under the ACE Music v1 Flash Community License, which requires the text
+"ACE Music" linked to https://acemusic.ai where users create music: ``attribution``
+below, shown by the Generate panel.
+
+Protocol (JSON over HTTP, no key, 127.0.0.1 only):
+- ``GET /api/identity`` -> ``{"service": "acemusic", "version"}``. The service listens on
+  23765, or the next free port up to 23784, so without a configured URL we look there.
+- ``GET /api/info`` -> ``readiness``: ``warming`` | ``ready`` | ``failed`` | ``cold``.
+- ``POST /api/sessions {caption, lyrics, duration, seed, bpm, keyscale, timesignature,
+  abc}`` -> ``{id, status, options, batch: [ids]}``. Variations are submitted one take
+  at a time (seed, seed+1, ...) rather than as one ``batch``: ``/stop`` on a queued song
+  of a batch does not take it off the queue (seen live on 0.1.1), so a cancelled batch
+  would go on generating on the GPU.
+- ``GET /api/sessions/{id}/events?since=N`` -> at most 256 events and the status
+  (``queued``, ``running``, ``paused``, ``stopped``, ``complete``, ``failed``). Events:
+  ``status`` (the first carries ``seed``), ``metadata`` (the plan: bpm, keyscale,
+  timesignature, duration), ``lm_progress``, ``audio`` (``end`` samples at 48 kHz),
+  ``abc_final`` (the score), ``error``.
+- ``GET /api/sessions/{id}/wav`` -> 48 kHz stereo 24-bit WAV, -16 LUFS.
+- ``POST /api/sessions/{id}/stop`` ends a song early (used for cancel).
+
+The plan's tempo and key are what the model wrote, so they are recorded for the clip
+(``analysis.set_generated``): the loop-length prior would read a 124 BPM song as 128.
+"""
+from __future__ import annotations
+
+import random
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+import composer.server.config as _config
+from composer.server.services import analysis
+from composer.server.services.generators.ace_step import time_signature_numerator
+from composer.server.services.generators.base import (
+    GenerationCancelled,
+    GenerationFailed,
+    GenerationRequest,
+    GenerationResult,
+    GeneratorInputError,
+    GeneratorUnavailable,
+    check_mode,
+    make_result,
+)
+from composer.server.services.generators.common import (
+    ProgressReporter,
+    as_float,
+    as_int,
+    output_dir,
+    publish_clip,
+    rel,
+    slug,
+    unique_path,
+)
+
+SERVICE_NAME = "acemusic"
+PORT_RANGE = range(23765, 23785)
+SAMPLE_RATE = 48000
+MAX_VARIATIONS = 8
+SCAN_RETRY = 30.0               # after a port scan found nothing, scan again this much later
+PAGE = 256                       # events per page; a full page means more are waiting
+
+POLL_SECONDS = 1.0
+POLL_ERROR_GRACE = 60.0          # a busy service may miss a few polls
+TASK_TIMEOUT = 30 * 60.0         # one song (a 10 min song takes about 2 min on a 4090)
+STOP_DRAIN_TIMEOUT = 60.0        # after stop, wait until the song really ended (the GPU is free)
+TERMINAL = {"complete", "stopped", "failed"}
+
+ATTRIBUTION = {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
+
+PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "seed", "write_score", "count"}
+STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Composing"}
+
+
+class AceMusicGenerator:
+    id = "ace_music"
+    name = "ACE Music Flash"
+    capabilities = frozenset({"song", "variations"})
+    attribution = ATTRIBUTION
+
+    def __init__(self, *, transport: httpx.BaseTransport | None = None, poll_seconds: float = POLL_SECONDS,
+                 clock: Callable[[], float] = time.monotonic):
+        self.transport = transport
+        self.poll_seconds = poll_seconds
+        self.clock = clock
+        self._found_url: str | None = None   # where the port scan found the service
+        self._scan_failed_at: float | None = None
+
+    # ── HTTP ───────────────────────────────────────────────────────────────
+    @property
+    def url(self) -> str:
+        if _config.ACE_MUSIC_URL_SET:
+            return _config.ACE_MUSIC_URL.rstrip("/")
+        return self._found_url or _config.ACE_MUSIC_URL.rstrip("/")
+
+    def _client(self, timeout: float = 30.0, base: str | None = None) -> httpx.Client:
+        return httpx.Client(base_url=base or self.url, timeout=timeout, transport=self.transport)
+
+    @staticmethod
+    def _json(resp: httpx.Response) -> Any:
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if resp.status_code >= 400:
+            detail = body.get("error") if isinstance(body, dict) else resp.text[:300]
+            error = GenerationFailed(f"ACE Music HTTP {resp.status_code}: {detail}")
+            error.status = resp.status_code
+            raise error
+        if body is None:
+            raise GenerationFailed(f"Unexpected ACE Music response: {resp.text[:300]}")
+        return body
+
+    def _identity_at(self, base: str, timeout: float) -> dict:
+        with self._client(timeout, base) as c:
+            data = self._json(c.get("/api/identity"))
+        if not isinstance(data, dict) or data.get("service") != SERVICE_NAME:
+            raise GeneratorUnavailable(f"{base} answers but is not ACE Music (set ace_music_url in config.json)")
+        return data
+
+    def _identity(self, timeout: float = 1.5) -> dict:
+        """Identify the service; without a configured URL, look on the ports it moves to.
+
+        On Windows a connect to a closed localhost port takes about 2 s, so the other ports
+        are tried in parallel, and after a scan that found nothing only the usual port is
+        tried for SCAN_RETRY seconds."""
+        try:
+            return self._identity_at(self.url, timeout)
+        except (httpx.HTTPError, GenerationFailed, GeneratorUnavailable):
+            if _config.ACE_MUSIC_URL_SET:
+                raise
+        tried = self.url
+        self._found_url = None
+        now = self.clock()
+        if self._scan_failed_at is not None and now - self._scan_failed_at < SCAN_RETRY:
+            raise GeneratorUnavailable("ACE Music not running")
+        host = httpx.URL(_config.DEFAULT_ACE_MUSIC_URL).host
+        bases = [f"http://{host}:{port}" for port in PORT_RANGE if f"http://{host}:{port}" != tried]
+
+        def probe(base: str) -> dict | None:
+            try:
+                return self._identity_at(base, 1.0)
+            except (httpx.HTTPError, GenerationFailed, GeneratorUnavailable):
+                return None
+
+        with ThreadPoolExecutor(max_workers=len(bases)) as pool:
+            answers = list(pool.map(probe, bases))
+        for base, data in zip(bases, answers):   # the lowest port that answers
+            if data is not None:
+                self._found_url = base
+                self._scan_failed_at = None
+                return data
+        self._scan_failed_at = now
+        raise GeneratorUnavailable(f"ACE Music not running on ports {PORT_RANGE.start}-{PORT_RANGE.stop - 1}")
+
+    def _readiness(self) -> str:
+        with self._client(3.0) as c:
+            info = self._json(c.get("/api/info"))
+        return str(info.get("readiness") or "") if isinstance(info, dict) else ""
+
+    def _check_ready(self) -> None:
+        """Raise GeneratorUnavailable with a readable reason unless the models are loaded."""
+        try:
+            self._identity()
+            state = self._readiness()
+        except GeneratorUnavailable as e:
+            if "not ACE Music" in str(e):
+                raise
+            raise GeneratorUnavailable(self._not_running()) from e
+        except (httpx.HTTPError, GenerationFailed) as e:
+            raise GeneratorUnavailable(self._not_running()) from e
+        if state == "ready":
+            return
+        if state == "warming":
+            raise GeneratorUnavailable("ACE Music is loading its models (1-4 min)")
+        if state == "cold":
+            raise GeneratorUnavailable("ACE Music is running but its models are not loaded "
+                                       "(open its page or run 'acemusic service start')")
+        if state == "failed":
+            raise GeneratorUnavailable("ACE Music failed to load its models (see its log)")
+        raise GeneratorUnavailable(f"ACE Music is not ready ({state or 'unknown state'})")
+
+    def _not_running(self) -> str:
+        where = self.url if _config.ACE_MUSIC_URL_SET else f"ports {PORT_RANGE.start}-{PORT_RANGE.stop - 1}"
+        return (f"ACE Music not running ({where}). Install it outside Musica1 and run "
+                "'acemusic service start' (README: Generators)")
+
+    # ── Discovery ──────────────────────────────────────────────────────────
+    def available(self) -> tuple[bool, str]:
+        try:
+            self._check_ready()
+        except GeneratorUnavailable as e:
+            return False, str(e)
+        return True, ""
+
+    def params_schema(self) -> dict:
+        return {
+            "type": "object",
+            "required": ["prompt"],
+            "properties": {
+                "prompt": {"type": "string", "title": "Prompt", "x-widget": "prompt",
+                           "description": "Style, instruments, mood, voice, e.g. 'synth pop, bright female vocal'"},
+                "lyrics": {"type": "string", "title": "Lyrics", "x-widget": "textarea",
+                           "description": "Leave empty for an instrumental. Sections like [Verse], [Chorus]."},
+                "duration": {"type": "number", "title": "Length (s)", "minimum": 10, "maximum": 600, "default": 60},
+                "count": {"type": "integer", "title": "Takes", "minimum": 2, "maximum": MAX_VARIATIONS, "default": 2,
+                          "x-modes": ["variations"]},
+                "bpm": {"type": "integer", "title": "BPM", "minimum": 30, "maximum": 300, "x-project": "bpm"},
+                "key": {"type": "string", "title": "Key", "x-project": "key"},
+                "time_signature": {"type": "string", "title": "Time signature", "x-project": "timeSignature"},
+                "seed": {"type": "integer", "title": "Seed (-1 random)", "default": -1, "x-advanced": True},
+                "write_score": {"type": "boolean", "title": "Score first", "default": True, "x-advanced": True,
+                                "description": "Write an ABC score before the audio (keeps the song on its key "
+                                               "and form; about 1 s slower)"},
+            },
+        }
+
+    # ── Request handling ──────────────────────────────────────────────────
+    def prepare(self, request: GenerationRequest) -> GenerationRequest:
+        mode = request.mode
+        check_mode(self, mode)
+        p = dict(request.params)
+        p.pop("count", None)
+        unknown = sorted(set(p) - PARAMS)
+        if unknown:
+            raise GeneratorInputError(f"Unknown parameter(s) for {self.name}: {', '.join(unknown)}")
+        prompt = str(p.get("prompt") or "").strip()
+        if not prompt:
+            raise GeneratorInputError("prompt is required")
+
+        duration = 60.0 if p.get("duration") in (None, "") else as_float(p["duration"], "duration")
+        if not 10 <= duration <= 600:
+            raise GeneratorInputError("duration must be 10..600 s")
+        body: dict[str, Any] = {"caption": prompt, "duration": duration,
+                                "abc": p.get("write_score") is not False}
+        lyrics = str(p.get("lyrics") or "").strip()
+        if lyrics:
+            body["lyrics"] = lyrics
+        if p.get("bpm") is not None:
+            bpm = int(round(as_float(p["bpm"], "bpm")))
+            if not 30 <= bpm <= 300:
+                raise GeneratorInputError("bpm must be 30..300")
+            body["bpm"] = bpm
+        if p.get("key"):
+            if analysis.parse_keyscale(str(p["key"])) is None:
+                raise GeneratorInputError(f"key {p['key']!r} must look like 'A minor' or 'Eb major'")
+            body["keyscale"] = str(p["key"])
+        ts = time_signature_numerator(p.get("time_signature"))
+        if ts:
+            body["timesignature"] = int(ts)
+
+        count = 1
+        if mode == "variations":
+            count = 2 if request.count is None else as_int(request.count, "count")
+            if not 1 <= count <= MAX_VARIATIONS:
+                raise GeneratorInputError(f"count must be 1..{MAX_VARIATIONS}")
+        seed = -1 if p.get("seed") is None else as_int(p["seed"], "seed")   # 0 is a real seed
+        if seed < 0 and count > 1:
+            seed = random.randrange(0, 2**31 - count)   # takes are seed, seed+1, ...: known up front
+        if seed >= 0:
+            body["seed"] = seed
+
+        self._check_ready()
+        request.count = count
+        request.prepared = {"body": body, "meta": {"prompt": prompt}}
+        return request
+
+    def run(self, request: GenerationRequest, ctx: Any) -> GenerationResult:
+        prep = request.prepared
+        body = prep["body"]
+        count = request.count
+        report = ProgressReporter(ctx)
+        group = f"acemusic_{int(time.time())}_{body.get('seed', 0)}" if count > 1 else None
+        items = []
+        for i in range(count):
+            take = f"Take {i + 1}/{count}: " if count > 1 else ""
+            report(i / count, take + "Submitting")
+            report.check_cancel()
+            take_body = dict(body)
+            if "seed" in body:
+                take_body["seed"] = body["seed"] + i
+            sid = self._submit(take_body)
+            try:
+                song = self._wait(sid, report, i, count, take, body["duration"])
+            except GenerationCancelled:
+                self._stop(sid)
+                self._drain(sid, report)
+                raise
+            path = self._download(sid, prep["meta"]["prompt"])
+            filename = rel(path)
+            meta = self._meta(request.mode, prep["meta"]["prompt"], song, sid, take_body)
+            if group:
+                meta.update(group=group, take=i + 1)
+            analysis.set_generated(filename, generator=self.id, bpm=meta.get("bpm"), key=meta.get("key"))
+            items.append({"filename": filename, "midi": None, "meta": meta})
+            publish_clip(filename, generator=self.id, group=group)
+        report(1.0, "Done")
+        return make_result(items, generator=self.id, mode=request.mode, group=group)
+
+    def _meta(self, mode: str, prompt: str, song: dict, sid: str, body: dict) -> dict:
+        plan = song.get("metadata") or {}
+        key = plan.get("keyscale") or body.get("keyscale")
+        if analysis.parse_keyscale(key) is None:
+            key = song.get("score_key") or key
+        parsed = analysis.parse_keyscale(key)
+        bpm = plan.get("bpm") or body.get("bpm")
+        meta = {
+            "generator": self.id, "mode": mode, "prompt": prompt,
+            "seed": song.get("seed"),
+            "bpm": bpm if isinstance(bpm, (int, float)) and not isinstance(bpm, bool) else None,
+            "key": f"{parsed[0]} {parsed[1]}" if parsed else None,
+            "timeSignature": as_beats(plan.get("timesignature")) or body.get("timesignature"),
+            "duration": round(song["samples"] / SAMPLE_RATE, 3) if song.get("samples") else None,
+            "aceMusicSession": sid,
+        }
+        if meta["bpm"]:
+            meta["bpmSource"] = "generator"
+        if meta["key"]:
+            meta["keySource"] = "generator"
+        return {k: v for k, v in meta.items() if v is not None}
+
+    def _submit(self, body: dict) -> str:
+        try:
+            with self._client(60.0) as c:
+                data = self._json(c.post("/api/sessions", json=body))
+        except httpx.HTTPError as e:
+            raise GenerationFailed(f"ACE Music not reachable: {e}") from e
+        sid = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(sid, str) or not sid:
+            raise GenerationFailed(f"ACE Music returned no song id: {data!r}")
+        return sid
+
+    def _wait(self, sid: str, report: ProgressReporter, i: int, count: int, take: str, duration: float) -> dict:
+        """Follow one song's events until it ends; return what the job needs from them."""
+        song: dict[str, Any] = {"metadata": None, "seed": None, "samples": None, "score_key": None}
+        since = 0
+        audio_end = 0
+        stage = None
+        error = None
+        status = "queued"
+        started = self.clock()
+        failing_since = None
+        with self._client(30.0) as c:
+            while True:
+                report.check_cancel()
+                try:
+                    page = self._json(c.get(f"/api/sessions/{sid}/events", params={"since": since}))
+                    failing_since = None
+                except (httpx.HTTPError, GenerationFailed) as e:
+                    status_code = getattr(e, "status", 0)
+                    if isinstance(e, GenerationFailed) and 400 <= status_code < 500:
+                        raise GenerationFailed("ACE Music lost the song (was the service restarted?)") from e
+                    now = self.clock()
+                    failing_since = failing_since or now
+                    if now - failing_since > POLL_ERROR_GRACE:
+                        raise GenerationFailed(f"Lost connection to ACE Music: {e}") from e
+                    report(report._last[0] if report._last else 0.0, take + "ACE Music is busy, still waiting...")
+                    time.sleep(self.poll_seconds)
+                    continue
+                events = (page.get("events") or []) if isinstance(page, dict) else []
+                status = str(page.get("status") or status) if isinstance(page, dict) else status
+                for ev in events:
+                    if not isinstance(ev, dict):
+                        continue
+                    since = max(since, int(ev.get("seq") or 0))
+                    kind = ev.get("event")
+                    if kind == "status":
+                        if ev.get("seed") is not None:
+                            song["seed"] = ev["seed"]
+                        if ev.get("samples"):
+                            song["samples"] = ev["samples"]
+                    elif kind == "metadata" and isinstance(ev.get("metadata"), dict):
+                        song["metadata"] = ev["metadata"]
+                    elif kind == "lm_progress":
+                        stage = ev.get("stage")
+                    elif kind == "audio":
+                        audio_end = max(audio_end, int(ev.get("end") or 0))
+                    elif kind == "abc_final":
+                        song["score_key"] = score_key(ev.get("text"))
+                    elif kind == "error":
+                        error = ev.get("message")
+                if len(events) >= PAGE:
+                    continue   # more events are waiting: read them before deciding anything
+                if status == "complete":
+                    song["samples"] = song["samples"] or audio_end or None
+                    return song
+                if status == "failed":
+                    raise GenerationFailed(f"ACE Music failed: {error or 'unknown error'}")
+                if status == "stopped":
+                    raise GenerationFailed("The song was stopped in ACE Music before it finished")
+                if self.clock() - started > TASK_TIMEOUT:
+                    self._stop(sid)
+                    raise GenerationFailed(f"ACE Music did not finish the song within {TASK_TIMEOUT / 60:.0f} min")
+                planned = (song["metadata"] or {}).get("duration") or duration
+                frac, msg = song_progress(status, stage, audio_end, float(planned or duration))
+                report((i + frac) / count, take + msg)
+                time.sleep(self.poll_seconds)
+
+    def _stop(self, sid: str) -> None:
+        """Ask ACE Music to end the song (it keeps what it made in its own library)."""
+        try:
+            with self._client(10.0) as c:
+                c.post(f"/api/sessions/{sid}/stop", json={})
+        except Exception:  # cancelling must not fail on a gone service
+            pass
+
+    def _drain(self, sid: str, report: ProgressReporter) -> None:
+        """Hold the GPU slot until the stopped song really ended (bounded)."""
+        deadline = self.clock() + STOP_DRAIN_TIMEOUT
+        try:
+            with self._client(5.0) as c:
+                while self.clock() < deadline:
+                    try:
+                        data = self._json(c.get(f"/api/sessions/{sid}"))
+                    except (httpx.HTTPError, GenerationFailed):
+                        return
+                    if not isinstance(data, dict) or data.get("status") in TERMINAL | {"paused"}:
+                        return
+                    report(report._last[0] if report._last else 0.0, "Cancelling: waiting for ACE Music to stop")
+                    time.sleep(self.poll_seconds)
+        except Exception:
+            return
+
+    def _download(self, sid: str, label: str) -> Path:
+        folder = output_dir("ACE-Music", "Songs")
+        path = unique_path(folder, slug(label), ".wav")
+        part = path.with_suffix(path.suffix + ".part")
+        try:
+            with self._client(300.0) as c, c.stream("GET", f"/api/sessions/{sid}/wav") as resp:
+                if resp.status_code != 200:
+                    raise GenerationFailed(f"Downloading the ACE Music song failed: HTTP {resp.status_code}")
+                with open(part, "wb") as f:
+                    for chunk in resp.iter_bytes():
+                        f.write(chunk)
+            part.replace(path)
+        except httpx.HTTPError as e:
+            raise GenerationFailed(f"Downloading the ACE Music song failed: {e}") from e
+        finally:
+            part.unlink(missing_ok=True)
+        return path
+
+
+def as_beats(value: Any) -> int | None:
+    """Beats per bar from the plan (4 or "4"), else None."""
+    try:
+        beats = int(str(value).split("/")[0])
+    except (TypeError, ValueError):
+        return None
+    return beats if 1 <= beats <= 32 else None
+
+
+def score_key(abc: Any) -> str | None:
+    """The ``K:`` field of an ABC score ("Am", "Bb"), or None."""
+    if not isinstance(abc, str):
+        return None
+    for line in abc.splitlines():
+        line = line.strip()
+        if line.startswith("K:"):
+            return line[2:].split("%")[0].strip() or None
+    return None
+
+
+def song_progress(status: str, stage: str | None, audio_end: int, duration: float) -> tuple[float, str]:
+    """(fraction 0..1, message) of one song from its status, LM stage and audio so far."""
+    if status in ("queued", "created"):
+        return 0.0, "Queued in ACE Music"
+    if status in ("pausing", "paused"):
+        return 0.0, "Paused in ACE Music"
+    if audio_end <= 0:
+        return {"plan": 0.03, "abc": 0.08, "music": 0.12}.get(stage or "", 0.0), STAGES.get(stage or "", "Starting")
+    seconds = audio_end / SAMPLE_RATE
+    frac = min(seconds / max(duration, 1.0), 1.0)
+    return 0.12 + 0.86 * frac, f"{seconds:.0f} of {duration:.0f} s"

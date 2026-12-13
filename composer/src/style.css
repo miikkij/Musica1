@@ -1379,6 +1379,10 @@ body.sidebar-resizing {
 /* Stacked full-width, so generator and mode names aren't truncated */
 .gen-selectors { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .gen-selectors select { width: 100%; min-width: 0; font-size: 12px; }
+/* Credits a model licence asks for (ACE Music): legible, always visible while it applies. */
+#gen-credits { font-size: 11px; color: var(--text-muted); margin: -2px 0 6px; }
+#gen-credits a { color: var(--text); text-decoration: underline; }
+#gen-credits a:hover, #gen-credits a:focus-visible { color: var(--accent); }
 #gen-fields:empty { display: none; }
 #gen-fields .gen-field-block { flex-direction: column; align-items: stretch; gap: 3px; }
 #gen-fields textarea { width: 100%; resize: vertical; font-size: 11px; }

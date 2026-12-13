@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import threading
 import time
 from pathlib import Path
@@ -275,8 +276,8 @@ def clip_meta(analysis: dict | None) -> dict | None:
         "keyConfidence": analysis.get("key_confidence"),
         "lufs": analysis.get("lufs"),
     }
-    if analysis.get("key_source") == "manual":
-        meta["keySource"] = "manual"
+    if analysis.get("key_source") in ("manual", "generator"):
+        meta["keySource"] = analysis["key_source"]
     return meta
 
 
@@ -332,15 +333,96 @@ def get_override(filename: str, overrides: dict | None = None) -> dict | None:
     return ov
 
 
-def apply_override(result: dict | None, filename: str, overrides: dict | None = None) -> dict | None:
-    """``result`` with a manual key applied (a copy; the cache keeps the detected key)."""
+def apply_override(result: dict | None, filename: str, overrides: dict | None = None,
+                   generated: dict | None = None) -> dict | None:
+    """``result`` with what the generator reported and then a manual key applied (a copy;
+    the cache keeps the detected values, also returned as ``detected_*``)."""
+    facts = get_generated(filename, generated)
     ov = get_override(filename, overrides)
-    if ov is None:
+    if ov is None and facts is None:
         return result
-    out = dict(result or {})
-    out.update(key=ov["key"], scale=ov["scale"], key_source="manual",
-               detected_key=(result or {}).get("key"), detected_scale=(result or {}).get("scale"))
+    detected = result or {}
+    out = dict(detected)
+    if facts:
+        if facts.get("bpm"):
+            out.update(bpm=facts["bpm"], bpm_source="generator", detected_bpm=detected.get("bpm"))
+        if facts.get("key"):
+            out.update(key=facts["key"], scale=facts["scale"], key_source="generator", key_confidence=1.0,
+                       detected_key=detected.get("key"), detected_scale=detected.get("scale"))
+    if ov is not None:
+        out.update(key=ov["key"], scale=ov["scale"], key_source="manual",
+                   detected_key=detected.get("key"), detected_scale=detected.get("scale"))
     return out
+
+
+# ── Generator-reported tempo and key ────────────────────────────────────────
+# A generator that plans the music (ACE Music Flash) knows the tempo and key it wrote,
+# which beats any estimate: the loop-length prior reads a 30 s song at 124 BPM as 128.
+# Kept like the manual overrides: one sidecar keyed by clip path, applied when read.
+
+GENERATED_FILE = "generated.json"
+
+
+def _generated_path() -> Path:
+    return Path(_config.CACHE_DIR) / CACHE_KIND / GENERATED_FILE
+
+
+def load_generated() -> dict[str, dict]:
+    try:
+        data = json.loads(_generated_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+_KEYSCALE_RE = re.compile(r"^([A-Ga-g])([#b]?)\s*(.*)$")
+_MAJOR = {"", "maj", "major", "ion", "ionian"}
+_MINOR = {"m", "min", "minor", "aeo", "aeolian"}
+
+
+def parse_keyscale(text: str | None) -> tuple[str, str] | None:
+    """"A minor", "B♭ major", "F#m" or an ABC ``K:`` value ("Am", "Bbmaj", "C") ->
+    (sharp note name, "major"|"minor"). Other modes (dorian, ...) give None."""
+    if not isinstance(text, str):
+        return None
+    m = _KEYSCALE_RE.match(text.strip().replace("♭", "b").replace("♯", "#"))
+    if not m:
+        return None
+    key = normalize_key_name(m.group(1) + m.group(2))
+    rest = m.group(3).strip().lower()
+    scale = "major" if rest in _MAJOR else "minor" if rest in _MINOR else None
+    return (key, scale) if key and scale else None
+
+
+def set_generated(filename: str, *, generator: str, bpm: float | None = None, key: str | None = None) -> None:
+    """Record the tempo and key (as ``parse_keyscale`` reads it) a generator reported for
+    ``filename`` (a contract-1 path). Nothing usable: nothing is stored."""
+    entry: dict = {"generator": generator}
+    if isinstance(bpm, (int, float)) and not isinstance(bpm, bool) and 20 <= bpm <= 400:
+        entry["bpm"] = round(float(bpm), 2)
+    parsed = parse_keyscale(key)
+    if parsed:
+        entry["key"], entry["scale"] = parsed
+    if len(entry) == 1:
+        return
+    with _override_lock:
+        data = load_generated()
+        data[filename] = entry
+        filecache._atomic_write(_generated_path(), json.dumps(data, indent=1, sort_keys=True).encode("utf-8"))
+        _meta_memo.clear()
+
+
+def get_generated(filename: str, generated: dict | None = None) -> dict | None:
+    entry = (load_generated() if generated is None else generated).get(filename)
+    if not isinstance(entry, dict):
+        return None
+    bpm = entry.get("bpm")
+    good_bpm = isinstance(bpm, (int, float)) and not isinstance(bpm, bool) and bpm > 0
+    good_key = entry.get("key") in NOTE_NAMES and entry.get("scale") in SCALES
+    if not (good_bpm or good_key):
+        return None
+    return {"bpm": bpm if good_bpm else None,
+            "key": entry["key"] if good_key else None, "scale": entry.get("scale") if good_key else None}
 
 
 _meta_memo: dict[tuple, dict | None] = {}
@@ -351,13 +433,14 @@ def with_meta(clips: list[dict], gen_dir: Path) -> list[dict]:
     queue unanalysed clips for background analysis."""
     gen_dir = Path(gen_dir)
     overrides = load_overrides()
+    generated = load_generated()
     for clip in clips:
         memo_key = (clip["filename"], clip.get("modified"), clip.get("file_size"))
         if memo_key in _meta_memo and _meta_memo[memo_key] is not None:
             clip["meta"] = _meta_memo[memo_key]
             continue
         hit = cached(gen_dir / clip["filename"])
-        meta = clip_meta(apply_override(hit, clip["filename"], overrides))
+        meta = clip_meta(apply_override(hit, clip["filename"], overrides, generated))
         if hit is not None:
             _meta_memo[memo_key] = meta
             clip["meta"] = meta

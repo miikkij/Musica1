@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, coerce, projectValue, buildRequest, jobLabel,
+  attributionsFor,
 } from '../src/model/genform.js';
 import {
   addEntry, updateEntry, applyResult, variationGroups, metaForFile, parseHistory, pendingEntries, nextTake,
@@ -211,5 +212,25 @@ describe('clip meta from the generation history', () => {
       generator: 'rc_gradio', prompt: 'pad', seed: 5, bpm: 125, derivedFrom: 'Loops/a.wav', sourceBpm: 128,
       sourceMidi: 'Loops/a.mid' });
     expect(clipMetaFor(h, 'nope.wav')).toBeNull();
+  });
+});
+
+describe('generator credits (attribution links)', () => {
+  const ace = { id: 'ace_music', available: true, attribution: { text: 'ACE Music', url: 'https://acemusic.ai', prefix: 'Songs by' } };
+  const rc = { id: 'rc_gradio', available: true };
+
+  it('shows the credit of an available or selected generator, once', () => {
+    expect(attributionsFor([rc, ace], 'rc_gradio')).toEqual([{ text: 'ACE Music', url: 'https://acemusic.ai', prefix: 'Songs by' }]);
+    expect(attributionsFor([rc, { ...ace, available: false }], 'rc_gradio')).toEqual([]);
+    expect(attributionsFor([rc, { ...ace, available: false }], 'ace_music')).toHaveLength(1);
+    expect(attributionsFor([ace, { ...ace, id: 'other' }], 'x')).toHaveLength(1);
+  });
+
+  it('ignores links that are not plain https', () => {
+    for (const url of ['http://acemusic.ai', 'javascript:alert(1)', 'https://a.b/"onmouseover', '']) {
+      expect(attributionsFor([{ ...ace, attribution: { text: 'x', url } }], 'ace_music')).toEqual([]);
+    }
+    expect(attributionsFor([{ ...ace, attribution: { text: ' ', url: 'https://x.y' } }], 'ace_music')).toEqual([]);
+    expect(attributionsFor(null)).toEqual([]);
   });
 });

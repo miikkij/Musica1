@@ -14,7 +14,7 @@ import { doc } from '../../store.js';
 import { getSelectedClip } from '../../engine.js';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
-  fieldsKey, tempoMismatch,
+  fieldsKey, tempoMismatch, attributionsFor,
 } from '../../model/genform.js';
 import { pendingEntries } from '../../model/genhistory.js';
 import {
@@ -86,12 +86,30 @@ function renderSelectors() {
   els.mode.value = prefs.mode;
   els.mode.disabled = modes.length < 2;
 
+  renderCredits(gens);
   els.optionsRow.hidden = !(gen && usesOptionsDialog(gen.params_schema));
   els.info.hidden = els.optionsRow.hidden;
   els.btn.disabled = !gen || !gen.available;
   els.btn.title = gen && !gen.available ? gen.reason : '';
   // Availability changes alone keep the form (and the focused input) as it is.
   if (fieldsKey(gen, prefs.mode) !== renderedFieldsKey) renderFields();
+}
+
+/** "Songs by ACE Music" (a link): credits a model's licence asks for (genform attributionsFor). */
+function renderCredits(gens) {
+  const credits = attributionsFor(gens, prefs.generator);
+  els.credits.replaceChildren(...credits.map((c) => {
+    const line = document.createElement('div');
+    if (c.prefix) line.append(`${c.prefix} `);
+    const a = document.createElement('a');
+    a.href = c.url;
+    a.textContent = c.text;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    line.append(a);
+    return line;
+  }));
+  els.credits.hidden = !credits.length;
 }
 
 function fieldControl(field, value, onChange) {
@@ -406,6 +424,7 @@ export function initGeneratePanelForm(opts) {
   Object.assign(els, {
     generator: document.getElementById('gen-generator'),
     mode: document.getElementById('gen-mode'),
+    credits: document.getElementById('gen-credits'),
     prompt: document.getElementById('gen-prompt'),
     fields: document.getElementById('gen-fields'),
     optionsRow: document.getElementById('btn-gen-options').parentElement,

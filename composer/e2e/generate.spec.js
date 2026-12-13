@@ -278,3 +278,28 @@ test('a variation run shows as a group with Audition in the results', async ({ p
   await expect(take2).toHaveClass(/previewing/);
   await expect(block.locator('button:has-text("▶ Audition")')).toBeVisible();
 });
+
+test('an available ACE Music shows its credit link in the Generate panel', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  await mockGeneration(page, api);
+  const FLASH = {
+    id: 'ace_music', name: 'ACE Music Flash', capabilities: ['song', 'variations'], available: true, reason: '',
+    attribution: { text: 'ACE Music', url: 'https://acemusic.ai', prefix: 'Songs by' },
+    params_schema: { type: 'object', properties: { prompt: { type: 'string', 'x-widget': 'prompt' } } },
+  };
+  let flash = FLASH;
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [RC, flash] }));
+  await page.goto('/');
+  // Shown while RC Gradio is selected too: the licence wants it where music is made.
+  await expect(page.locator('#gen-generator')).toHaveValue('rc_gradio');
+  const link = page.locator('#gen-credits a');
+  await expect(page.locator('#gen-credits')).toHaveText('Songs by ACE Music');
+  await expect(link).toHaveAttribute('href', 'https://acemusic.ai');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+
+  // Not installed (unavailable and not selected): no credit.
+  flash = { ...FLASH, available: false, reason: 'ACE Music not running' };
+  await page.locator('#gen-generator').dispatchEvent('mousedown');   // refreshes the list
+  await expect(page.locator('#gen-credits')).toBeHidden();
+});

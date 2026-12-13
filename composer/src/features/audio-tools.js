@@ -125,7 +125,8 @@ function wireTimelineKeyBadges() {
 
 function describeTempo(meta) {
   const bits = [];
-  if (meta.bpm) bits.push(`${formatBpm(meta.bpm)} BPM${meta.bpmSource === 'loop' ? ' (from loop length)' : ''}`);
+  const from = { loop: ' (from loop length)', generator: ' (from the generator)' }[meta.bpmSource] || '';
+  if (meta.bpm) bits.push(`${formatBpm(meta.bpm)} BPM${from}`);
   if (meta.lufs != null) bits.push(`${meta.lufs} LUFS`);
   return bits.join(' · ');
 }
@@ -269,7 +270,7 @@ export function metaFromAnalysis(a) {
     bpm: a.bpm ?? null,
     key: a.key ? `${a.key} ${a.scale}` : null,
     keyConfidence: a.key_confidence ?? null,
-    ...(a.key_source === 'manual' ? { keySource: 'manual' } : {}),
+    ...(['manual', 'generator'].includes(a.key_source) ? { keySource: a.key_source } : {}),
   };
 }
 

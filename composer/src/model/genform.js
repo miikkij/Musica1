@@ -155,6 +155,26 @@ export function buildRequest(generator, mode, values, project, options = {}) {
   return { body, errors };
 }
 
+/**
+ * Credits the Generate panel must show ({text, url, prefix}): those of the selected
+ * generator and of every available one (a model licence, e.g. ACE Music's, asks for the
+ * link on the screen where music is made). Only https links; one entry per url.
+ */
+export function attributionsFor(generators, selectedId) {
+  const out = [];
+  const seen = new Set();
+  for (const g of generators || []) {
+    const a = g?.attribution;
+    if (!a || !(g.available || g.id === selectedId)) continue;
+    const url = String(a.url || '');
+    const text = String(a.text || '').trim();
+    if (!/^https:\/\/[^\s"'<>]+$/.test(url) || !text || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ text, url, prefix: String(a.prefix || '').trim() });
+  }
+  return out;
+}
+
 /** A short label for a job in the history list / job widget. */
 export function jobLabel(generator, mode, prompt) {
   const p = String(prompt || '').trim();

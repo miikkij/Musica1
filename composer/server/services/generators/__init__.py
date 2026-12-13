@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from composer.server.services.generators.base import (  # noqa: F401  (re-exported)
     CAPABILITIES,
@@ -114,7 +115,7 @@ def describe(gen: Generator, *, fresh: bool = False) -> dict:
         schema = gen.params_schema()
     except Exception as e:
         schema, ok, reason = {"type": "object", "properties": {}}, False, f"Schema unavailable: {e}"
-    return {
+    info = {
         "id": gen.id,
         "name": gen.name,
         "capabilities": sorted(gen.capabilities),
@@ -122,7 +123,18 @@ def describe(gen: Generator, *, fresh: bool = False) -> dict:
         "reason": reason,
         "params_schema": schema,
     }
+    # A credit the model's licence asks for: {text, url, prefix?}, shown by the Generate panel.
+    attribution = getattr(gen, "attribution", None)
+    if isinstance(attribution, dict) and str(attribution.get("url", "")).startswith("https://"):
+        info["attribution"] = {k: str(attribution[k]) for k in ("text", "url", "prefix") if attribution.get(k)}
+    return info
 
 
 def describe_all(*, fresh: bool = False) -> list[dict]:
-    return [describe(g, fresh=fresh) for g in all_generators()]
+    """Every generator, its health checks run side by side: a backend that isn't running
+    costs a connect timeout (about 2 s on Windows), and those must not add up."""
+    gens = all_generators()
+    if len(gens) < 2:
+        return [describe(g, fresh=fresh) for g in gens]
+    with ThreadPoolExecutor(max_workers=len(gens)) as pool:
+        return list(pool.map(lambda g: describe(g, fresh=fresh), gens))

@@ -88,6 +88,8 @@ def isolated_audio_tools(tmp_path, monkeypatch, request):
 
     monkeypatch.setattr(config_module, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(config_module, "AUTO_ANALYZE", False)
+    # No ACE Music port scan (20 connects) behind every generator listing; tests that scan set it back.
+    monkeypatch.setattr(config_module, "ACE_MUSIC_URL_SET", True)
     if "slow" not in request.keywords:
         monkeypatch.setattr(analysis, "PREFER_BEAT_THIS", False)
     analysis._reset_for_tests()

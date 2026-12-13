@@ -14,7 +14,7 @@ Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stab
 
 - **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, trim/split/fades, multi-select with copy/paste, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, loop region, metronome and count-in.
 - **Fast workflow.** Section markers on a bar ruler, level meters with a loudness readout, a position display, a command palette (Ctrl+K), and a clip library with search, filters and one-click preview.
-- **Generation hub.** Generate loops, one-shots, variations and full songs from inside the Composer as background jobs with progress and cancel. Generators: [Foundation-1.2](https://huggingface.co/RoyalCities/Foundation-1) via the Gradio app, and optionally [ACE-Step 1.5](https://github.com/ACE-Step/ACE-Step-1.5).
+- **Generation hub.** Generate loops, one-shots, variations and full songs from inside the Composer as background jobs with progress and cancel. Generators: [Foundation-1.2](https://huggingface.co/RoyalCities/Foundation-1) via the Gradio app, and optionally [ACE Music](https://acemusic.ai) V1 Flash (whole songs in seconds, at the project's tempo, key and metre) and [ACE-Step 1.5](https://github.com/ACE-Step/ACE-Step-1.5).
 - **Timeline AI.** Regenerate a region, extend a clip, add a part over a region, extract an instrument, draft a whole song.
 - **Audio tools.** BPM, key and loudness analysis shown as badges, Match Project Tempo and Transpose (Signalsmith Stretch), Split to Stems (Demucs).
 - **Mastered export.** WAV or MP3 with an optional loudness target (−14 / −16 / −9 LUFS) and a true-peak limiter. Hot mixes are limited, never clipped.
@@ -168,6 +168,7 @@ The Composer talks to generation backends over HTTP and lists only what is reach
 | Generator | What it adds | Needs |
 |---|---|---|
 | **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a timeline clip | `run_gradio.py` running (port 7860) |
+| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft | Separate install, ~10 GB of models, a GPU with 10 GB or more |
 | **ACE-Step 1.5** (MIT) | Full songs with lyrics; timeline actions Regenerate Region, Extend, Add Part, Extract Instrument | Separate install, ~15 GB of models, NVIDIA GPU (CUDA 12.8 driver) |
 | Stable Audio 3 | Not wired in yet; see [the feasibility notes](docs/superpowers/specs/2026-10-09-sa3-feasibility.md) | Gated Hugging Face weights |
 
@@ -212,6 +213,26 @@ The Gradio app is RoyalCities' generator with all of its tools: model-specific p
 
 </details>
 
+### ACE Music V1 Flash (optional)
+
+Songs by [ACE Music](https://acemusic.ai). A whole song with lyrics from a prompt: the model plans the tempo, key and form, writes a score, then the audio. Once the service is warm, a song of up to about 30 seconds takes about 15 s on an RTX 4090. Musica1 sends the project's tempo, key and time signature with every request.
+
+```powershell
+# installs the acemusic command into %USERPROFILE%\.local\bin (checksum-verified); outside Musica1
+irm https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/latest/download/install.ps1 | iex
+acemusic setup                 # its own Python environment (~4.5 GB)
+acemusic download              # the models (~10 GB)
+$env:ACEMUSIC_LOW_VRAM = "1"   # ~9 GB of VRAM instead of ~15 GB, as fast; leaves room for the Gradio model
+acemusic service start         # loads the models (1-4 min)
+```
+
+- Pick **ACE Music Flash** in the Generate panel: **Full song**, or **Variations** for 2–8 takes with consecutive seeds. **Full Song Draft** on the timeline uses it too. *Score first* (under More) writes an ABC score before the audio.
+- Songs go to `generations/ACE-Music/Songs/` (48 kHz, 24-bit, −16 LUFS). Their library badges show the tempo and key the model planned (tooltip "from the generator"), because beat tracking misreads whole songs.
+- Musica1 finds the service on port 23765 or the next ones up to 23784; set `ace_music_url` in `config.json` for another address. `acemusic service stop` frees the GPU.
+- The Composer shows the **ACE Music** link in the Generate panel while the generator is available, as the model licence requires.
+
+**Licence (summary; the [full text](https://github.com/ACE-Music/ACE-Music-V1-Flash) is binding).** The code is Apache-2.0. The weights are under the *ACE Music v1 Flash Community License*: commercial use is free up to USD 500,000 annual revenue (above that, a separate licence); offering the model to others as a service mainly for generating music (a site, app or API) needs a separate licence whatever your revenue; outputs must not be used to train other AI models; the acceptable-use policy forbids, among other things, imitating a real singer's voice without consent. ACE Music claims no rights in outputs; you are responsible for them and how you use them. Musica1 does not ship the weights; you download them under that licence. The optional SheetSage2 transcriber that ACE Music can use for covers is CC BY-NC (non-commercial).
+
 ### ACE-Step 1.5 (optional)
 
 ```powershell
@@ -248,6 +269,7 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 | `projects_directory` | `projects` | Saved Composer projects |
 | `hffs` | preset list | Models offered by the Gradio downloader |
 | `gradio_url` / `gradio_auth` | `http://127.0.0.1:7860` / none | How the Composer reaches the Gradio app; auth as `["user", "pass"]` |
+| `ace_music_url` | `http://127.0.0.1:23765` (then 23766–23784) | ACE Music V1 Flash service |
 | `ace_step_url` / `ace_step_dir` / `ace_step_autostart` | `http://127.0.0.1:8011` / `../ACE-Step-1.5` / `false` | ACE-Step service |
 | `ace_step_base_model` / `ace_step_api_key` | `acestep-v15-base` / none | ACE-Step base model slot and optional API key |
 | `audio_ml_device` | `auto` | `auto`, `cuda` or `cpu` for stem separation (beat tracking runs on the CPU) |
@@ -367,5 +389,5 @@ Browser
 ## 📜 License and credits
 
 - **Code:** MIT ([LICENSE](LICENSE)), inherited from Stability AI's Stable Audio Tools. Third-party licenses are in [LICENSES/](LICENSES).
-- **Models** have their own licenses. Foundation-1 and Stable Audio Open use the [Stability AI Community License](https://huggingface.co/RoyalCities/Foundation-1) (free commercial use under USD 1M annual revenue). ACE-Step 1.5 and Demucs are MIT.
-- **Thanks to** [RoyalCities](https://github.com/RoyalCities) for RC Stable Audio Tools and the Foundation models, [Stability AI](https://github.com/Stability-AI/stable-audio-tools) for Stable Audio Tools, [@cocktailpeanut](https://github.com/cocktailpeanut) for macOS support upstream, and the [ACE-Step](https://github.com/ACE-Step/ACE-Step-1.5), [beat_this](https://github.com/CPJKU/beat_this), [Demucs](https://github.com/adefossez/demucs) and [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) projects.
+- **Models** have their own licenses. Foundation-1 and Stable Audio Open use the [Stability AI Community License](https://huggingface.co/RoyalCities/Foundation-1) (free commercial use under USD 1M annual revenue). ACE-Step 1.5 and Demucs are MIT. ACE Music V1 Flash weights use the ACE Music v1 Flash Community License (see [ACE Music V1 Flash](#ace-music-v1-flash-optional)).
+- **Thanks to** [RoyalCities](https://github.com/RoyalCities) for RC Stable Audio Tools and the Foundation models, [Stability AI](https://github.com/Stability-AI/stable-audio-tools) for Stable Audio Tools, [@cocktailpeanut](https://github.com/cocktailpeanut) for macOS support upstream, and the [ACE Music](https://acemusic.ai), [ACE-Step](https://github.com/ACE-Step/ACE-Step-1.5), [beat_this](https://github.com/CPJKU/beat_this), [Demucs](https://github.com/adefossez/demucs) and [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) projects.

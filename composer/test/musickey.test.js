@@ -75,6 +75,7 @@ describe('conventional key spelling', () => {
     expect(keyDescription({ key: 'D# major', keyConfidence: 0.8166 })).toBe('Key: Eb major (detected, confidence 0.82)');
     expect(keyDescription({ key: 'A minor' })).toBe('Key: A minor (detected)');
     expect(keyDescription({ key: 'F minor', keySource: 'manual', keyConfidence: 0.3 })).toBe('Key: F minor (set by hand)');
+    expect(keyDescription({ key: 'A# minor', keySource: 'generator', keyConfidence: 1 })).toBe('Key: Bb minor (from the generator)');
     expect(keyDescription({ key: null })).toBe('');
     expect(keyDescription(null)).toBe('');
   });
