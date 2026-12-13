@@ -724,6 +724,10 @@ def test_a_cover_follows_the_score_of_a_flash_take(client, fake, tmp_generations
     assert not {"bpm", "keyscale", "timesignature"} & set(body)
     assert job["result"]["items"][0]["meta"]["coverOf"] == take["filename"]
 
+    # A length of its own: a cover in another genre can be longer or shorter than the original.
+    job = run_job(client, {"mode": "cover", "params": {"prompt": "acid house", "source_clip": take["filename"], "duration": 330}})
+    assert job["state"] == "done" and fake.bodies[-1]["duration"] == 330.0
+
 
 def test_a_cover_needs_a_take_with_a_score(client, fake, tmp_generations):
     (tmp_generations / "Loops").mkdir()

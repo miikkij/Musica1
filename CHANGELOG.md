@@ -9,6 +9,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Added
 - Cover in Another Style works on any clip when ACE Music has SheetSage2 set up (ACE Music 0.1.2): the clip is transcribed to a score first (cached per file), then covered. SheetSage2's weights are CC BY-NC 4.0 (non-commercial); README "Covers of any clip" has the setup.
 - `GET /api/generators` lists a generator's `features` (ACE Music: `coverAny`).
+- A cover through the API can have its own length (`params.duration`, 10..600 s; default: the original's length). Live: an acid house cover of a 2-minute techno song came out 5:30 long.
 - `composer/scripts/screenshots.mjs` makes the README screenshots again from the running app (a demo project in a throwaway browser profile).
 
 ### Changed
