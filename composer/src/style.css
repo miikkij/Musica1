@@ -1263,10 +1263,34 @@ body.sidebar-resizing {
   letter-spacing: 0.05em;
 }
 
-.ac-cat-instrument { color: var(--accent); }
-.ac-cat-timbre { color: #4dabf7; }
-.ac-cat-fx { color: #4caf82; }
+.ac-cat-instrument { color: var(--text-danger); }
+.ac-cat-timbre { color: var(--focus); }
+.ac-cat-fx { color: var(--text-ok); }
 .ac-cat-behavior { color: #f59e0b; }
+
+/* ── Prompt Guide (sidebar.js promptGuideHtml, built from model/prompttags.js) ── */
+.prompt-guide {
+  font-size: 12px;
+  max-width: 500px;
+  max-height: 400px;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+.prompt-guide h4 { margin: 12px 0 4px; }
+.prompt-guide .pg-title { color: var(--text-danger); margin-bottom: 8px; }
+.prompt-guide .pg-title:first-child { margin-top: 0; }
+.prompt-guide .pg-tags,
+.prompt-guide .pg-tips { color: var(--text-muted); }
+.prompt-guide .pg-tips { padding-left: 16px; }
+.prompt-guide .pg-example {
+  color: var(--text);
+  background: var(--input-bg);
+  padding: 6px;
+  margin-top: 4px;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 11px;
+}
 
 /* ── Generation Info Block ─────────────────────────────────────────────── */
 #gen-info-block {

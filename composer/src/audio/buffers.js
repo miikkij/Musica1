@@ -1,8 +1,9 @@
 /**
  * Decoded AudioBuffer cache keyed by clip filename (relative path, contract 1).
  *
- * Bounded by estimated decoded bytes (LRU). Clips on the timeline hold a reference to
- * their buffer, so evicting an entry only frees audio nothing uses any more.
+ * Bounded by estimated decoded bytes (LRU). The store pins the files on the timeline
+ * (pinBuffers): they are never evicted and don't count towards the budget, so previews
+ * and auditions can't push them out and undo/redo finds them without decoding again.
  * Concurrent requests for the same file share one fetch/decode.
  */
 import { audioCtx } from './context.js';
@@ -47,6 +48,11 @@ export function loadAudioBuffer(filename) {
   return p;
 }
 
+/** The files the timeline uses: kept regardless of the budget (replaces the previous set). */
+export function pinBuffers(filenames) {
+  cache.setPinned(filenames);
+}
+
 export function clearBufferCache() {
   generation++;
   cache.clear();
@@ -54,5 +60,5 @@ export function clearBufferCache() {
 }
 
 export function bufferCacheStats() {
-  return { entries: cache.size, bytes: cache.bytes, maxBytes: BUFFER_CACHE_BYTES };
+  return { entries: cache.size, bytes: cache.bytes, budgetBytes: cache.budgetBytes, maxBytes: BUFFER_CACHE_BYTES };
 }

@@ -15,7 +15,7 @@ import { formatBpm, shortKey, projectKey } from '../../model/musickey.js';
 import {
   FOLDER_CHIPS, DEFAULT_FILTER, filterClips, isFiltering, parseLibraryFilter,
 } from '../../model/libraryfilter.js';
-import { doc } from '../../store.js';
+import { doc, filesAvailable } from '../../store.js';
 import { clipPayload, attachClipDrag, attachClipInsert } from './drag.js';
 import { addPreviewControls, initPreviewUi } from './preview-ui.js';
 import { toggleFavorite, deleteTake, trackKeyboardFocus, hasKeyboardFocus } from './takes.js';
@@ -35,6 +35,8 @@ try { filter = parseLibraryFilter(localStorage.getItem(FILTER_KEY)); } catch { /
 let lastClips = [];
 let loaded = false;
 let rowDecorator = null;
+let rowEpoch = 0;            // bumps when the decorator (badges) changes: every row is rebuilt
+const rowCache = new Map();  // prefix + filename -> {li, sig}: unchanged rows are kept as they are
 let projectState = null;
 const els = {};
 
@@ -90,7 +92,7 @@ export function clipTooltip(clip) {
     `Folder: ${clip.folder || '(root)'}`,
     facts.join(' · '),
     'Drag onto the timeline, or double-click / Shift+Enter to insert at the playhead',
-    'F: star · Delete: delete (to the trash, with Undo)',
+    'F: star · K: correct the key · Delete: delete (to the trash, with Undo)',
   ].filter(Boolean).join('\n');
 }
 
@@ -252,6 +254,7 @@ function addTakeControls(li, clip) {
     if (!hasKeyboardFocus(li)) return; // focused by a click or a drag: F / Delete belong to the timeline
     if (e.key === 'f' || e.key === 'F') onStar();
     else if (e.key === 'Delete') onDelete();
+    else if ((e.key === 'k' || e.key === 'K') && li.querySelector('.clip-key-badge')) li.querySelector('.clip-key-badge').click();
     else return;
     e.preventDefault();
     e.stopPropagation(); // F zooms and Delete deletes timeline clips everywhere else
@@ -263,8 +266,9 @@ function addTakeControls(li, clip) {
 function clipRow(clip, prefix = '') {
   const li = document.createElement('li');
   li.className = 'clip-row';
-  li.tabIndex = 0;
+  li.tabIndex = -1; // the list is one Tab stop (rovingRow): arrows move between rows
   li.dataset.filename = clip.filename;
+  li.setAttribute('aria-keyshortcuts', 'Enter Shift+Enter F K Delete');
   li.title = clipTooltip(clip);
 
   const body = document.createElement('div');
@@ -297,8 +301,27 @@ function clipRow(clip, prefix = '') {
   return li;
 }
 
+/** What a row shows: when this is unchanged the existing row (and its focus) is kept. */
+function rowSignature(clip, prefix, ctxSig) {
+  const time = formatTime(clip.created_at || clip.modified); // "5m ago" moves on
+  return JSON.stringify([clip, prefix, clipDisplayName(clip.filename), time, ctxSig]);
+}
+
+/** The row for `clip`, reused when nothing it shows changed. */
+function cachedRow(clip, prefix, used, ctxSig) {
+  const key = `${prefix}\u0000${clip.filename}`;
+  const sig = rowSignature(clip, prefix, ctxSig);
+  let entry = rowCache.get(key);
+  if (!entry || entry.sig !== sig) {
+    entry = { li: clipRow(clip, prefix), sig };
+    rowCache.set(key, entry);
+  }
+  used.add(key);
+  return entry.li;
+}
+
 /** Variation runs from the Generate panel, shown as groups above the other clips. */
-function renderVariationGroups(list, clips) {
+function renderVariationGroups(nodes, clips, used, ctxSig) {
   const byName = new Map(clips.map((c) => [c.filename, c]));
   const grouped = new Set();
   for (const g of getVariationGroups()) {
@@ -319,12 +342,12 @@ function renderVariationGroups(list, clips) {
     play.title = 'Play the takes one after another';
     play.addEventListener('click', () => toggleAudition(takes, { onChange: () => renderClipList() }));
     head.append(title, play);
-    list.appendChild(head);
+    nodes.push(head);
 
     takes.forEach((f, i) => {
-      const li = clipRow(byName.get(f), `Take ${i + 1}`);
+      const li = cachedRow(byName.get(f), `Take ${i + 1}`, used, ctxSig);
       li.classList.add('clip-take');
-      list.appendChild(li);
+      nodes.push(li);
     });
   }
   return grouped;
@@ -337,6 +360,31 @@ function message(text, kind = '') {
   return li;
 }
 
+/**
+ * Put `nodes` into `list` in order, moving only what is out of place, and give focus back
+ * to the row that had it (a moved element loses focus).
+ */
+function reconcile(list, nodes) {
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const keepKeyboard = active?.dataset.keyboardFocus;
+  const wanted = new Set(nodes);
+  for (const child of [...list.children]) if (!wanted.has(child)) child.remove();
+  nodes.forEach((node, i) => {
+    if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
+  });
+  if (active && document.activeElement !== active && active.isConnected) {
+    active.focus({ preventScroll: true });
+    if (keepKeyboard) active.dataset.keyboardFocus = keepKeyboard;
+  }
+}
+
+/** The list's single Tab stop: the focused row, else the first row (roving tabindex). */
+function rovingRow(list) {
+  const rows = [...list.querySelectorAll('li.clip-row')];
+  const current = rows.find((r) => r === document.activeElement) || rows.find((r) => r.tabIndex === 0) || rows[0];
+  for (const r of rows) r.tabIndex = r === current ? 0 : -1;
+}
+
 /** Render the current clips (after fetch, sort, filter, history or decorator changes). */
 export function renderClipList() {
   renderChips();
@@ -346,9 +394,9 @@ export function renderClipList() {
   const filtering = isFiltering(filter, ctx);
   const visible = filtering ? filterClips(lastClips, filter, ctx) : lastClips;
   updateCount(visible.length, lastClips.length, filtering);
-  list.replaceChildren();
   if (!lastClips.length) {
-    list.append(message('No clips found.'));
+    rowCache.clear();
+    list.replaceChildren(message('No clips found.'));
     return;
   }
   if (!visible.length) {
@@ -358,19 +406,31 @@ export function renderClipList() {
     clear.textContent = 'Clear filters';
     clear.addEventListener('click', clearLibraryFilter);
     li.append(clear);
-    list.append(li);
+    list.replaceChildren(li);
     return;
   }
-  const grouped = renderVariationGroups(list, visible);
+  const nodes = [];
+  const used = new Set();
+  // Badge tints depend on the project tempo and key; a new decorator redraws every row.
+  const ctxSig = JSON.stringify([rowEpoch, ctx.projectBpm, ctx.projectKey]);
+  const grouped = renderVariationGroups(nodes, visible, used, ctxSig);
   for (const clip of sortClips(visible)) {
-    if (!grouped.has(clip.filename)) list.appendChild(clipRow(clip));
+    if (!grouped.has(clip.filename)) nodes.push(cachedRow(clip, '', used, ctxSig));
   }
+  for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
+  reconcile(list, nodes);
+  rovingRow(list);
 }
 
 // ── Loading + live updates ──────────────────────────────────────────────────
 
 let clipEvents = null;
 let clipEventsTimer = null;
+
+/** Timeline clips shown as missing whose file is listed again (a restored take) load it. */
+function clipsListed() {
+  filesAvailable(lastClips.map((c) => c.filename));
+}
 
 /** Refresh the library when the backend reports new or changed clips. Idempotent. */
 function subscribeClipEvents() {
@@ -382,6 +442,7 @@ function subscribeClipEvents() {
       try {
         lastClips = (await fetchClips()) || [];
         loaded = true;
+        clipsListed();
         renderClipList();
       } catch { /* next event or manual refresh will retry */ }
     }, 300);
@@ -396,6 +457,7 @@ export async function refreshClipLibrary() {
   try {
     lastClips = (await fetchClips()) || [];
     loaded = true;
+    clipsListed();
   } catch (err) {
     list.replaceChildren(message(`Error: ${err.message}`, 'error'));
     return;
@@ -406,6 +468,7 @@ export async function refreshClipLibrary() {
 /** fn(li, clip) runs for every rendered library row. Re-renders the current list. */
 export function setClipRowDecorator(fn) {
   rowDecorator = fn;
+  rowEpoch += 1;
   renderClipList();
 }
 
@@ -437,12 +500,20 @@ export function initLibrary(opts = {}) {
     });
   }
   el('clip-chips')?.addEventListener('click', onChipClick);
-  // Arrow keys move between rows (Enter previews the focused one).
-  el('clip-list')?.addEventListener('keydown', (e) => {
-    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !e.target.matches?.('li.clip-row')) return;
+  // The list is one Tab stop; arrows, Home and End move between rows (Enter previews).
+  const list = el('clip-list');
+  list?.addEventListener('keydown', (e) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || !e.target.matches?.('li.clip-row')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     e.preventDefault();
-    const all = [...el('clip-list').querySelectorAll('li.clip-row')];
-    all[all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    const all = [...list.querySelectorAll('li.clip-row')];
+    const i = all.indexOf(e.target);
+    const next = e.key === 'Home' ? all[0] : e.key === 'End' ? all[all.length - 1]
+      : all[i + (e.key === 'ArrowDown' ? 1 : -1)];
+    next?.focus();
+  });
+  list?.addEventListener('focusin', (e) => {
+    if (e.target.matches?.('li.clip-row')) rovingRow(list);
   });
   renderChips();
   initPreviewUi();

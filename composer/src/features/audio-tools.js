@@ -151,9 +151,10 @@ function decorateRow(li, clip) {
     b.type = 'button';
     b.className = `clip-badge clip-key-badge${badge.keyWarn ? ' warn' : ''}${meta.keySource === 'manual' ? ' manual' : ''}`;
     b.textContent = badge.keyText;
-    b.title = `${keyDescription(meta)}\nClick to correct the key`;
+    b.title = `${keyDescription(meta)}\nClick (or K on the focused row) to correct the key`;
     b.setAttribute('aria-label', `${keyDescription(meta)}. Correct the key`);
     b.draggable = false;
+    b.tabIndex = -1; // the row is the keyboard target (K): the list stays one Tab stop
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       correctKey(clip.filename, meta);

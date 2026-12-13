@@ -1,16 +1,17 @@
 /**
  * Waveform drawing with a bitmap cache.
  *
- * One loop pass of a clip is rendered once per zoom level into an offscreen bitmap
- * (from multi-resolution peaks, see audio/peaks-source.js) and then blitted for each
- * visible pass. Very wide passes (deep zoom on long clips) skip the cache and draw only
- * the visible columns.
+ * A file's waveform is rendered per zoom level in fixed-width tiles of file time
+ * (model/wavetiles.js, from multi-resolution peaks, see audio/peaks-source.js) and the
+ * tiles a clip's visible passes need are blitted. Tiles don't depend on a clip's offset or
+ * length, so trimming draws nothing new, split halves and copies share them, and a zoom
+ * step renders only the visible tiles.
  */
 import { pickLevel, columnPeak } from '../model/peaks.js';
 import { ByteLRU } from '../model/lru.js';
+import { TILE_PX, tileSpans, tileKey } from '../model/wavetiles.js';
 import { peaksForClip } from '../audio/peaks-source.js';
 
-const MAX_BITMAP_PX = 8192;                 // device pixels
 const BITMAP_CACHE_BYTES = 192 * 1024 ** 2; // RGBA bytes
 
 const bitmaps = new ByteLRU(BITMAP_CACHE_BYTES, (c) => c.width * c.height * 4);
@@ -23,46 +24,43 @@ function makeCanvas(w, h) {
   return c;
 }
 
-/** Fill waveform columns [px0, px1) of one pass into ctx (CSS px), x relative to the pass start. */
-function fillColumns(ctx, levels, clip, pps, px0, px1, originX, y, h) {
+/** Tile k of a file's waveform at `pps`: file time [k·TILE_PX/pps, (k+1)·TILE_PX/pps). */
+function tileBitmap(levels, filename, pps, k, h, color, dpr) {
+  const key = tileKey(filename, pps, k, h, color, dpr);
+  let bmp = bitmaps.get(key);
+  if (bmp) return bmp;
+  bmp = makeCanvas(Math.ceil(TILE_PX * dpr), Math.ceil(h * dpr));
+  const ctx = bmp.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = color;
   const level = pickLevel(levels, pps);
   const sr = levels.sampleRate;
-  const mid = y + h / 2;
+  const fileEnd = (level.data.length / 2) * level.samplesPerPeak / sr;
+  const t0 = (k * TILE_PX) / pps;
+  const mid = h / 2;
   const halfH = h / 2 - 4;
-  const offset = clip.offset || 0;
-  const passW = clip.duration * pps;
   ctx.beginPath();
-  for (let px = Math.max(0, Math.floor(px0)); px < Math.min(px1, passW); px++) {
-    const t0 = offset + px / pps;
-    const [min, max] = columnPeak(level, sr, t0, t0 + 1 / pps);
-    ctx.rect(originX + px, mid + min * halfH, 1, Math.max(1, (max - min) * halfH));
+  for (let px = 0; px < TILE_PX; px++) {
+    const t = t0 + px / pps;
+    if (t >= fileEnd) break;
+    const [min, max] = columnPeak(level, sr, t, t + 1 / pps);
+    ctx.rect(px, mid + min * halfH, 1, Math.max(1, (max - min) * halfH));
   }
   ctx.fill();
-}
-
-function passBitmap(levels, clip, pps, h, color, dpr) {
-  const key = `${clip.filename}|${clip.offset || 0}|${clip.duration}|${pps.toFixed(4)}|${h}|${color}|${dpr}`;
-  let bmp = bitmaps.get(key);
-  if (!bmp) {
-    const w = Math.max(1, Math.ceil(clip.duration * pps));
-    bmp = makeCanvas(Math.ceil(w * dpr), Math.ceil(h * dpr));
-    const bctx = bmp.getContext('2d');
-    bctx.scale(dpr, dpr);
-    bctx.fillStyle = color;
-    fillColumns(bctx, levels, clip, pps, 0, w, 0, 0, h);
-    bitmaps.set(key, bmp);
-  }
+  bitmaps.set(key, bmp);
   return bmp;
 }
 
 /**
  * Draw a clip's waveform for all its loop passes, limited to [viewLeft, viewRight].
  * `x` is the clip's start; with a `phase` the first pass is drawn from mid-segment.
+ * The first pass is brighter than the repeats; both multiply the caller's alpha (a muted
+ * clip stays dimmed).
  * @returns {boolean} false when peaks aren't available yet
  */
 export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, viewRight, dpr = 1 }) {
   const levels = peaksForClip(clip);
-  if (!levels || !(clip.duration > 0)) return false;
+  if (!levels || !(clip.duration > 0) || !(pps > 0)) return false;
   const passW = clip.duration * pps;
   const totalW = passW * clip.loopCount;
   const left = Math.max(x, viewLeft);
@@ -70,27 +68,25 @@ export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, vie
   if (right <= left) return true;
 
   const phase = clip.phase || 0;
+  const offset = clip.offset || 0;
   const originX = x - phase * pps; // where pass 0 would start
   const passCount = Math.ceil((phase + clip.duration * clip.loopCount) / clip.duration - 1e-9);
-  const useBitmap = passW * dpr <= MAX_BITMAP_PX;
-  const bmp = useBitmap ? passBitmap(levels, clip, pps, h, color, dpr) : null;
   const first = Math.max(0, Math.floor((left - originX) / passW));
   const last = Math.min(passCount - 1, Math.floor((right - originX) / passW));
 
   ctx.save();
-  ctx.fillStyle = color;
+  const baseAlpha = ctx.globalAlpha;
   for (let i = first; i <= last; i++) {
     const passX = originX + i * passW;
     const s = Math.max(left, passX);
     const e = Math.min(right, passX + passW);
     if (e <= s) continue;
-    ctx.globalAlpha = i === 0 ? 0.8 : 0.5;
-    if (bmp) {
-      const sx = (s - passX) * dpr;
-      const sw = Math.min(bmp.width - sx, (e - s) * dpr);
-      if (sw > 0) ctx.drawImage(bmp, sx, 0, sw, bmp.height, s, y, sw / dpr, h);
-    } else {
-      fillColumns(ctx, levels, clip, pps, s - passX, e - passX, passX, y, h);
+    ctx.globalAlpha = baseAlpha * (i === 0 ? 0.8 : 0.5);
+    // File time 0 snapped to a device pixel, so tile edges meet without a seam.
+    const fileX0 = Math.round((passX - offset * pps) * dpr) / dpr;
+    for (const t of tileSpans(fileX0, 0, pps, s, e)) {
+      const bmp = tileBitmap(levels, clip.filename, pps, t.k, h, color, dpr);
+      ctx.drawImage(bmp, t.sx * dpr, 0, t.w * dpr, bmp.height, t.x, y, t.w, h);
     }
   }
   ctx.restore();

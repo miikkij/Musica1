@@ -9,9 +9,11 @@ vi.mock('../src/audio/buffers.js', () => ({
   })),
   getCachedBuffer: vi.fn(() => null),
   clearBufferCache: vi.fn(),
+  pinBuffers: vi.fn(),
 }));
 
 const store = await import('../src/store.js');
+const buffers = await import('../src/audio/buffers.js');
 const { deserializeProject } = await import('../src/model/project.js');
 
 const project = (name, files) => deserializeProject({
@@ -141,5 +143,46 @@ describe('gestures', () => {
     await drop;
     expect(seen).toEqual([0]); // finished before the new track existed
     expect(store.historyInfo().undoLabel).toBe('Add clip');
+  });
+});
+
+describe('audio across undo/redo', () => {
+  it('undo and redo reuse the clips\' audio instead of decoding again', async () => {
+    const loading = store.loadDocument(project('A', ['a.wav']));
+    await flushLoads();
+    await loading;
+    const clip = store.doc.tracks[0].clips[0];
+    const buffer = clip.buffer;
+    clip.startTime = 2;
+    store.commit('Move clip');
+    buffers.loadAudioBuffer.mockClear();
+    store.undo();
+    expect(store.doc.tracks[0].clips[0].buffer).toBe(buffer);
+    store.redo();
+    expect(store.doc.tracks[0].clips[0].buffer).toBe(buffer);
+    expect(buffers.loadAudioBuffer).not.toHaveBeenCalled();
+  });
+
+  it('pins the files on the timeline after every committed change', async () => {
+    const loading = store.loadDocument(project('A', ['a.wav', 'b.wav']));
+    await flushLoads();
+    await loading;
+    expect([...buffers.pinBuffers.mock.lastCall[0]].sort()).toEqual(['a.wav', 'b.wav']);
+    store.doc.tracks.splice(1, 1);
+    store.commit('Delete track');
+    expect([...buffers.pinBuffers.mock.lastCall[0]]).toEqual(['a.wav']);
+  });
+
+  it('a missing clip loads its audio once its file is listed again', async () => {
+    const loading = store.loadDocument(project('A', ['gone.wav']));
+    pendingLoads.shift().reject(new Error('HTTP 404'));
+    expect((await loading).missing).toEqual(['gone.wav']);
+    const clip = store.doc.tracks[0].clips[0];
+    expect(clip.missing).toBe(true);
+    expect(store.filesAvailable(['other.wav'])).toBe(0);
+    expect(store.filesAvailable(['gone.wav'])).toBe(1);
+    expect(clip.missing).toBe(false);
+    await flushLoads();
+    expect(clip.buffer).toEqual({ duration: 4, filename: 'gone.wav' });
   });
 });

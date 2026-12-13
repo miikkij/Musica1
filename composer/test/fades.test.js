@@ -5,6 +5,7 @@ import {
   DECLICK, equalPower, effectiveFades, fadeGainAt, clipEnvelope, envelopeEvents, evaluateEvents,
   envelopeParamOps, curveAsRamps, CURVE_GAP,
   isSeamless, seamEdges, declickOptions, fadeProgress, fadeProgressFields, passEnvelopeOptions, crossfadeEdges,
+  makeEdgeMemo, edgeSignature,
 } from '../src/model/fades.js';
 import { splitClipFields } from '../src/model/clipedit.js';
 import { passesInWindow } from '../src/model/loop.js';
@@ -401,3 +402,32 @@ describe('crossfades across a split', () => {
   }
 });
 
+
+describe('edge memo', () => {
+  const clip = (id, startTime, extra = {}) => ({ id, filename: 'a.wav', startTime, offset: 0, duration: 4, loopCount: 1, ...extra });
+
+  it('recomputes seams and crossfades only when the clip structure changed', () => {
+    const memo = makeEdgeMemo();
+    const track = { clips: [clip('L', 0), clip('R', 4, { offset: 4 })] };
+    const first = memo(track);
+    expect(first.seams.get('L')).toEqual({ in: false, out: true });
+    expect(memo(track)).toBe(first);
+    track.clips[1].fadeIn = 0.5; // fades don't change seams or crossfades
+    expect(memo(track)).toBe(first);
+    track.clips[1].startTime = 3; // now they overlap: no seam, a crossfade
+    const moved = memo(track);
+    expect(moved).not.toBe(first);
+    expect(moved.seams.size).toBe(0);
+    expect(moved.xfades.get('L').out).toBeCloseTo(1);
+    track.clips[1].mute = true;
+    expect(memo(track).xfades.size).toBe(0);
+  });
+
+  it('the signature covers every field the edges read', () => {
+    const base = clip('A', 0);
+    const sig = edgeSignature([base]);
+    for (const [k, v] of Object.entries({ id: 'B', filename: 'b.wav', startTime: 1, offset: 1, duration: 3, loopCount: 2, phase: 1, mute: true, missing: true })) {
+      expect(edgeSignature([{ ...base, [k]: v }])).not.toBe(sig);
+    }
+  });
+});

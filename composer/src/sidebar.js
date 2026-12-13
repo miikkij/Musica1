@@ -1,39 +1,11 @@
 import { DEFAULT_GEN_OPTS, SAMPLERS, sanitizeGenOpts } from './model/genopts.js';
 import { showDialog } from './toast.js';
+import {
+  TAG_DICTIONARY, TAG_CATEGORIES, EXAMPLE_PROMPTS, suggestTags, acceptTag, randomPrompt,
+} from './model/prompttags.js';
 import { initGeneratePanelForm } from './features/generate/panel.js';
 import { initLibrary } from './features/library/library.js';
 import { initSidebarLayout } from './features/library/sidebar-layout.js';
-
-/** Tag dictionary for autocomplete and random prompt generation */
-const TAG_DICTIONARY = {
-  instrument: [
-    'Synth Lead', 'Synth Bass', 'Rhodes Piano', 'Grand Piano', 'Pluck', 'Pad',
-    'Bell', 'FM Synth', 'Violin', 'Cello', 'Flute', 'Pan Flute', 'Marimba',
-    'Electric Guitar', 'Alto Sax', 'Sub Bass', 'Reese Bass', 'Harp', 'Trumpet',
-    'Kalimba', 'Vibraphone', 'Acoustic Guitar', 'Church Organ', 'Texture',
-    'Digital Piano', 'Supersaw', 'Wavetable Bass', 'Electric Bass', 'Brass',
-    'Saxophone', 'Choir', 'Felt Piano', 'Harpsichord', 'Music Box', 'Glockenspiel',
-  ],
-  timbre: [
-    'Warm', 'Bright', 'Dark', 'Soft', 'Crisp', 'Rich', 'Airy', 'Thick',
-    'Gritty', 'Smooth', 'Metallic', 'Spacey', 'Vintage', 'Clean', 'Ambient',
-    'Wide', 'Tight', 'Deep', 'Analog', 'Punchy', 'Breathy', 'Glassy', 'Fat',
-    'Hollow', 'Dreamy', 'Sparkly', 'Present', 'Silky', 'Round', 'Snappy',
-  ],
-  fx: [
-    'Low Reverb', 'Medium Reverb', 'High Reverb', 'Low Delay', 'Medium Delay',
-    'High Delay', 'Low Distortion', 'Medium Distortion', 'Phaser', 'Chorus',
-  ],
-  behavior: [
-    'Melody', 'Chord Progression', 'Arp', 'Bassline', 'Rolling', 'Staccato',
-    'Slow Speed', 'Medium Speed', 'Fast Speed', 'Simple', 'Complex', 'Triplets', 'Alternating',
-  ],
-};
-
-/** Flat list of all tags with category labels for autocomplete */
-const ALL_TAGS = Object.entries(TAG_DICTIONARY).flatMap(
-  ([category, tags]) => tags.map(tag => ({ tag, category }))
-);
 
 /** Default sampler options */
 const defaultOpts = DEFAULT_GEN_OPTS;
@@ -49,62 +21,29 @@ function saveOpts() {
   localStorage.setItem('composer_gen_opts', JSON.stringify(advancedOpts));
 }
 
-// ── Autocomplete ────────────────────────────────────────────────────────────
+// ── Autocomplete (ARIA 1.2 combobox) ───────────────────────────────────────
+// The prompt textarea is the combobox, #prompt-autocomplete its listbox. Arrows move the
+// active option (aria-activedescendant), Enter accepts it, Escape closes; Tab leaves the
+// field as usual (it never accepts a suggestion).
 
-/** Autocomplete state */
 let acHighlight = 0;
 let acVisible = false;
 let acFiltered = [];
 let acBlurTimeout = null;
 
-/** Get the partial text being typed after the last comma */
-function getPartialTag(textarea) {
-  const val = textarea.value.substring(0, textarea.selectionStart);
-  const lastComma = val.lastIndexOf(',');
-  return (lastComma === -1 ? val : val.substring(lastComma + 1)).trim();
+function acElements() {
+  return { input: document.getElementById('gen-prompt'), list: document.getElementById('prompt-autocomplete') };
 }
 
-/** Get tags already used in the prompt */
-function getUsedTags(textarea) {
-  return textarea.value.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
-}
-
-/** Filter and render autocomplete suggestions */
+/** Filter and render suggestions for the tag being typed. */
 function updateAutocomplete(textarea) {
-  const dropdown = document.getElementById('prompt-autocomplete');
-  const partial = getPartialTag(textarea);
-
-  if (partial.length < 1) {
+  acFiltered = suggestTags(textarea.value, textarea.selectionStart);
+  if (!acFiltered.length) {
     hideAutocomplete();
     return;
   }
-
-  const used = getUsedTags(textarea);
-  const lower = partial.toLowerCase();
-
-  const matches = ALL_TAGS.filter(({ tag }) => {
-    if (used.includes(tag.toLowerCase())) return false;
-    return tag.toLowerCase().includes(lower);
-  });
-
-  matches.sort((a, b) => {
-    const aPrefix = a.tag.toLowerCase().startsWith(lower) ? 0 : 1;
-    const bPrefix = b.tag.toLowerCase().startsWith(lower) ? 0 : 1;
-    if (aPrefix !== bPrefix) return aPrefix - bPrefix;
-    return a.tag.localeCompare(b.tag);
-  });
-
-  acFiltered = matches.slice(0, 8);
-
-  if (acFiltered.length === 0) {
-    hideAutocomplete();
-    return;
-  }
-
   acHighlight = 0;
-  renderAutocomplete(dropdown);
-  dropdown.classList.add('visible');
-  acVisible = true;
+  renderAutocomplete();
 }
 
 /** Escape text (e.g. a negative prompt from a loaded project) before it goes into innerHTML. */
@@ -112,44 +51,52 @@ function escHtml(str) {
   return String(str).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
-/** Render the filtered suggestions into the dropdown */
-function renderAutocomplete(dropdown) {
-  dropdown.innerHTML = acFiltered.map((item, i) => `
-    <div class="ac-item${i === acHighlight ? ' active' : ''}" data-index="${i}">
-      <span class="ac-tag">${item.tag}</span>
-      <span class="ac-category ac-cat-${item.category}">${item.category}</span>
-    </div>
-  `).join('');
+/** Render the options and point the combobox at the active one. */
+function renderAutocomplete() {
+  const { input, list } = acElements();
+  list.replaceChildren(...acFiltered.map((item, i) => {
+    const opt = document.createElement('div');
+    opt.className = `ac-item${i === acHighlight ? ' active' : ''}`;
+    opt.id = `ac-opt-${i}`;
+    opt.setAttribute('role', 'option');
+    opt.setAttribute('aria-selected', String(i === acHighlight));
+    opt.dataset.index = String(i);
+    const tag = document.createElement('span');
+    tag.className = 'ac-tag';
+    tag.textContent = item.tag;
+    const cat = document.createElement('span');
+    cat.className = `ac-category ac-cat-${item.category}`;
+    cat.textContent = item.category;
+    opt.append(tag, cat);
+    return opt;
+  }));
+  list.classList.add('visible');
+  acVisible = true;
+  input.setAttribute('aria-expanded', 'true');
+  input.setAttribute('aria-activedescendant', `ac-opt-${acHighlight}`);
+  list.querySelector('.ac-item.active')?.scrollIntoView?.({ block: 'nearest' });
 }
 
-/** Hide the autocomplete dropdown */
+/** Hide the suggestions. */
 function hideAutocomplete() {
-  const dropdown = document.getElementById('prompt-autocomplete');
-  if (dropdown) dropdown.classList.remove('visible');
+  const { input, list } = acElements();
+  if (list) {
+    list.classList.remove('visible');
+    list.replaceChildren();
+  }
+  input?.setAttribute('aria-expanded', 'false');
+  input?.removeAttribute('aria-activedescendant');
   acVisible = false;
   acFiltered = [];
 }
 
-/** Accept the currently highlighted suggestion */
+/** Accept the active suggestion. */
 function acceptSuggestion(textarea) {
-  if (!acVisible || acFiltered.length === 0) return false;
-
-  const selected = acFiltered[acHighlight];
+  const selected = acVisible && acFiltered[acHighlight];
   if (!selected) return false;
-
-  const val = textarea.value;
-  const cursorPos = textarea.selectionStart;
-  const beforeCursor = val.substring(0, cursorPos);
-  const afterCursor = val.substring(cursorPos);
-
-  const lastComma = beforeCursor.lastIndexOf(',');
-  const before = lastComma === -1 ? '' : beforeCursor.substring(0, lastComma + 1) + ' ';
-  const newVal = before + selected.tag + ', ' + afterCursor.trimStart();
-
-  textarea.value = newVal;
-  const newPos = before.length + selected.tag.length + 2;
-  textarea.setSelectionRange(newPos, newPos);
-
+  const next = acceptTag(textarea.value, textarea.selectionStart, selected.tag);
+  textarea.value = next.value;
+  textarea.setSelectionRange(next.cursor, next.cursor);
   hideAutocomplete();
   return true;
 }
@@ -279,55 +226,44 @@ function showOptionsModal() {
 
 // ── Prompt Help ─────────────────────────────────────────────────────────────
 
+/** Prompt Guide: built from the tag dictionary, so it lists exactly what autocomplete offers. */
+function promptGuideHtml() {
+  const box = document.createElement('div');
+  box.className = 'prompt-guide';
+  const add = (tag, text, cls) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    box.appendChild(n);
+    return n;
+  };
+  add('h4', 'How to write prompts', 'pg-title');
+  add('p', 'Foundation-1 uses tag-based prompts. Combine tags from these categories (autocomplete offers them as you type):');
+  TAG_CATEGORIES.forEach((c, i) => {
+    add('h4', `${i + 1}. ${c.title} (${c.hint})`, `pg-cat ac-cat-${c.id}`);
+    add('p', TAG_DICTIONARY[c.id].join(', '), 'pg-tags');
+  });
+  add('h4', 'Example prompts', 'pg-title');
+  for (const ex of EXAMPLE_PROMPTS) add('p', ex, 'pg-example');
+  add('h4', 'Tips', 'pg-cat');
+  const tips = add('ul', null, 'pg-tips');
+  for (const t of [
+    'BPM, bars and key are set automatically from the project settings',
+    'Start simple (instrument + 2-3 timbre tags), add more if needed',
+    'Seed = -1 means random. Set a specific seed to reproduce results',
+    'More steps = better quality but slower (75-150 is good)',
+    'CFG scale controls how closely it follows the prompt (5-9 works well)',
+  ]) {
+    const li = document.createElement('li');
+    li.textContent = t;
+    tips.appendChild(li);
+  }
+  return box.outerHTML; // static text only, all set through textContent
+}
+
 /** Show prompt help dialog */
 function showPromptHelp() {
-  const html = `
-    <div style="font-size:12px;max-width:500px;max-height:400px;overflow-y:auto;line-height:1.5;">
-      <h4 style="color:#e94560;margin:0 0 8px">How to Write Prompts</h4>
-      <p>Foundation-1 uses <b>tag-based prompts</b>. Combine tags from these categories:</p>
-
-      <h4 style="color:#4dabf7;margin:12px 0 4px">1. Instrument (pick one or two)</h4>
-      <p style="color:#aaa">Synth Lead, Synth Bass, Rhodes Piano, Grand Piano, Pluck, Pad, Bell,
-      FM Synth, Violin, Cello, Flute, Pan Flute, Marimba, Electric Guitar,
-      Saxophone, Alto Sax, Sub Bass, Reese Bass, Harp, Trumpet, Brass,
-      Kalimba, Vibraphone, Acoustic Guitar, Church Organ, Choir, Texture...</p>
-
-      <h4 style="color:#4dabf7;margin:12px 0 4px">2. Timbre (1-3 descriptors)</h4>
-      <p style="color:#aaa">Warm, Bright, Dark, Soft, Crisp, Rich, Airy, Thick, Gritty, Smooth,
-      Metallic, Spacey, Vintage, Clean, Ambient, Wide, Tight, Deep, Analog,
-      Punchy, Breathy, Glassy, Fat, Hollow, Dreamy, Sparkly...</p>
-
-      <h4 style="color:#4dabf7;margin:12px 0 4px">3. FX (optional)</h4>
-      <p style="color:#aaa">Low/Medium/High Reverb, Low/Medium/High Delay,
-      Ping Pong Delay, Low/Medium/High Distortion, Phaser, Chorus, Flanger...</p>
-
-      <h4 style="color:#4dabf7;margin:12px 0 4px">4. Musical Behavior (optional)</h4>
-      <p style="color:#aaa">Melody, Chord Progression, Arp, Bassline, Rolling, Staccato,
-      Legato, Slow/Medium/Fast Speed, Simple, Complex, Triplets, Alternating...</p>
-
-      <h4 style="color:#e94560;margin:12px 0 8px">Example Prompts</h4>
-      <p style="color:#ccc;background:#111;padding:6px;border-radius:4px;font-family:monospace;font-size:11px">
-        Rhodes Piano, Warm, Rich, Vintage, Medium Reverb, Chord Progression, Slow Speed
-      </p>
-      <p style="color:#ccc;background:#111;padding:6px;border-radius:4px;font-family:monospace;font-size:11px;margin-top:4px">
-        Sub Bass, Gritty, Dark, Thick, Bassline, 303, Acid
-      </p>
-      <p style="color:#ccc;background:#111;padding:6px;border-radius:4px;font-family:monospace;font-size:11px;margin-top:4px">
-        Kalimba, Sparkly, Bright, Airy, Medium Reverb, Arp, Fast Speed
-      </p>
-
-      <h4 style="color:#4dabf7;margin:12px 0 4px">Tips</h4>
-      <ul style="color:#aaa;padding-left:16px">
-        <li>BPM, Bars, Key are set automatically from project settings</li>
-        <li>Start simple (instrument + 2-3 timbre tags), add more if needed</li>
-        <li>Seed = -1 means random. Set a specific seed to reproduce results</li>
-        <li>More steps = better quality but slower (75-150 is good)</li>
-        <li>CFG scale controls how closely it follows the prompt (5-9 works well)</li>
-      </ul>
-    </div>
-  `;
-
-  showDialog('Prompt Guide', html, [
+  showDialog('Prompt Guide', promptGuideHtml(), [
     { label: 'OK', primary: true, action: () => {} },
   ]);
 }
@@ -454,7 +390,7 @@ export function initGeneratePanel(projectState) {
   const randBtn = document.getElementById('btn-random-prompt');
   if (randBtn) {
     randBtn.addEventListener('click', () => {
-      const prompt = generateRandomPrompt();
+      const prompt = randomPrompt();
       document.getElementById('gen-prompt').value = prompt;
     });
   }
@@ -467,23 +403,31 @@ export function initGeneratePanel(projectState) {
     updateAutocomplete(promptTextarea);
   });
 
+  promptTextarea.setAttribute('role', 'combobox');
+  promptTextarea.setAttribute('aria-autocomplete', 'list');
+  promptTextarea.setAttribute('aria-controls', 'prompt-autocomplete');
+  promptTextarea.setAttribute('aria-expanded', 'false');
+  acDropdown.setAttribute('role', 'listbox');
+  acDropdown.setAttribute('aria-label', 'Tag suggestions');
+
   promptTextarea.addEventListener('keydown', (e) => {
     if (!acVisible) return;
-
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       acHighlight = (acHighlight + 1) % acFiltered.length;
-      renderAutocomplete(acDropdown);
+      renderAutocomplete();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       acHighlight = (acHighlight - 1 + acFiltered.length) % acFiltered.length;
-      renderAutocomplete(acDropdown);
-    } else if (e.key === 'Enter' || e.key === 'Tab') {
-      if (acceptSuggestion(promptTextarea)) {
-        e.preventDefault();
-      }
+      renderAutocomplete();
+    } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+      if (acceptSuggestion(promptTextarea)) e.preventDefault();
     } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation(); // closes the list only, not a dialog or the selection
       hideAutocomplete();
+    } else if (e.key === 'Tab') {
+      hideAutocomplete(); // focus moves on; nothing is inserted
     }
   });
 
@@ -507,9 +451,9 @@ export function initGeneratePanel(projectState) {
 
   acDropdown.addEventListener('mouseover', (e) => {
     const item = e.target.closest('.ac-item');
-    if (item) {
+    if (item && Number(item.dataset.index) !== acHighlight) {
       acHighlight = parseInt(item.dataset.index, 10);
-      renderAutocomplete(acDropdown);
+      renderAutocomplete();
     }
   });
 
@@ -524,21 +468,3 @@ export function initGeneratePanel(projectState) {
 // ── Random Prompt ───────────────────────────────────────────────────────────
 
 /** Generate a random prompt combining instrument + timbre + optional FX */
-function generateRandomPrompt() {
-  const fx = [...TAG_DICTIONARY.fx, '', '', '', ''];
-  const behaviors = [...TAG_DICTIONARY.behavior, '', '', ''];
-
-  const pick = (arr, n) => {
-    const shuffled = [...arr].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, n).filter(Boolean);
-  };
-
-  const parts = [
-    ...pick(TAG_DICTIONARY.instrument, 1),
-    ...pick(TAG_DICTIONARY.timbre, 2 + Math.floor(Math.random() * 2)),
-    ...pick(fx, 1),
-    ...pick(behaviors, 1),
-  ];
-
-  return parts.filter(Boolean).join(', ');
-}

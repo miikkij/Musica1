@@ -144,6 +144,26 @@ test('Mute Clip toggles one clip, undoably', async ({ page, pageErrors }) => {
   await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBeUndefined();
 });
 
+test('a muted clip\'s waveform is dimmed with the clip', async ({ page, pageErrors }) => {
+  await setup(page);
+  // Brightness in the middle of the clip, where the (full-scale sine) waveform is drawn.
+  const contrast = () => page.evaluate(({ x, y }) => {
+    const c = document.getElementById('timeline-canvas');
+    const k = c.width / c.getBoundingClientRect().width;
+    const data = c.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), 5, 5).data;
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += data[i] + data[i + 1] + data[i + 2];
+    return sum / (data.length / 4);
+  }, { x: timeX(1.0), y: trackY(0) });
+  await expect.poll(contrast).toBeGreaterThan(150); // peaks drawn
+  const before = await contrast();
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
+  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBe(true);
+  await expect.poll(contrast).toBeLessThan(before * 0.75); // ~0.6 dimmed; 1.0 when the waveform ignored it
+  expect(pageErrors).toEqual([]);
+});
+
 test('rewrite a Flash song from the playhead: retake job, new take on its own track, original muted', async ({ page, pageErrors }) => {
   const session = 'a'.repeat(32);
   const flashProject = {

@@ -329,6 +329,35 @@ export function crossfadeEdges(clips) {
   return out;
 }
 
+/** Everything seamEdges() and crossfadeEdges() read from a track's clips, as one string. */
+export function edgeSignature(clips) {
+  let key = '';
+  for (const c of clips || []) {
+    if (!c) continue;
+    key += `${c.id}:${c.filename}:${c.startTime}:${c.offset || 0}:${c.duration}:${c.loopCount}:`
+      + `${c.phase || 0}:${c.mute ? 1 : 0}${c.missing ? 1 : 0}|`;
+  }
+  return key;
+}
+
+/**
+ * A memo of seamEdges() + crossfadeEdges() per track, recomputed only when the track's clip
+ * structure (edgeSignature) changed: the scheduler asks every window, the timeline every
+ * redraw. Returns `(track) => {seams, xfades}`; the maps are shared, read them only.
+ */
+export function makeEdgeMemo() {
+  const memo = new WeakMap(); // track object -> {key, seams, xfades}
+  return (track) => {
+    const key = edgeSignature(track.clips);
+    let m = memo.get(track);
+    if (!m || m.key !== key) {
+      m = { key, seams: seamEdges(track.clips), xfades: crossfadeEdges(track.clips) };
+      memo.set(track, m);
+    }
+    return m;
+  };
+}
+
 /**
  * clipEnvelope options for a clip from seamEdges() (seamless edges get no de-click) and,
  * optionally, crossfadeEdges() (overlaps fade over at least the overlap).

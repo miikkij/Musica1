@@ -24,7 +24,7 @@ import {
 } from './model/markers.js';
 import { newId } from './model/ids.js';
 import { clampTrackHeight } from './model/trackheader.js';
-import { loadAudioBuffer, getCachedBuffer, clearBufferCache } from './audio/buffers.js';
+import { loadAudioBuffer, getCachedBuffer, clearBufferCache, pinBuffers } from './audio/buffers.js';
 
 // Document model (project format v2, see model/project.js):
 //   track: { id, name, color, volume, pan, mute, solo, automation: [{time, value}], automationVisible, extra, clips[] }
@@ -57,9 +57,21 @@ export function subscribe(event, fn) {
 }
 
 function emit(event, arg) {
+  // Every non-live change may add or remove files: keep the timeline's audio pinned.
+  if (event === 'change' && !arg?.live) pinTimelineFiles();
   for (const fn of subs[event]) {
     try { fn(arg); } catch (e) { console.error(`store ${event} listener failed:`, e); }
   }
+}
+
+let pinnedKey = '';
+function pinTimelineFiles() {
+  const files = new Set();
+  for (const t of doc.tracks) for (const c of t.clips) files.add(c.filename);
+  const key = [...files].sort().join('\n');
+  if (key === pinnedKey) return;
+  pinnedKey = key;
+  pinBuffers(files);
 }
 
 // ── Queries ──────────────────────────────────────────────────────────────────
@@ -172,8 +184,17 @@ function fallbackDuration() {
   return FALLBACK_CLIP_BARS * barDuration(doc.bpm, doc.timeSignature);
 }
 
-/** Give a clip its decoded buffer if cached; otherwise load it in the background. */
-function attachAudio(clip) {
+/**
+ * Give a clip its decoded buffer: from `reuse` (filename -> buffer of the clips being
+ * replaced), the cache, or else loaded in the background.
+ */
+function attachAudio(clip, reuse = null) {
+  const kept = reuse?.get(clip.filename);
+  if (kept) {
+    clip.buffer = kept;
+    clip.missing = false;
+    return;
+  }
   if (missingFiles.has(clip.filename)) {
     clip.buffer = null;
     clip.missing = true;
@@ -194,10 +215,33 @@ function attachAudio(clip) {
   );
 }
 
+/**
+ * These files exist (again), e.g. a restored take or a re-import: clips that showed them
+ * as missing load their audio. Not an edit (no undo step). Returns how many clips retried.
+ */
+export function filesAvailable(filenames) {
+  const present = new Set(filenames);
+  for (const f of present) missingFiles.delete(f);
+  let retried = 0;
+  for (const t of doc.tracks) {
+    for (const c of t.clips) {
+      if (c.missing && present.has(c.filename)) {
+        attachAudio(c);
+        retried += 1;
+      }
+    }
+  }
+  if (retried) emit('change', { live: true });
+  return retried;
+}
+
 /** Replace the document from a history snapshot, keeping view-only fields. */
 function applySnapshot(snap) {
   const model = deserializeProject(snap);
   const prevVisible = new Map(doc.tracks.map(t => [t.id, t.automationVisible]));
+  // The clips being replaced already hold their audio: reuse it, never decode again.
+  const reuse = new Map();
+  for (const t of doc.tracks) for (const c of t.clips) if (c.buffer) reuse.set(c.filename, c.buffer);
   doc.bpm = model.bpm;
   doc.timeSignature = model.timeSignature;
   doc.masterVolume = model.masterVolume;
@@ -207,7 +251,7 @@ function applySnapshot(snap) {
     t.automationVisible = prevVisible.get(t.id) ?? false;
     for (const c of t.clips) {
       c.trackId = t.id;
-      attachAudio(c);
+      attachAudio(c, reuse);
     }
     return t;
   });

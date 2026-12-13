@@ -246,7 +246,7 @@ test('key badges: conventional spelling, tooltip, correction dialog posts the ov
 
   const badge = page.locator('#clip-list .clip-key-badge');
   await expect(badge).toHaveText('Eb');
-  await expect(badge).toHaveAttribute('title', 'Key: Eb major (detected, confidence 0.82)\nClick to correct the key');
+  await expect(badge).toHaveAttribute('title', 'Key: Eb major (detected, confidence 0.82)\nClick (or K on the focused row) to correct the key');
 
   // Put the clip on the timeline first, so the correction also updates it.
   await dragClipToTimeline(page, file, timeX(0.5), trackY(0));
@@ -350,4 +350,53 @@ test('sidebar polish: icon-only buttons are labelled, text is at least 11px, foc
   await expect(page.locator('#clip-chips .lib-chip').first()).toBeFocused();
   const outline = await page.locator('#clip-chips .lib-chip').first().evaluate((el) => getComputedStyle(el).outlineStyle);
   expect(outline).toBe('solid');
+});
+
+test('the list is one Tab stop, and a live refresh keeps rows and the focused row', async ({ page, pageErrors }) => {
+  const api = await mockLibrary(page);
+  // Every reconnect of the event stream reports changed clips, so the library refreshes.
+  await page.route('**/api/events', (route) => route.fulfill({
+    status: 200, contentType: 'text/event-stream',
+    body: `retry: 300\n\ndata: ${JSON.stringify({ type: 'clips_changed', added: [], removed: [] })}\n\n`,
+  }));
+  await page.goto('/');
+  await expect(rows(page)).toHaveCount(5);
+  await expect(page.locator('#clip-list li.clip-row[tabindex="0"]')).toHaveCount(1);
+
+  // Tab from the last chip lands on the list once; arrows move inside it.
+  await chip(page, 'Fits key').evaluate((el) => { el.disabled = false; el.focus(); });
+  await page.keyboard.press('Tab');
+  await expect(rows(page).first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows(page).nth(1)).toBeFocused();
+  await expect(rows(page).nth(1)).toHaveAttribute('tabindex', '0');
+  await expect(rows(page).first()).toHaveAttribute('tabindex', '-1');
+  await page.keyboard.press('End');
+  await expect(rows(page).last()).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(rows(page).first()).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => !!document.activeElement.closest('#clip-list li.clip-row'))).toBe(false);
+
+  // Focus a row, then a new clip arrives: the row element and its focus stay.
+  await page.keyboard.press('Shift+Tab');
+  await expect(rows(page).first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  const focused = rows(page).nth(1);
+  const file = await focused.getAttribute('data-filename');
+  await focused.evaluate((el) => { el.__marker = true; });
+  api.clips.push('Loops/arrived_later.wav');
+  await expect(rows(page)).toHaveCount(6);
+  const still = page.locator(`#clip-list li.clip-row[data-filename="${file}"]`);
+  await expect(still).toBeFocused();
+  expect(await still.evaluate((el) => el.__marker === true)).toBe(true);
+  // ... and F still stars it (the focus still counts as keyboard focus).
+  await page.route('**/api/clips/favorite', (route) => route.fulfill({ json: { favorite: true } }));
+  await page.keyboard.press('f');
+  await expect(still.locator('.clip-star')).toHaveText('★');
+  // K opens the key correction of the focused row (its badge is no Tab stop of its own).
+  await expect(still.locator('.clip-key-badge')).toHaveAttribute('tabindex', '-1');
+  await page.keyboard.press('k');
+  await expect(page.locator('.dialog-title')).toContainText('Key of');
+  expect(pageErrors).toEqual([]);
 });

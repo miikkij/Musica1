@@ -12,7 +12,7 @@ import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
-import { envelopeEvents, seamEdges, crossfadeEdges, passEnvelopeOptions } from '../model/fades.js';
+import { envelopeEvents, makeEdgeMemo, passEnvelopeOptions } from '../model/fades.js';
 import { scheduleEnvelope } from './envelope.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
   structureSignature as transportSignature } from '../model/transport.js';
@@ -116,6 +116,9 @@ function scheduleClick(when, accent) {
   trackNode(osc, when + 0.06);
 }
 
+// Seams and crossfades change only with the clip structure, not every 25 ms window.
+const trackEdges = makeEdgeMemo();
+
 function scheduleWindow(w) {
   const ctxOf = (t) => w.ctx0 + (t - w.t0);
 
@@ -130,8 +133,8 @@ function scheduleWindow(w) {
     }
 
     // Seamless seams (split halves, a loop continued by a copy) get no de-click ramp.
-    const seams = seamEdges(tr.clips);
-    const xfades = crossfadeEdges(tr.clips); // overlapping clips crossfade (equal-power)
+    // Overlapping clips crossfade (equal-power).
+    const { seams, xfades } = trackEdges(tr);
     for (const clip of tr.clips) {
       if (clip.missing || clip.mute || !clip.buffer) continue;
       for (const pass of passesInWindow(clip, w.t0, w.t1, { fromStart: w.fromStart, limit: w.limit, wrapped: !!w.wrapped })) {

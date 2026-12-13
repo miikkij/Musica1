@@ -12,7 +12,7 @@ import {
   baseHeight, clampScrollY, getTrackHeight, invalidateLayout, layoutFor, timeToX, trackYOffset, tracks,
   vScrollThumb,
 } from './geometry.js';
-import { crossfadeEdges } from '../model/fades.js';
+import { makeEdgeMemo } from '../model/fades.js';
 import { S } from './state.js';
 
 export const drawListeners = []; // run after every static redraw (the minimap follows it)
@@ -217,6 +217,8 @@ export function drawVScrollbar(displayW, displayH) {
   ctx.fillRect(displayW - VSCROLL_WIDTH + 1, thumb.y, VSCROLL_WIDTH - 2, thumb.h);
 }
 
+const trackEdges = makeEdgeMemo();
+
 export function drawTrack(track, index, displayW) {
   const { ctx } = S;
   const y = RULER_HEIGHT + trackYOffset(index);
@@ -227,7 +229,7 @@ export function drawTrack(track, index, displayW) {
   ctx.fillStyle = '#0d0d1a';
   ctx.fillRect(TRACK_HEADER_WIDTH, y, displayW - TRACK_HEADER_WIDTH, baseHeight(track));
 
-  const xfades = crossfadeEdges(track.clips); // overlaps are drawn as the crossfade they play
+  const { xfades } = trackEdges(track); // overlaps are drawn as the crossfade they play
   for (const clip of track.clips) {
     drawClip(clip, track, y, xfades);
   }

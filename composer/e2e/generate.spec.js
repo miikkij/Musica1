@@ -392,3 +392,41 @@ test('Listen plays an ACE Music song while it is being written', async ({ page, 
   await listen.click();
   await expect(listen).toHaveText('Listen');
 });
+
+test('prompt autocomplete is a combobox: arrows and Enter pick, Tab leaves; the guide lists the dictionary', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  await page.goto('/');
+  const input = page.locator('#gen-prompt');
+  const list = page.locator('#prompt-autocomplete');
+  await expect(input).toHaveAttribute('role', 'combobox');
+  await expect(input).toHaveAttribute('aria-expanded', 'false');
+  await expect(list).toHaveAttribute('role', 'listbox');
+
+  await input.click();
+  await page.keyboard.type('Pad, wa');
+  await expect(input).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.locator('[role="option"]')).toHaveText([/Warm/, /Wavetable Bass/]);
+  await expect(input).toHaveAttribute('aria-activedescendant', 'ac-opt-0');
+  await expect(list.locator('#ac-opt-0')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'ac-opt-1');
+  await expect(list.locator('#ac-opt-1')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(input).toHaveValue('Pad, Wavetable Bass, ');
+  await expect(input).toHaveAttribute('aria-expanded', 'false');
+
+  // Tab moves on and inserts nothing.
+  await page.keyboard.type('bri');
+  await expect(input).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Tab');
+  await expect(input).toHaveValue('Pad, Wavetable Bass, bri');
+  await expect(input).not.toBeFocused();
+  await expect(list).not.toBeVisible();
+
+  // The guide is generated from the same dictionary (Glockenspiel was missing from the old copy).
+  await page.click('#btn-gen-help');
+  const guide = page.locator('.prompt-guide');
+  await expect(guide).toContainText('Glockenspiel');
+  await expect(guide.locator('.pg-cat')).toHaveCount(5); // four categories + tips
+  expect(pageErrors).toEqual([]);
+});
