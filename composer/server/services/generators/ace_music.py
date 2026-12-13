@@ -242,7 +242,8 @@ class AceMusicGenerator:
         if configured:
             path = Path(configured)
             if not path.is_absolute() and ("/" in configured or "\\" in configured):
-                path = _config.ROOT_DIR / path
+                # Lexical, like Windows and start_ace_music.bat: POSIX would resolve ".." physically.
+                path = Path(os.path.normpath(_config.ROOT_DIR / path))
             if path.is_file():
                 return str(path.resolve())
             found = shutil.which(configured)

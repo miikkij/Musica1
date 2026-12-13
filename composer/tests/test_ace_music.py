@@ -451,7 +451,7 @@ def test_controls_follow_the_service_state(fake, acemusic_cmd, monkeypatch):
 
 
 def test_a_relative_command_is_from_the_repo_root_and_a_missing_one_falls_through(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "ROOT_DIR", tmp_path / "Musica1")
+    monkeypatch.setattr(config, "ROOT_DIR", tmp_path / "Musica1")   # needn't exist: resolved lexically
     (tmp_path / "ACE-Music" / "bin").mkdir(parents=True)
     exe = tmp_path / "ACE-Music" / "bin" / "acemusic.exe"
     exe.write_bytes(b"")
