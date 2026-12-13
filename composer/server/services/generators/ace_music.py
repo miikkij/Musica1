@@ -40,10 +40,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
+import logging
+
 import httpx
 
 import composer.server.config as _config
-from composer.server.services import analysis
+from composer.server.services import abc, analysis
 from composer.server.services.generators.ace_step import time_signature_numerator
 from composer.server.services.generators.base import (
     GenerationCancelled,
@@ -66,6 +68,8 @@ from composer.server.services.generators.common import (
     slug,
     unique_path,
 )
+
+log = logging.getLogger(__name__)
 
 SERVICE_NAME = "acemusic"
 PORT_RANGE = range(23765, 23785)
@@ -498,9 +502,10 @@ class AceMusicGenerator:
             meta = self._meta(request.mode, prep["meta"]["prompt"], song, sid, take_body)
             if group:
                 meta.update(group=group, take=i + 1)
+            midi = self._write_score(path, song, meta)
             analysis.set_generated(filename, generator=self.id, bpm=meta.get("bpm"), key=meta.get("key"))
-            items.append({"filename": filename, "midi": None, "meta": meta})
-            publish_clip(filename, generator=self.id, group=group)
+            items.append({"filename": filename, "midi": midi, "meta": meta})
+            publish_clip(filename, generator=self.id, midi=midi, group=group)
         report(1.0, "Done")
         return make_result(items, generator=self.id, mode=request.mode, group=group)
 
@@ -532,10 +537,38 @@ class AceMusicGenerator:
         planned = {k: source[k] for k in ("bpm", "keyscale", "timesignature") if source.get(k)}
         meta = self._meta("retake", prompt, song, sid, planned)
         meta.update(retakeOf=source_sid, keptSeconds=song.get("fork_cut") or prep["body"]["seconds"])
+        midi = self._write_score(path, song, meta)
         analysis.set_generated(filename, generator=self.id, bpm=meta.get("bpm"), key=meta.get("key"))
-        publish_clip(filename, generator=self.id)
+        publish_clip(filename, generator=self.id, midi=midi)
         report(1.0, "Done")
-        return make_result([{"filename": filename, "midi": None, "meta": meta}], generator=self.id, mode="retake")
+        return make_result([{"filename": filename, "midi": midi, "meta": meta}], generator=self.id, mode="retake")
+
+    @staticmethod
+    def _write_score(wav: Path, song: dict, meta: dict) -> str | None:
+        """Keep the score the model wrote next to the song (<stem>.abc) and as MIDI
+        (<stem>.mid, at the planned tempo, cut to the song's length) for the MIDI viewer.
+        Returns the MIDI path, or None. A score that can't be read never fails the take."""
+        text = song.get("abc")
+        if not isinstance(text, str) or not text.strip():
+            return None
+        abc_path = wav.with_suffix(".abc")
+        try:
+            _atomic_write(abc_path, text.encode("utf-8"))
+            meta["score"] = rel(abc_path)
+            data = abc.abc_to_midi(text, bpm=meta.get("bpm"), max_seconds=meta.get("duration"))
+        except Exception:   # noqa: BLE001 - an odd score must not lose the song
+            log.warning("could not convert the ACE Music score of %s", wav.name, exc_info=True)
+            return None
+        if not data:
+            return None
+        mid_path = wav.with_suffix(".mid")
+        try:
+            _atomic_write(mid_path, data)
+        except OSError:
+            log.warning("could not write %s", mid_path, exc_info=True)
+            return None
+        meta["midi"] = rel(mid_path)
+        return meta["midi"]
 
     def _meta(self, mode: str, prompt: str, song: dict, sid: str, body: dict) -> dict:
         plan = song.get("metadata") or {}
@@ -572,7 +605,7 @@ class AceMusicGenerator:
 
     def _wait(self, sid: str, report: ProgressReporter, i: int, count: int, take: str, duration: float) -> dict:
         """Follow one song's events until it ends; return what the job needs from them."""
-        song: dict[str, Any] = {"metadata": None, "seed": None, "samples": None, "score_key": None}
+        song: dict[str, Any] = {"metadata": None, "seed": None, "samples": None, "score_key": None, "abc": None}
         since = 0
         audio_end = 0
         stage = None
@@ -619,8 +652,13 @@ class AceMusicGenerator:
                         cut = ev.get("seconds", ev.get("cut"))
                         if isinstance(cut, (int, float)) and not isinstance(cut, bool):
                             song["fork_cut"] = round(float(cut), 3)
-                    elif kind == "abc_final":
-                        song["score_key"] = score_key(ev.get("text"))
+                    elif kind in ("abc", "abc_final") and isinstance(ev.get("text"), str):
+                        # abc: the score so far (a retake sends only these), abc_final: finished
+                        if kind == "abc_final" or not song.get("abc_final"):
+                            song["abc"] = ev["text"]
+                        if kind == "abc_final":
+                            song["abc_final"] = True
+                        song["score_key"] = score_key(song["abc"])
                     elif kind == "error":
                         error = ev.get("message")
                 if len(events) >= PAGE:
@@ -682,6 +720,13 @@ class AceMusicGenerator:
         finally:
             part.unlink(missing_ok=True)
         return path
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    """Write via a dot-named temp file in the same folder (never listed), then replace."""
+    tmp = path.with_name(f".{path.name}.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
 def as_beats(value: Any) -> int | None:

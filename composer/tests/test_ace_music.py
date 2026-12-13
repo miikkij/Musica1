@@ -245,10 +245,11 @@ def test_song_job_follows_the_project_and_records_the_plan(client, fake, tmp_gen
     assert (tmp_generations / filename).is_file()
     assert not list((tmp_generations / "ACE-Music" / "Songs").glob("*.part"))
     sid = next(iter(fake.sessions))
+    stem = filename[:-4]
     assert job["result"]["items"][0]["meta"] == {
         "generator": "ace_music", "mode": "song", "prompt": "synth pop, bright vocal", "seed": 42, "bpm": 124,
         "key": "A minor", "timeSignature": 4, "duration": 1.0, "aceMusicSession": sid,
-        "bpmSource": "generator", "keySource": "generator"}
+        "bpmSource": "generator", "keySource": "generator", "midi": f"{stem}.mid", "score": f"{stem}.abc"}
     assert any(e["type"] == "clip_added" and e["filename"] == filename for e in seen)
     messages = {e.get("message") for e in seen if e["type"] == "job_progress"}
     assert "Writing the score" in messages and any(m and m.endswith("of 1 s") for m in messages)
@@ -591,3 +592,34 @@ def test_retake_waits_for_the_song_to_finish(client, fake):
     assert resp.status_code == 422 and "still writing" in resp.json()["detail"]
     client.post(f"/api/jobs/{job_id}/cancel")
     jobs.wait(job_id, timeout=5)
+
+
+# ── The score as ABC and MIDI next to the take ─────────────────────────────
+
+def test_the_score_is_kept_as_abc_and_midi(client, fake, tmp_generations):
+    fake.score = 'X:1\nM:4/4\nL:1/8\nQ:1/4=120\nK:Am\n"Am"ABcd efga|'
+    job = run_job(client, {"mode": "song", "params": {"prompt": "funk", "duration": 10}})
+    item = job["result"]["items"][0]
+    stem = item["filename"][:-4]
+    assert item["midi"] == f"{stem}.mid" == item["meta"]["midi"] and item["meta"]["score"] == f"{stem}.abc"
+    assert (tmp_generations / f"{stem}.abc").read_text(encoding="utf-8") == fake.score
+    data = (tmp_generations / f"{stem}.mid").read_bytes()
+    assert data.startswith(b"MThd")
+    assert not list(tmp_generations.rglob(".*.part"))
+    clip = next(c for c in client.get("/api/clips").json() if c["filename"] == item["filename"])
+    assert clip["midi"] == f"{stem}.mid"                       # the library lists it with the take
+    # Deleting the take moves the score too, and Undo brings it back.
+    trashed = client.delete(f"/api/clips/{item['filename']}").json()
+    assert not (tmp_generations / f"{stem}.abc").exists()
+    client.post("/api/clips/restore", json={"trash": trashed["trash"]})
+    assert (tmp_generations / f"{stem}.abc").exists() and (tmp_generations / f"{stem}.mid").exists()
+
+
+def test_no_score_no_files_and_a_broken_score_never_fails_the_take(client, fake, tmp_generations, monkeypatch):
+    fake.score = None
+    item = run_job(client, {"mode": "song", "params": {"prompt": "a", "write_score": False}})["result"]["items"][0]
+    assert item["midi"] is None and "score" not in item["meta"]
+    fake.score = "X:1\nK:C\nCDEF|"
+    monkeypatch.setattr(am.abc, "abc_to_midi", lambda *a, **k: (_ for _ in ()).throw(ValueError("odd score")))
+    job = run_job(client, {"mode": "song", "params": {"prompt": "b"}})
+    assert job["state"] == "done" and job["result"]["items"][0]["midi"] is None

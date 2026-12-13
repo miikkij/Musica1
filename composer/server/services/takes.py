@@ -87,9 +87,9 @@ def resolve_take(gen_dir: Path, filename: str) -> Path:
 
 
 def _siblings(wav: Path) -> list[Path]:
-    """The WAV plus the MIDI files that belong to it."""
+    """The WAV plus the MIDI files (and an ACE Music score) that belong to it."""
     out = [wav]
-    for mid in (wav.with_suffix(".mid"), wav.with_name(f"{wav.stem}_basic_pitch.mid")):
+    for mid in (wav.with_suffix(".mid"), wav.with_name(f"{wav.stem}_basic_pitch.mid"), wav.with_suffix(".abc")):
         if mid.is_file():
             out.append(mid)
     return out

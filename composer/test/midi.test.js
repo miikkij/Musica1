@@ -96,3 +96,15 @@ describe('helpers', () => {
     expect(midiPathOf({ meta: { midi: 'x.wav' } })).toBeNull();
   });
 });
+
+describe('MIDI written from an ACE Music Flash score (composer/server/services/abc.py)', () => {
+  it('parses: one track per voice plus chords, the planned tempo and metre, cut to the song', () => {
+    const data = new Uint8Array(readFileSync(fileURLToPath(new URL('./fixtures/flash-score-waltz.mid', import.meta.url))));
+    const midi = parseMidi(data);
+    expect(midi.format).toBe(1);
+    expect(midi.tracks.map((t) => [t.name, t.noteCount])).toEqual([['Score', 0], ['Vocal', 15], ['Ins', 13], ['Chords', 30]]);
+    expect(Math.round(60e6 / midi.tempos[0].usPerQuarter)).toBe(90);
+    expect(midi.timeSignature).toEqual([3, 4]);
+    expect(midi.duration).toBeCloseTo(20, 2);
+  });
+});
