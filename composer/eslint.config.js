@@ -7,7 +7,8 @@ export default [
   js.configs.recommended,
   {
     files: ['src/**/*.js'],
-    languageOptions: { ecmaVersion: 2024, sourceType: 'module', globals: { ...globals.browser } },
+    // __APP_VERSION__ / __APP_BUILD__: vite.config.js `define`
+    languageOptions: { ecmaVersion: 2024, sourceType: 'module', globals: { ...globals.browser, __APP_VERSION__: 'readonly', __APP_BUILD__: 'readonly' } },
   },
   {
     files: ['test/**/*.js', 'e2e/**/*.js', '*.config.js', 'scripts/**/*.mjs'],

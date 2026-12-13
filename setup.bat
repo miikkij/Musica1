@@ -1,21 +1,28 @@
 @echo off
 title Musica1 Setup
-echo.
-echo   Checking for Python...
+cd /d "%~dp0"
 echo.
 
-where python >nul 2>nul
-if %errorlevel% neq 0 (
-    echo   Python not found!
-    echo.
-    echo   Please install Python 3.10 or higher:
-    echo     https://www.python.org/downloads/
-    echo.
-    echo   Or run: winget install Python.Python.3.10
-    echo.
+:: Needs only uv: it brings its own Python 3.10 (no system Python required).
+where uv >nul 2>nul
+if not errorlevel 1 (
+    uv run --no-project --python 3.10 setup_musica1.py
     pause
-    exit /b 1
+    exit /b %errorlevel%
 )
 
-python setup_musica1.py
+:: Without uv, a system Python runs the checks (they explain how to install uv).
+where python >nul 2>nul
+if not errorlevel 1 (
+    python setup_musica1.py
+    pause
+    exit /b %errorlevel%
+)
+
+echo   Neither uv nor Python was found. Install uv (it downloads Python itself):
+echo     winget install astral-sh.uv
+echo   or: powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+echo   Then run setup.bat again.
+echo.
 pause
+exit /b 1

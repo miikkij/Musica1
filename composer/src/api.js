@@ -15,6 +15,25 @@ export const API_TIMEOUT_MS = 30_000;
  * fetch(`/api${path}`) with a timeout, so a hung backend can never leave a dialog or a
  * button waiting forever. A timeout rejects with `err.timeout = true`.
  */
+/** GET /api/health: {status, version, build}. */
+export async function fetchHealth() {
+  return handleResponse(await request('/health', { timeoutMs: 5000 }));
+}
+
+/** GET /api/diagnostics: versions, paths, packages, generators, jobs, log tail. */
+export async function fetchDiagnostics() {
+  return handleResponse(await request('/diagnostics'));
+}
+
+/** POST /api/diagnostics/client-error (best effort: never throws). */
+export async function reportClientError(body) {
+  try {
+    await request('/diagnostics/client-error', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 5000,
+    });
+  } catch { /* the server is down: nothing to report to */ }
+}
+
 async function request(path, { timeoutMs = API_TIMEOUT_MS, ...init } = {}) {
   try {
     return await fetch(`${BASE}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });

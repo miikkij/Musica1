@@ -1,0 +1,41 @@
+name: Upstream watch
+
+# Weekly: has RoyalCities/RC-stable-audio-tools main moved past the commit we merged
+# (.github/upstream-main)? Then open one issue with the new commits and a dependency diff
+# (tools/upstream_deps.py). After merging upstream, write the new sha into .github/upstream-main.
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Compare upstream main with the merged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          known=$(tr -d '[:space:]' < .github/upstream-main)
+          sha=$(git ls-remote https://github.com/RoyalCities/RC-stable-audio-tools refs/heads/main | cut -f1)
+          echo "merged: $known, upstream: $sha"
+          if [ -z "$sha" ] || [ "$sha" = "$known" ]; then echo "Up to date."; exit 0; fi
+          title="Upstream RC-stable-audio-tools moved to ${sha:0:7}"
+          if gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number' | grep -q .; then
+            echo "Issue already open."; exit 0
+          fi
+          {
+            echo "Upstream main moved from \`${known:0:7}\` to \`${sha:0:7}\`: https://github.com/RoyalCities/RC-stable-audio-tools/compare/${known}...${sha}"
+            echo
+            uv run --no-project --python 3.12 tools/upstream_deps.py "$sha"
+            echo
+            echo "Merge: \`git pull upstream main\` (keep the Send to Composer button in gradio.py), then update \`.github/upstream-main\`."
+          } > body.md
+          gh issue create --title "$title" --body-file body.md

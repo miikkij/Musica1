@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
+
+log = logging.getLogger(__name__)
 
 KEEPALIVE_SECONDS = 15.0
 QUEUE_SIZE = 100
@@ -52,8 +55,8 @@ def publish(event: dict) -> None:
     for fn in listeners:
         try:
             fn(event)
-        except Exception:  # a broken hook must not break publishers
-            pass
+        except Exception:  # a broken hook must not break publishers, but it is logged
+            log.exception("event listener %r failed on %s", fn, event.get("type"))
     for loop, queue in subscribers:
         try:
             loop.call_soon_threadsafe(_put, queue, event)

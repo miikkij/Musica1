@@ -1,0 +1,7 @@
+{
+  "_comment": "Keys of real API responses. pytest (composer/tests/test_api_shapes.py) checks the backend against them, and e2e/fixtures.js mockApi builds its responses with exactly these keys, so the mocks can't drift from the API.",
+  "clip": ["filename", "name", "folder", "duration", "sampleRate", "modified", "midi", "file_size", "created_at", "meta"],
+  "clipOptional": ["favorite"],
+  "projectDetails": ["name", "modified", "size"],
+  "health": ["status", "version", "build"]
+}

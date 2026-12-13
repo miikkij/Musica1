@@ -1,0 +1,22 @@
+# Dependencies
+
+`pyproject.toml` `[project]` is the source of truth and `uv.lock` pins it (Python 3.10 only; torch/torchaudio/torchvision come from the PyTorch cu121 index on Windows/Linux). Add a package with `uv add <pkg>`; heavy ML extras go in the optional group `audio-ml`, are imported lazily, and features either fall back (analysis, stretch: librosa) or return 501 when they are missing (contract 5). External generators (ACE-Step) are separate services and add no dependencies. `uv sync` removes anything not in the lock; use `uv sync --inexact` to keep manual extras like torchao.
+
+- **Version caps that matter (verified live, Oct 2026):** `transformers>=5.10,<5.19` — 5.19+ calls `torch.accelerator` (torch>=2.6) and breaks the T5 conditioner on our torch 2.5.1, which only shows up when a model loads (pytest doesn't load one). `scipy>=1.10,<1.12` and `sentencepiece>=0.2.1` replaced upstream's 1.8.1 / 0.1.99 pins (seeded generation is bit-identical). Still pinned by upstream and accepted: protobuf 3.19 (descript-audiotools), pytorch-lightning 2.1 (training only), setuptools<81 (librosa 0.9 uses pkg_resources). After any dependency change, load a model in `run_gradio.py` and generate once before merging.
+- **`audio-ml` extra:** `beat-this`, `python-stretch` and `demucs` (`uv sync --extra audio-ml`). `pyloudnorm` is a base dependency. Before installing anything into the shared venv, dry-run with a constraints file pinning `torch==2.5.1+cu121`, `torchaudio==2.5.1+cu121`, `numpy==1.24.4`, `scipy==1.11.4`, `librosa==0.9.2` and `protobuf==3.19.6`, e.g. `uv pip install --dry-run -c constraints.txt <pkg>`.
+- **Config overrides:** `MUSICA1_GENERATIONS_DIR`, `MUSICA1_PROJECTS_DIR`, `MUSICA1_GRADIO_URL`, `MUSICA1_GRADIO_AUTH` (`user:pass`), `MUSICA1_CACHE_DIR`, `MUSICA1_AUDIO_ML_DEVICE` (`auto|cuda|cpu`), `MUSICA1_AUTO_ANALYZE` (`0` turns background analysis off), `MUSICA1_AUDIO_SEPARATOR_CMD`, `MUSICA1_ACE_STEP_URL`, `MUSICA1_ACE_STEP_API_KEY` and `MUSICA1_TRUST_CKPT` (`1` trusts every `.ckpt`; by default a `.ckpt` loads only from `models/<owner>-<repo>/` of a repo listed in `config.json` `hffs`, anything else is refused, because a `.ckpt` is a pickle and `weights_only=True` is bypassable on torch 2.5.1, CVE-2025-32434; `.safetensors` always load). A broken `config.json` stops the server with a `ConfigError` naming the line and column; an unknown `audio_ml_device` falls back to `auto` with a warning. The same settings exist in `config.json` as `cache_directory`, `audio_ml_device`, `auto_analyze`, `audio_separator_cmd` and `separator_models_directory`.
+
+## Advisories
+
+The nightly CI `audit` job runs pip-audit on the lock (all extras) and `npm audit`;
+`tools/audit_check.py` lists every vulnerable package and fails the (non-blocking) job for one
+that is not in `tools/audit-accepted.json`, which names each accepted package and why. Dependabot
+(`.github/dependabot.yml`) opens weekly update PRs for GitHub Actions and the frontend's dev
+dependencies only: the Python pins need the model-load check above.
+
+## Upstream
+
+`upstream` is RoyalCities/RC-stable-audio-tools. `.github/upstream-main` is the upstream commit
+last merged; the weekly `Upstream watch` workflow opens an issue when upstream main moves, with
+`tools/upstream_deps.py` comparing upstream's setup.py with `pyproject.toml` (run it locally with
+`uv run --no-project --python 3.12 tools/upstream_deps.py [<sha>]`). After merging, update the file.

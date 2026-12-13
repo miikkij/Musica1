@@ -18,6 +18,18 @@ def test_local_hosts_are_accepted(tmp_generations, tmp_projects, host):
     assert TestClient(app).get("/api/health", headers={"host": host}).status_code == 200
 
 
+def test_health_reports_the_pyproject_version(tmp_generations, tmp_projects):
+    import json
+    import re
+    from composer.server.app import app
+    body = TestClient(app, base_url="http://127.0.0.1").get("/api/health").json()
+    py = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+    assert body["status"] == "ok"
+    assert body["version"] == py
+    assert body["version"] == json.loads((ROOT / "composer" / "package.json").read_text(encoding="utf-8"))["version"]
+    assert isinstance(body["build"], str)
+
+
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "192.168.1.5:8000"])
 def test_other_hosts_are_rejected(tmp_generations, tmp_projects, host):
     """DNS rebinding: a page on another name must not reach the local API."""

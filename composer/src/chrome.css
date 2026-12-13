@@ -665,3 +665,12 @@ button.dialog-list-item:focus-visible {
     opacity: 0.6;
   }
 }
+
+/* Diagnostics shown when the clipboard is not available (features/diagnostics.js). */
+.diagnostics-text {
+  max-height: 50vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 11px;
+  user-select: text;
+}

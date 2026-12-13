@@ -1,0 +1,19 @@
+# Update PRs for GitHub Actions and the frontend's dev dependencies (weekly, grouped).
+# Python dependencies are not here: the torch/CUDA pins need a model-load check by hand
+# (docs/dependencies.md "Version caps that matter"); the nightly audit job lists their advisories.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /composer
+    schedule:
+      interval: weekly
+    groups:
+      frontend-dev:
+        patterns: ['*']

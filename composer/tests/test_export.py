@@ -1,4 +1,5 @@
 import io
+import os
 import time
 import wave
 from unittest.mock import patch
@@ -278,7 +279,9 @@ def test_120s_clip_with_automation_is_fast(tmp_generations):
         t0 = time.perf_counter()
         mix_down(project, tmp_generations)
         timings.append(time.perf_counter() - t0)
-    assert min(timings) < 0.2, f"mix took {min(timings):.3f}s (old chunked pydub path: ~4.25s)"
+    # MUSICA1_PERF_FACTOR loosens the bound on slower machines (the nightly CI runner uses 5).
+    bound = 0.2 * float(os.environ.get("MUSICA1_PERF_FACTOR", "1"))
+    assert min(timings) < bound, f"mix took {min(timings):.3f}s, bound {bound:.2f}s (old chunked pydub path: ~4.25s)"
 
 
 # ── Over-0 dBFS mixes are limited, not hard-clipped (review fix) ────────────

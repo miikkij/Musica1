@@ -38,14 +38,6 @@ if errorlevel 1 (
     echo   [ERROR] uv not found. Run setup.bat first, or see https://docs.astral.sh/uv/
     goto :fail
 )
-where npm >nul 2>nul
-if errorlevel 1 (
-    echo   [ERROR] npm not found. Install Node.js 22.12+ from https://nodejs.org/
-    goto :fail
-)
-:: Node.js 22.12+ (Vite 8 / Vitest 5); the script prints what to do otherwise.
-node "composer\scripts\check-node.mjs"
-if errorlevel 1 goto :fail
 if not exist ".venv\" (
     echo   [ERROR] Python environment .venv is missing. Run setup.bat first.
     goto :fail
@@ -58,6 +50,7 @@ if not defined NEED_CI (
     powershell -NoProfile -Command "if ((Get-Item 'composer\package-lock.json').LastWriteTime -gt (Get-Item 'composer\node_modules\.package-lock.json').LastWriteTime) { exit 1 }"
     if errorlevel 1 set "NEED_CI=1"
 )
+if defined NEED_CI call :need_npm || goto :fail
 if defined NEED_CI (
     echo   Installing frontend packages ^(npm ci^)...
     pushd composer
@@ -74,6 +67,7 @@ if defined NEED_CI (
 set "NEED_BUILD="
 powershell -NoProfile -Command "$d = 'composer\dist\index.html'; if (-not (Test-Path $d)) { exit 1 }; $t = (Get-Item $d).LastWriteTime; $src = @(Get-ChildItem 'composer\src' -Recurse -File) + @(Get-Item 'composer\index.html', 'composer\vite.config.js', 'composer\package-lock.json' -ErrorAction SilentlyContinue); if ($src | Where-Object { $_.LastWriteTime -gt $t }) { exit 1 }"
 if errorlevel 1 set "NEED_BUILD=1"
+if defined NEED_BUILD call :need_npm || goto :fail
 if defined NEED_BUILD (
     echo   Building Composer frontend...
     pushd composer
@@ -115,10 +109,11 @@ if defined WANT_ACE_MUSIC call "%~dp0start_ace_music.bat"
 echo   Waiting for Composer on port 8000...
 call :wait_port 8000 90
 if errorlevel 1 (
-    echo   [ERROR] Composer did not start within 90 s - check the "Composer" window for errors.
+    echo   [ERROR] Composer did not start within 90 s - check the "Composer" window or .musica1_cache\logs\composer.log.
     goto :fail
 )
 echo   Composer ready:  http://127.0.0.1:8000
+echo   Composer log:    .musica1_cache\logs\composer.log ^(Help ^> Copy diagnostics in the app^)
 if defined NO_GRADIO (
     echo.
     echo   Gradio was not started ^(loops and one-shots need it; ACE Music and the
@@ -142,6 +137,17 @@ pause >nul
 exit /b 0
 
 :: --- Helpers ---------------------------------------------------------------
+:: npm and Node.js 22.12+ are needed only to install or build the frontend.
+:need_npm
+where npm >nul 2>nul
+if errorlevel 1 (
+    echo   [ERROR] The frontend needs a ^(re^)build and npm was not found. Install Node.js 22.12+ from https://nodejs.org/
+    exit /b 1
+)
+:: Node.js 22.12+ (Vite 8 / Vitest 5); the script prints what to do otherwise.
+node "composer\scripts\check-node.mjs"
+exit /b %errorlevel%
+
 :: errorlevel 0 if something listens on 127.0.0.1:%1
 :port_open
 powershell -NoProfile -Command "$c = New-Object Net.Sockets.TcpClient; try { if ($c.ConnectAsync('127.0.0.1', %1).Wait(400) -and $c.Connected) { exit 0 } } catch {} finally { $c.Close() }; exit 1"

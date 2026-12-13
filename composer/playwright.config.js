@@ -7,6 +7,7 @@ const PORT = Number(process.env.E2E_PORT) || 4173;
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/integration/**', // the real-backend suite: playwright.integration.config.js
   timeout: 30_000,
   fullyParallel: false,
   workers: 1,
@@ -15,6 +16,9 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}/`,
     viewport: { width: 1400, height: 800 },
     trace: 'retain-on-failure',
+    // A stuck click or navigation fails naming its step instead of the bare test timeout.
+    actionTimeout: 10_000,
+    navigationTimeout: 15_000,
   },
   projects: [
     {

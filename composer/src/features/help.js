@@ -5,15 +5,22 @@
 import { getAction } from '../actions.js';
 import { formatKey } from '../model/keys.js';
 import { dialogInfo } from '../toast.js';
+import { versionText } from './version.js';
+import { copyDiagnostics } from './diagnostics.js';
 
 /** <kbd> tags for an action's shortcuts, straight from the registry (src/actions.js). */
+/** Server-provided text (the version) goes into the help HTML escaped. */
+function escapeText(str) {
+  return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
 function keysOf(id) {
   const a = getAction(id);
   return a ? a.keys.map(k => `<kbd>${formatKey(k)}</kbd>`).join(' / ') : '';
 }
 
 export function showHelp() {
-  dialogInfo('Composer — Help', `
+  const done = dialogInfo('Composer — Help', `
     <h4>Modes</h4>
     <table>
       <tr><td>${keysOf('mode-cursor')}</td><td>Cursor mode — click timeline to seek</td></tr>
@@ -104,7 +111,14 @@ export function showHelp() {
     <p>Snap (toolbar) aligns moves, trims, splits, loop edges, markers and pastes to bars or note values (1/2 to 1/16), or Off. Hold <kbd>Alt</kbd> while dragging to place freely.</p>
     <p>The dot next to the project name means there are changes since the last Save, Load or New. Every edit can be undone (up to 200 steps). State auto-saves every 3 seconds and restores on page reload.</p>
 
+    <h4>Version</h4>
+    <p class="help-version">${escapeText(versionText())}</p>
+    <p><button type="button" class="btn-sm" id="btn-copy-diagnostics">Copy diagnostics</button>
+      Versions, paths, generators, recent errors and the end of the server log (<code>.musica1_cache/logs/composer.log</code>), for a bug report.</p>
+
     <h4>Credits</h4>
     <p>Loops and one-shots: Foundation-1 by RoyalCities on Stable Audio Tools. Songs (optional, installed separately): <a href="https://acemusic.ai" target="_blank" rel="noopener noreferrer">ACE Music</a> (ACE Music V1 Flash) and ACE-Step 1.5. Analysis and stems: beat_this, Demucs, Signalsmith Stretch.</p>
   `);
+  document.getElementById('btn-copy-diagnostics')?.addEventListener('click', () => copyDiagnostics());
+  return done;
 }

@@ -53,9 +53,9 @@ cd Musica1
 | Platform | Command |
 |----------|---------|
 | **Windows** | Double-click `setup.bat` |
-| **macOS / Linux** | `chmod +x setup.sh && ./setup.sh` |
+| **macOS / Linux** | `./setup.sh` |
 
-The script checks your system and installs everything: uv and Python 3.10, the Python packages (with CUDA PyTorch on NVIDIA machines), and the Composer frontend. If something is missing, it tells you exactly what to install and where to get it.
+The script checks your system and installs everything: Python 3.10 (through [uv](https://docs.astral.sh/uv/), the only thing you need beforehand; without it the script says how to get it), the Python packages (with CUDA PyTorch on NVIDIA machines), and the Composer frontend. If something is missing, it tells you exactly what to install and where to get it.
 
 ### 3. Start Musica1
 
@@ -98,7 +98,8 @@ Then open:
 - **Trim, split, fades**: drag a clip's left edge to trim its start (also on loops), `S` or Split Here to cut it, drag the top corners for equal-power fades. Every clip edge gets a 5 ms de-click ramp; export renders exactly the same fades
 - **Multi-clip editing**: Shift/Ctrl-click or rubber-band (Move mode) to select several clips, then move them as a group, duplicate, delete, or copy/cut/paste them at the playhead
 - **Undo/redo**: every document edit, up to 200 steps
-- **Per-clip mute**: muted clips are dimmed and skipped in playback and export
+- **Per-clip mute**: muted clips (and their waveforms) are dimmed and skipped in playback and export
+- **Crossfades**: overlap two clips on the same track and they crossfade (equal-power, drawn in blue), in playback and export; a split is seamless
 - **Volume automation**: per-track lanes with draggable points
 - **Missing audio**: clips whose file is gone stay as red placeholders and are saved unchanged
 
@@ -115,17 +116,24 @@ Then open:
 - **Variations** land as a group in the library; **Audition** plays the takes one after another
 - **Match tempo**: Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the panel offers to generate at the nearest one and stretch the result to yours
 - **Timeline AI actions** (ACE-Step): Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft. Each is a single undo step
-- **Sampler options, prompt guide, random prompt, tag autocomplete**
+- **ACE Music V1 Flash** (optional): full songs and variations at the project tempo and key, Rewrite From Playhead, Cover in Another Style, the song's score as MIDI, and listening while it writes; Start/Stop it from the Generate panel
+- **Sampler options, prompt guide, random prompt, tag autocomplete** (the autocomplete works with screen readers; Enter accepts a suggestion)
 
 **Audio tools**
 - **Analysis**: BPM (beat_this, librosa fallback), key and loudness per clip, shown as badges that turn amber when they clash with the project tempo or key. The project key is optional
 - **Match Project Tempo / Transpose**: Signalsmith Stretch, always re-rendered from the original file
 - **Split to Stems**: Demucs (vocals, 4 or 6 stems) onto new aligned tracks, with the source track muted
-- **Export**: one dialog for WAV or MP3, an optional loudness target with a true-peak limiter at −1 dBTP, the range (whole song, loop region or a marker section) and the file name; shows the measured LUFS and true peak
+- **Export**: one dialog for WAV (16-bit, 24-bit or 32-bit float) or MP3, an optional loudness target with a true-peak limiter at −1 dBTP, the range (whole song, loop region or a marker section) and the file name; shows the measured LUFS and true peak. "One file per track" exports stems that add up to the mix
 - **MIDI viewer**: Show MIDI... draws the piano roll of a clip's basic-pitch MIDI on its bar grid, with Download .mid
 
+**Library**
+- **Search and filters**: name, folder, ★ Favorites, Fits tempo, Fits key; preview with one click
+- **Your own audio**: drop WAV/FLAC/OGG/AIFF/MP3 files on the timeline or use "Import audio files..." (stored under `Imported/`)
+- **Culling takes**: star (☆ or `F`) and delete (✕ or `Delete`) into a recoverable trash with Undo; "Empty the trash..." and "Clean up unused stretched clips and stems..." in the command palette
+- **Insert without dragging**: double-click or `Shift+Enter` on a row puts the clip at the playhead; the list is one Tab stop with arrow keys inside
+
 **Project**
-- **Save/Load** as JSON (format v2; older files are migrated), browser autosave, New Project
+- **Save/Load** as JSON (format v2; older files are migrated), with dates in the list, Delete a saved project..., browser autosave, New Project
 - **Project name and save state** in the header: click the name to rename, a dot while there are unsaved changes, "Saved 12:04" after a save; New/Load warn only when something would be lost
 - **Command palette** (`Ctrl+K`): search and run every command, with its shortcut
 - **Keyboard and screen readers**: the context menu, palette and dialogs work from the keyboard, dialogs keep focus inside, text is at least 11 px, reduced motion is respected
@@ -345,11 +353,12 @@ Set `gradio_auth` in `config.json` when you password-protect the UI so the Compo
 | Split to Stems returns "not installed" | Run `uv sync --extra audio-ml` |
 | Generation is very slow | Check that the CUDA build of PyTorch is installed: `uv run python -c "import torch; print(torch.cuda.is_available())"` |
 | `npm ci` fails with EPERM on Windows | A Vite dev server is running from `composer/` and locks a file. Stop it first |
-| The Composer shows old UI after an update | Run `start.bat` (it rebuilds when sources changed) or `cd composer && npm run build` |
+| The Composer shows old UI after an update | The page warns when it is from another version than the server. Run `start.bat` (it rebuilds when sources changed) or `cd composer && npm run build`, then reload with Ctrl+F5 |
+| Something went wrong and you want to report it | Help (`H`) > **Copy diagnostics** copies versions, paths, generator states, recent errors and the end of the log (`.musica1_cache/logs/composer.log`) |
 | ACE Music and Gradio slow each other down | Both fit on a 24 GB GPU in low-VRAM mode, but each runs slower while the other is loaded: press **Stop** next to ACE Music Flash in the Generate panel to free its memory |
 | Out of VRAM with ACE-Step and Gradio together | Keep `ACESTEP_OFFLOAD_TO_CPU=true`, set `ACE_STEP_NO_BASE=1`, or close other GPU apps |
 
-Known limitations are listed in [CLAUDE.md](CLAUDE.md#known-limitations).
+Known limitations are listed in [docs/known-limitations.md](docs/known-limitations.md).
 
 ---
 
@@ -367,6 +376,8 @@ cd composer && npx vite                     # terminal 3: dev server with hot re
 uv run pytest composer/tests                # backend (slow real-model tests: --run-slow)
 cd composer && npm test                     # Vitest unit tests
 cd composer && npm run e2e                  # Playwright end-to-end (mocked API, no GPU needed)
+cd composer && npm run e2e:integration      # the built page against the real backend
+cd composer && npm run gate                 # everything CI runs, in order
 ```
 
 **Architecture**
@@ -386,12 +397,14 @@ Browser
         ├── /api/analyze         BPM, beats, key, loudness
         ├── /api/stretch         time-stretch / transpose
         ├── /api/stems           stem separation job
-        ├── /api/loop            render a clip repeated
-        ├── /api/project         save/load
-        └── /api/export          mix to WAV/MP3, loudness target
+        ├── /api/project         save/load/list/delete projects
+        ├── /api/export          mix to WAV/MP3, loudness target, per-track stems
+        ├── /api/cleanup         trash and unused derived files
+        ├── /api/health          status and version
+        └── /api/diagnostics     versions, paths, generators, log tail (Help > Copy diagnostics)
 ```
 
-[CLAUDE.md](CLAUDE.md) has the full technical guide: repository layout, conventions, contracts between frontend and backend, and known limitations. Design specs and implementation plans live in [docs/superpowers](docs/superpowers). The history is in [CHANGELOG.md](CHANGELOG.md).
+[CLAUDE.md](CLAUDE.md) is the technical guide (layout, rules, commands); it points to [composer/src/CLAUDE.md](composer/src/CLAUDE.md) (frontend), [composer/server/CLAUDE.md](composer/server/CLAUDE.md) (backend), [docs/contracts.md](docs/contracts.md) (what both sides share) and [docs/dependencies.md](docs/dependencies.md). Design specs and implementation plans live in [docs/superpowers](docs/superpowers). The history is in [CHANGELOG.md](CHANGELOG.md).
 
 **Syncing with upstream.** This repo tracks [RoyalCities/RC-stable-audio-tools](https://github.com/RoyalCities/RC-stable-audio-tools) as `upstream`: `git pull upstream main`. For training and other Stable Audio Tools commands, see the [Stable Audio Tools documentation](https://github.com/Stability-AI/stable-audio-tools).
 

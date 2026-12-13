@@ -1,8 +1,3 @@
-#!/bin/bash
-cd "$(dirname "$0")"
-if [ ! -d "dist" ]; then
-  echo "Building frontend..."
-  npm run build
-fi
-echo "Starting Composer on http://localhost:8000"
-cd .. && uv run python -m composer.server.app
+#!/usr/bin/env bash
+# Composer only (no Gradio): the root launcher with --no-gradio.
+exec "$(dirname "$0")/../start.sh" --no-gradio "$@"

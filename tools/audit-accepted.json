@@ -1,0 +1,16 @@
+{
+  "_comment": "Packages with known advisories that are accepted for now, with the reason. tools/audit_check.py (nightly CI) reports any vulnerable package NOT listed here. Re-check when the plan item named in the reason is done.",
+  "torch": "pinned at 2.5.1 (Foundation-1 tested); torch 2.8 is plan item r2-deps-torch. Mitigation: .ckpt loads only from the hffs repos (MUSICA1_TRUST_CKPT)",
+  "protobuf": "3.19 pinned by descript-audiotools (upstream dependency chain)",
+  "pytorch-lightning": "2.1 pinned by upstream, training only; moves out of the base install in r2-deps-train-extra",
+  "setuptools": "<81 capped: librosa 0.9 needs pkg_resources",
+  "pillow": "13.x is a major release (aeiou, bokeh, gradio...); not evaluated yet",
+  "filelock": "4.x is a major release (huggingface_hub, torch); not evaluated yet",
+  "accelerate": "no fixed release listed yet; pulled in by aeiou / k-diffusion (generation stack), not by the Composer",
+  "orjson": "no fixed release listed yet; gradio dependency",
+  "tornado": "via bokeh <- aeiou (training-side chain, leaves the base install in r2-deps-train-extra); 6.6 not evaluated yet",
+  "brotli": "via gradio; 1.2.1 patch not evaluated yet",
+  "certifi": "2026.10.18 not evaluated yet (bump with the next dependency round)",
+  "gitpython": "via wandb <- aeiou / k-diffusion / laion-clap; 3.2.1 patch not evaluated yet",
+  "opentelemetry-api": "via fastapi; 1.45.2 patch not evaluated yet"
+}

@@ -15,6 +15,7 @@ const steps = [
   ['vitest', composer, 'npm test'],
   ['build', composer, 'npm run build'],
   ['playwright', composer, 'npm run e2e'],
+  ['integration', composer, 'npx playwright test -c playwright.integration.config.js'], // real backend, uses the build above
 ];
 
 for (const [name, cwd, cmd] of steps) {

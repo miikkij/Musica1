@@ -37,6 +37,8 @@ import {
 } from './features/markers.js';
 import { toast, dialogSelect, dialogPrompt } from './toast.js';
 import { showHelp } from './features/help.js';
+import { checkServerVersion } from './features/version.js';
+import { initErrorReporting } from './features/diagnostics.js';
 import { createAutosave, readJson, STORAGE_KEY, VIEW_KEY } from './features/autosave.js';
 import { barDuration, formatTime } from './model/timebase.js';
 import { projectKey } from './model/musickey.js';
@@ -92,6 +94,9 @@ import {
 } from './store.js';
 import * as player from './audio/player.js';
 import { envelopeStats } from './audio/envelope.js';
+
+// Page errors -> server log + toast (Help > Copy diagnostics); first, to catch init errors.
+initErrorReporting();
 
 const saved = readJson(STORAGE_KEY);
 const savedView = { ...legacyView(saved), ...(readJson(VIEW_KEY) || {}) };
@@ -268,6 +273,7 @@ initRegionAI({ projectState });
 document.getElementById('btn-refresh-clips').addEventListener('click', () => refreshClipLibrary());
 document.getElementById('btn-clip-sort').addEventListener('click', () => cycleClipSort());
 refreshClipLibrary();
+checkServerVersion();
 initJobs();
 initServerPeaks();
 initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
