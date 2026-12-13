@@ -12,6 +12,7 @@ import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
+import { clipGainLinear } from '../model/mix.js';
 import { envelopeEvents, makeEdgeMemo, passEnvelopeOptions } from '../model/fades.js';
 import { scheduleEnvelope } from './envelope.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
@@ -149,7 +150,16 @@ function scheduleWindow(w) {
         const clipGain = audioCtx.createGain();
         scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length, passEnvelopeOptions(seams, clip, pass, xfades)), ctxOf, now);
         src.connect(clipGain);
-        clipGain.connect(input);
+        // Clip gain (contract 2): a static factor after the envelope, as export multiplies it.
+        const level = clipGainLinear(clip);
+        if (level !== 1) {
+          const levelNode = audioCtx.createGain();
+          levelNode.gain.value = level;
+          clipGain.connect(levelNode);
+          levelNode.connect(input);
+        } else {
+          clipGain.connect(input);
+        }
         src.start(ctxOf(pass.time) + late, pass.bufferOffset + late, pass.length - late);
         trackNode(src);
       }

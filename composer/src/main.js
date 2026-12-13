@@ -25,6 +25,7 @@ import {
   initRegionAI, refreshRegionMenu, refreshRegionClipMenu, isRegionAction, runRegionAction, regionActionCommands,
 } from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
+import { initClipGain, clipGainCommands } from './features/clip-gain.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -277,6 +278,7 @@ checkServerVersion();
 initJobs();
 initServerPeaks();
 initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
+initClipGain();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -697,6 +699,7 @@ registerActions([
 
   // Tempo & key, stems and the AI menu actions (palette entries for the clip-menu items)
   ...audioToolCommands(),
+  ...clipGainCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
 ]);

@@ -9,6 +9,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added
+- Clip gain (dB per clip, in playback and export) and Match Loudness for the selected clips (clip menu ▸ Gain, palette).
 - Import your own audio: drop WAV/FLAC/OGG/AIFF/MP3 files on the timeline or use "Import audio files..." (stored as `Imported/<name>.wav`).
 - Insert a library or Generate result clip at the playhead with a double-click or Shift+Enter (no drag needed).
 - Analyze, Match Project Tempo and Transpose work on the whole selection in one undo step; "Match all clips to the project tempo".

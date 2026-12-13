@@ -25,6 +25,7 @@
  * test/fixtures/fade-curve.json pins the values for both test suites. Pure module.
  */
 import { clipLength, clipEnd } from './loop.js';
+import { sanitizeClipGain } from './mix.js';
 
 /** Automatic fade at every clip start and end (seconds). */
 export const DECLICK = 0.005;
@@ -195,12 +196,14 @@ const modPos = (a, n) => ((a % n) + n) % n;
  * contiguous in time (right starts where left ends), and contiguous in the source, either
  * in the file (right's first sample follows left's last one) or in the loop (same segment,
  * right's phase continues left's). Such a seam gets no de-click ramp, so a split is
- * transparent. services/audio.py `is_seamless` applies the same rule on export.
+ * transparent. Both clips need the same clip gain (a level step would click).
+ * services/audio.py `is_seamless` applies the same rule on export.
  */
 export function isSeamless(left, right) {
   if (!left || !right || left === right) return false;
   if (left.filename !== right.filename) return false;
   if (left.mute || right.mute || left.missing || right.missing) return false;
+  if (sanitizeClipGain(left.gain) !== sanitizeClipGain(right.gain)) return false;
   const dl = left.duration;
   const dr = right.duration;
   if (!(dl > 0) || !(dr > 0) || !(left.loopCount > 0) || !(right.loopCount > 0)) return false;
@@ -335,7 +338,7 @@ export function edgeSignature(clips) {
   for (const c of clips || []) {
     if (!c) continue;
     key += `${c.id}:${c.filename}:${c.startTime}:${c.offset || 0}:${c.duration}:${c.loopCount}:`
-      + `${c.phase || 0}:${c.mute ? 1 : 0}${c.missing ? 1 : 0}|`;
+      + `${c.phase || 0}:${c.mute ? 1 : 0}${c.missing ? 1 : 0}:${sanitizeClipGain(c.gain)}|`;
   }
   return key;
 }

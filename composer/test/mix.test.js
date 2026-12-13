@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { isAudible, trackGain, effectiveGain, equalPowerPan, panLabel } from '../src/model/mix.js';
+import {
+  isAudible, trackGain, effectiveGain, equalPowerPan, panLabel,
+  sanitizeClipGain, clipGainLinear, clipGainLabel, parseGainInput, matchLoudnessGains,
+} from '../src/model/mix.js';
+import { isSeamless, edgeSignature } from '../src/model/fades.js';
+import { serializeProject, deserializeProject } from '../src/model/project.js';
+import { copyClips } from '../src/model/clipboard.js';
 
 const t = (o = {}) => ({ volume: 1, mute: false, solo: false, automation: [], ...o });
 
@@ -44,5 +50,56 @@ describe('mix rules (contract 2)', () => {
     expect(panLabel(0)).toBe('C');
     expect(panLabel(-0.25)).toBe('L25');
     expect(panLabel(1)).toBe('R100');
+  });
+});
+
+describe('clip gain (contract 2)', () => {
+  it('sanitises, converts and labels', () => {
+    expect(sanitizeClipGain(3.456)).toBe(3.46);
+    expect(sanitizeClipGain(-100)).toBe(-48);
+    expect(sanitizeClipGain(30)).toBe(24);
+    expect(sanitizeClipGain('6')).toBe(0);
+    expect(sanitizeClipGain(NaN)).toBe(0);
+    expect(clipGainLinear({ gain: 6 })).toBeCloseTo(1.9953, 4);
+    expect(clipGainLinear({})).toBe(1);
+    expect(clipGainLabel(3)).toBe('+3.0 dB');
+    expect(clipGainLabel(-6.5)).toBe('-6.5 dB');
+    expect(clipGainLabel(0)).toBe('');
+  });
+
+  it('parses typed gains', () => {
+    expect(parseGainInput('-3')).toBe(-3);
+    expect(parseGainInput('+4.5 dB')).toBe(4.5);
+    expect(parseGainInput('3db')).toBe(3);
+    expect(parseGainInput('-1,5')).toBe(-1.5);
+    expect(parseGainInput('loud')).toBeNull();
+    expect(parseGainInput('')).toBeNull();
+  });
+
+  it('match loudness brings each clip to the reference clip as heard', () => {
+    const gains = matchLoudnessGains([
+      { id: 'ref', lufs: -14, gain: -2 },   // heard at -16
+      { id: 'quiet', lufs: -24 },
+      { id: 'loud', lufs: -8, gain: 5 },
+      { id: 'silent', lufs: null },
+      { id: 'huge', lufs: -80 },
+    ], 'ref');
+    expect(Object.fromEntries(gains)).toEqual({ ref: -2, quiet: 8, loud: -8, huge: 24 });
+    expect(matchLoudnessGains([{ id: 'a', lufs: null }, { id: 'b', lufs: -10 }], 'a').size).toBe(0);
+  });
+
+  it('is saved only when not unity, survives load, copy/paste and joins seams only at equal gains', () => {
+    const clip = { id: 'c', filename: 'a.wav', startTime: 0, offset: 0, duration: 1, loopCount: 1, gain: -4.5, meta: {} };
+    const json = serializeProject({ bpm: 120, tracks: [{ id: 't', name: 'T', volume: 1, pan: 0, clips: [clip, { ...clip, id: 'd', gain: 0 }] }] });
+    expect(json.tracks[0].clips[0].gain).toBe(-4.5);
+    expect('gain' in json.tracks[0].clips[1]).toBe(false);
+    const back = deserializeProject({ ...json, tracks: [{ ...json.tracks[0], clips: [...json.tracks[0].clips, { ...clip, id: 'e', gain: 'x' }] }] });
+    expect(back.tracks[0].clips.map((c) => c.gain)).toEqual([-4.5, 0, 0]);
+    const right = { ...clip, id: 'r', startTime: 1, offset: 1 };
+    expect(isSeamless(clip, right)).toBe(true);
+    expect(isSeamless(clip, { ...right, gain: 0 })).toBe(false);
+    expect(edgeSignature([clip])).not.toBe(edgeSignature([{ ...clip, gain: 0 }]));
+    const board = copyClips([{ id: 't', clips: [clip] }], ['c']);
+    expect(board.items[0].clip.gain).toBe(-4.5);
   });
 });

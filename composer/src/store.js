@@ -19,6 +19,7 @@ import { insertPoint, deletePoint } from './model/automation.js';
 import { splitClipFields } from './model/clipedit.js';
 import { AI_SEAM_FADE, seamEdges, declickOptions, plainFadeProgress } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
+import { sanitizeClipGain } from './model/mix.js';
 import {
   planDuplicateSection, duplicateSectionAutomation, shiftLoopRegion, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME,
 } from './model/markers.js';
@@ -544,6 +545,25 @@ export function setClipsMute(clipIds, mute) {
   if (!clips.length) return;
   for (const c of clips) c.mute = !!mute;
   commit(`${mute ? 'Mute' : 'Unmute'} ${plural(clips.length, 'clip')}`);
+}
+
+/**
+ * Set clip gains (dB, contract 2) from a Map or object of clip id -> dB. One undo entry.
+ * Values are sanitised (finite, -48..+24); unknown ids are skipped. Returns how many changed.
+ */
+export function setClipGains(gains, label = 'Clip gain') {
+  const entries = gains instanceof Map ? [...gains] : Object.entries(gains);
+  let changed = 0;
+  for (const [id, db] of entries) {
+    const clip = findClip(id);
+    if (!clip) continue;
+    const v = sanitizeClipGain(db);
+    if ((clip.gain || 0) === v) continue;
+    clip.gain = v;
+    changed += 1;
+  }
+  if (changed) commit(label);
+  return changed;
 }
 
 /** Set the loop count of several clips. One undo entry. */

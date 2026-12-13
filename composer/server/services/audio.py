@@ -273,12 +273,31 @@ def envelope_gain(tau: np.ndarray, env: dict) -> np.ndarray:
     return g
 
 
+CLIP_GAIN_MIN, CLIP_GAIN_MAX = -48.0, 24.0
+
+
+def clip_gain_db(clip: dict) -> float:
+    """A clip's gain in dB (contract 2 ``clip.gain``; model/mix.js ``sanitizeClipGain``):
+    finite, clamped to -48..+24, rounded to 0.01; 0 when absent or invalid."""
+    v = clip.get("gain")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v):
+        return 0.0
+    return round(min(CLIP_GAIN_MAX, max(CLIP_GAIN_MIN, float(v))), 2)
+
+
+def clip_gain_linear(clip: dict) -> float:
+    db = clip_gain_db(clip)
+    return 1.0 if db == 0 else float(10 ** (db / 20))
+
+
 def is_seamless(left: dict, right: dict) -> bool:
     """Whether ``right`` seamlessly continues ``left`` on one track (model/fades.js ``isSeamless``):
     both audible, same file, contiguous in time, and contiguous in the source (file or loop)."""
     if left is right or not left.get("filename") or left.get("filename") != right.get("filename"):
         return False
     if left.get("mute") is True or right.get("mute") is True:
+        return False
+    if clip_gain_db(left) != clip_gain_db(right):  # a level step would click
         return False
     dl, dr = _num(left.get("duration"), 0.0), _num(right.get("duration"), 0.0)
     ll, lr = _num(left.get("loopCount"), 1.0), _num(right.get("loopCount"), 1.0)
@@ -419,6 +438,9 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
         if r_hi > r_lo:
             tau = np.arange(r_lo, r_hi, dtype=np.float64) / sr
             out[r_lo - lo:r_hi - lo] *= envelope_gain(tau, env).astype(np.float32)[:, None]
+    g = clip_gain_linear(clip)
+    if g != 1.0:
+        out *= np.float32(g)
     return out
 
 

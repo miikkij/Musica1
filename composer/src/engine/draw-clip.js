@@ -1,5 +1,6 @@
 /** Clip drawing: body, waveform, label, fades and their handles, edge handles, missing-audio placeholder. */
 import { displayName } from '../model/clipname.js';
+import { clipGainLabel, clipGainLinear } from '../model/mix.js';
 import { clipEnvelope, fadeGainAt } from '../model/fades.js';
 import { clipEnd } from '../model/loop.js';
 import { drawClipWaveform } from '../view/waveform.js';
@@ -47,7 +48,7 @@ export function drawClip(clip, track, trackY, xfades = null) {
   ctx.rect(x1, clipY, clipW, clipH);
   ctx.clip();
   drawClipWaveform(ctx, clip, {
-    x: x1, y: clipY, h: clipH, pps: S.pixelsPerSecond, color: track.color,
+    x: x1, y: clipY, h: clipH, pps: S.pixelsPerSecond, color: track.color, gain: clipGainLinear(clip),
     viewLeft: TRACK_HEADER_WIDTH, viewRight, dpr,
   });
   const passW = clip.duration * S.pixelsPerSecond;
@@ -75,7 +76,8 @@ export function drawClip(clip, track, trackY, xfades = null) {
     ctx.fillStyle = '#e0e0e0';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
-    const name = (clip.mute ? '[muted] ' : '') + displayName(clip.filename, clip.meta);
+    const gain = clipGainLabel(clip.gain);
+    const name = (clip.mute ? '[muted] ' : '') + displayName(clip.filename, clip.meta) + (gain ? ` (${gain})` : '');
     const maxChars = Math.floor((clipW - 10) / 6);
     const shown = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
     ctx.fillText(shown, x1 + 4, clipY + 12);

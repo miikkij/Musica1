@@ -33,6 +33,7 @@ function clipSpec(clip, { keepMute = false } = {}) {
     ...(clip.fadeIn > 0 ? { fadeIn: clip.fadeIn } : {}),
     ...(clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
     ...fadeProgressFields(clip),
+    ...(clip.gain ? { gain: clip.gain } : {}), // clip gain: the source is sent as heard
     ...(keepMute && clip.mute ? { mute: true } : {}),
   };
 }
