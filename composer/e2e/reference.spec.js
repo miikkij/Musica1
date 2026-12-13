@@ -56,8 +56,10 @@ test('mark a reference track, A/B with the level match measured once per documen
   await expect(page.locator('#btn-ab')).toHaveText('A/B: Reference');
   expect(measured).toHaveLength(2);
 
-  // Unmarking it hides A/B and goes back to the mix.
-  await page.mouse.click(box.x + 60, box.y + trackY(1) - 30, { button: 'right' });
+  // Unmarking it hides A/B and goes back to the mix. (The A/B button can wrap the transport
+  // onto a second row and move the timeline: measure it again.)
+  const box2 = await page.locator('#timeline-canvas').boundingBox();
+  await page.mouse.click(box2.x + 60, box2.y + trackY(1) - 30, { button: 'right' });
   await expect(page.locator('#context-menu .ctx-item[data-action="track-reference"]')).toHaveText('Stop Using as Reference');
   await page.click('#context-menu .ctx-item[data-action="track-reference"]');
   await expect(page.locator('#btn-ab')).toBeHidden();
