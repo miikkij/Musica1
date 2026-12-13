@@ -39,9 +39,23 @@ export function exportFileName(name, format) {
   return base.toLowerCase().endsWith(ext) ? base : base + ext;
 }
 
-/** Query parameters for POST /api/export (strings, as URLSearchParams wants them). */
-export function exportParams({ format, targetLufs = null, start = null, end = null }) {
+/** WAV sample formats the export dialog offers (backend `subtype`). */
+export const WAV_DEPTHS = [
+  { value: 'PCM_16', label: '16-bit' },
+  { value: 'PCM_24', label: '24-bit' },
+  { value: 'FLOAT', label: '32-bit float (keeps peaks over 0 dB)' },
+];
+export const DEFAULT_WAV_DEPTH = 'PCM_24';
+
+/**
+ * Query parameters for POST /api/export (strings, as URLSearchParams wants them).
+ * `subtype` is sent for WAV unless 16-bit (the backend default); `limit: false` asks for
+ * an unlimited render (per-track stems, so they add up to the mix).
+ */
+export function exportParams({ format, targetLufs = null, start = null, end = null, subtype = null, limit = true }) {
   const p = { format };
+  if (format === 'wav' && subtype && subtype !== 'PCM_16') p.subtype = subtype;
+  if (limit === false) p.limit = 'false';
   if (targetLufs != null) {
     p.target_lufs = String(targetLufs);
     p.true_peak_limit_db = String(TRUE_PEAK_LIMIT_DB);
@@ -54,7 +68,8 @@ export function exportParams({ format, targetLufs = null, start = null, end = nu
 /**
  * Per-track export ("one file per track"): one single-track project for every track that
  * is heard in the mix (mute and solo as in playback), each named after its track. The
- * master volume and the range stay the same, so the stems line up with the mix.
+ * master volume and the range stay the same and nothing is limited (exportParams
+ * `limit: false`), so the stems line up with the mix and add up to it.
  * @param {object} project v2 project (buildProject)
  * @param {string} baseName file name without extension
  * @param {'wav'|'mp3'} format

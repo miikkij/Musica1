@@ -409,3 +409,34 @@ def test_start_past_the_end_without_end_is_a_422_not_a_500(client, tmp_generatio
     write_wav(tmp_generations / "d.wav", dc(1.0))
     resp = client.post("/api/export?start=5", json={"tracks": [track([{"filename": "d.wav", "startTime": 0}])]})
     assert resp.status_code == 422
+
+
+# ── Per-track stems and WAV sample formats ──────────────────────────────────
+
+def test_unlimited_float_stems_add_up_to_the_unlimited_mix(client, tmp_generations):
+    write_wav(tmp_generations / "s.wav", sine(1.0))
+    clips = [{"filename": "s.wav", "startTime": 0}]
+    a, b = track(clips, id="a"), track(clips, id="b")
+    query = "?limit=false&subtype=FLOAT"
+    mix = client.post(f"/api/export{query}", json={"tracks": [a, b]})
+    stems = [client.post(f"/api/export{query}", json={"tracks": [t]}) for t in (a, b)]
+    mix_data, _ = read_mix(mix)
+    stem_sum = sum(read_mix(s)[0] for s in stems)
+    assert np.max(np.abs(mix_data)) > 1.5                    # the 1.8 peak is kept, not limited
+    assert np.max(np.abs(mix_data - stem_sum)) < 1e-5
+    assert "X-Musica1-Warning" not in mix.headers
+    assert sf.info(io.BytesIO(mix.content)).subtype == "FLOAT"
+
+
+def test_an_unlimited_integer_wav_warns_about_clipped_peaks(client, tmp_generations):
+    write_wav(tmp_generations / "s.wav", sine(1.0))
+    clips = [{"filename": "s.wav", "startTime": 0}]
+    resp = client.post("/api/export?limit=false&subtype=PCM_24", json={"tracks": [track(clips, id="a"), track(clips, id="b")]})
+    assert sf.info(io.BytesIO(resp.content)).subtype == "PCM_24"
+    assert "clipped" in resp.headers["X-Musica1-Warning"] and "32-bit float" in resp.headers["X-Musica1-Warning"]
+
+
+def test_wav_sample_format_and_the_default(client, setup_export_clips):
+    assert sf.info(io.BytesIO(client.post("/api/export", json=make_project()).content)).subtype == "PCM_16"
+    assert sf.info(io.BytesIO(client.post("/api/export?subtype=PCM_24", json=make_project()).content)).subtype == "PCM_24"
+    assert client.post("/api/export?subtype=PCM_8", json=make_project()).status_code == 422

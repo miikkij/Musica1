@@ -195,8 +195,10 @@ export async function deleteSavedProject(name) {
  *   target (null = off, true peak limited to -1 dBTP) and an optional time range in seconds
  * @returns {Promise<Blob>} blob with .warning, .lufs, .truePeak (numbers or null)
  */
-export async function exportMix(project, format = 'wav', { targetLufs = null, start = null, end = null } = {}) {
-  const params = new URLSearchParams(exportParams({ format, targetLufs, start, end }));
+export async function exportMix(project, format = 'wav', {
+  targetLufs = null, start = null, end = null, subtype = null, limit = true,
+} = {}) {
+  const params = new URLSearchParams(exportParams({ format, targetLufs, start, end, subtype, limit }));
   const res = await request(`/export?${params}`, {
     timeoutMs: 15 * 60_000, // a long mix with a loudness target takes a while
     method: 'POST',

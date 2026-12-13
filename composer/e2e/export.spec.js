@@ -79,7 +79,7 @@ test('the export dialog offers the loop region and defaults the file name to the
   await page.selectOption('#export-loudness', '0');
   await page.click('.export-dialog .dialog-ok');
   await expect.poll(() => exports.length).toBe(1);
-  expect(Object.fromEntries(exports[0].url.searchParams)).toEqual({ format: 'wav', start: '2', end: '4' });
+  expect(Object.fromEntries(exports[0].url.searchParams)).toEqual({ format: 'wav', subtype: 'PCM_24', start: '2', end: '4' });
 });
 
 test('one file per track: a request per heard track, named after it, no loudness target', async ({ page, pageErrors }) => {
@@ -100,6 +100,7 @@ test('one file per track: a request per heard track, named after it, no loudness
   for (const e of exports) {
     expect(e.body.tracks).toHaveLength(1);
     expect(e.url.searchParams.get('target_lufs')).toBeNull();
+    expect(e.url.searchParams.get('limit')).toBe('false');       // stems add up to the mix
   }
   const names = (await getState(page)).tracks.map((t) => t.name);
   await expect.poll(() => downloads.length).toBe(2);

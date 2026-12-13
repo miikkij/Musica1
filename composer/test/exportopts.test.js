@@ -35,6 +35,13 @@ describe('exportParams', () => {
     });
   });
 
+  it('sends the WAV sample format (not 16-bit, the default) and limit=false for stems', () => {
+    expect(exportParams({ format: 'wav', subtype: 'PCM_24' })).toEqual({ format: 'wav', subtype: 'PCM_24' });
+    expect(exportParams({ format: 'wav', subtype: 'PCM_16' })).toEqual({ format: 'wav' });
+    expect(exportParams({ format: 'mp3', subtype: 'FLOAT' })).toEqual({ format: 'mp3' });
+    expect(exportParams({ format: 'wav', subtype: 'FLOAT', limit: false })).toEqual({ format: 'wav', subtype: 'FLOAT', limit: 'false' });
+  });
+
   it('offers Off and the three loudness targets', () => {
     expect(LOUDNESS_TARGETS.map((t) => t.value)).toEqual([null, -14, -16, -9]);
   });

@@ -35,6 +35,9 @@ def export_mix(
     end: Optional[float] = Query(None, gt=0, description="Render only up to this time (seconds)"),
     target_lufs: Optional[float] = Query(None, ge=-30, le=-5, description="Integrated loudness target, e.g. -14"),
     true_peak_limit_db: float = Query(-1.0, ge=-6, le=0, description="True-peak ceiling when target_lufs is set"),
+    subtype: Literal["PCM_16", "PCM_24", "FLOAT"] = Query("PCM_16", description="WAV sample format"),
+    limit: Optional[bool] = Query(None, description="Limit overs to -1 dBFS (default on; off for stems "
+                                                    "that must add up to the mix)"),
 ):
     """Mix the project to one file (contract 2). ``normalize``/``target_lufs`` can also be sent
     in the body. With ``target_lufs`` the (cropped) mix is gained to that loudness and brick-wall
@@ -55,12 +58,13 @@ def export_mix(
             detail="MP3 export needs FFmpeg on PATH (Windows: winget install Gyan.FFmpeg). WAV export works without it.",
         )
     mastering = target_lufs is not None
+    limiting = (limit is not False) and not mastering
     if start is not None and end is not None and end <= start:
         raise HTTPException(status_code=422, detail="end must be after start")
     try:
         # Only the requested range is rendered (clips outside it are skipped).
         result = mix_down(project, _config.GENERATIONS_DIR, normalize=normalize and not mastering,
-                          limit=not mastering, start=start, end=end)
+                          limit=limiting, start=start, end=end)
     except (MissingClipsError, RenderTooLongError) as e:
         # Plain-string detail: api.js shows `detail` verbatim in the error toast.
         raise HTTPException(status_code=422, detail=str(e)) from e
@@ -75,7 +79,7 @@ def export_mix(
             raise mlutil.http_501(exc) from exc
     measured = loudness.measure(result.audio, result.sample_rate)
 
-    data, media_type, ext = encode_mix(result, format)
+    data, media_type, ext = encode_mix(result, format, subtype)
     headers = {
         "Content-Disposition": f'attachment; filename="mix.{ext}"',
         "X-Musica1-Peak-dBFS": "-inf" if math.isinf(result.peak_dbfs) else f"{result.peak_dbfs:.2f}",
@@ -97,6 +101,11 @@ def export_mix(
                 f"Reached {report['lufs_out']:.1f} LUFS instead of {target_lufs:g}: the mix is too peaky to get "
                 f"louder without more than {report['limiter_db']:.0f} dB of limiting. Lower the target or compress the mix"
             )
+    if not limiting and not mastering and result.peak_dbfs > 0 and (format == "mp3" or subtype != "FLOAT"):
+        headers["X-Musica1-Warning"] = (
+            f"Peaks reach +{result.peak_dbfs:.1f} dBFS and were clipped in this file (not limited, so stems add "
+            "up to the mix). Pick 32-bit float WAV to keep them, or lower the track volumes"
+        )
     if result.clipped:
         headers["X-Musica1-Warning"] = (
             f"Mix peaked at +{result.peak_dbfs:.1f} dBFS, so it was limited to -1 dBFS. For a cleaner result "

@@ -552,8 +552,12 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     return MixResult(mix, sr, peak_dbfs, clipped, normalize and peak > 0)
 
 
-def encode_mix(result: MixResult, fmt: str) -> tuple[bytes, str, str]:
-    """Encode to (bytes, media type, extension). MP3 needs ffmpeg on PATH (checked by the route)."""
+WAV_SUBTYPES = ("PCM_16", "PCM_24", "FLOAT")
+
+
+def encode_mix(result: MixResult, fmt: str, subtype: str = "PCM_16") -> tuple[bytes, str, str]:
+    """Encode to (bytes, media type, extension). MP3 needs ffmpeg on PATH (checked by the route).
+    WAV: 16-bit, 24-bit or 32-bit float (which keeps peaks over 0 dBFS, e.g. unlimited stems)."""
     if fmt == "mp3":
         pcm = (np.clip(result.audio, -1.0, 1.0) * 32767).astype("<i2")
         seg = AudioSegment(pcm.tobytes(), frame_rate=result.sample_rate, sample_width=2, channels=2)
@@ -561,7 +565,8 @@ def encode_mix(result: MixResult, fmt: str) -> tuple[bytes, str, str]:
         seg.export(buf, format="mp3", bitrate="320k")
         return buf.getvalue(), "audio/mpeg", "mp3"
     buf = io.BytesIO()
-    sf.write(buf, result.audio, result.sample_rate, format="WAV", subtype="PCM_16")
+    sf.write(buf, result.audio, result.sample_rate, format="WAV",
+             subtype=subtype if subtype in WAV_SUBTYPES else "PCM_16")
     return buf.getvalue(), "audio/wav", "wav"
 
 

@@ -5,7 +5,9 @@
  */
 import { exportMix } from '../api.js';
 import { toast, trapFocus } from '../toast.js';
-import { exportRanges, exportFileName, LOUDNESS_TARGETS, trackStemExports } from '../model/exportopts.js';
+import {
+  exportRanges, exportFileName, LOUDNESS_TARGETS, trackStemExports, WAV_DEPTHS, DEFAULT_WAV_DEPTH,
+} from '../model/exportopts.js';
 
 const PREFS_KEY = 'composer_export';
 
@@ -66,6 +68,13 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
     const loudIndex = LOUDNESS_TARGETS.findIndex(t => t.value === (prefs.targetLufs ?? null));
     loud.value = String(Math.max(0, loudIndex));
 
+    const depth = el('select', { id: 'export-depth' });
+    for (const d of WAV_DEPTHS) depth.appendChild(el('option', { value: d.value, text: d.label }));
+    depth.value = WAV_DEPTHS.some((d) => d.value === prefs.wavDepth) ? prefs.wavDepth : DEFAULT_WAV_DEPTH;
+    const depthRow = el('div', { class: 'export-row' }, [
+      el('label', { class: 'export-label', text: 'WAV', for: 'export-depth' }), depth,
+    ]);
+
     const range = el('select', { id: 'export-range' });
     for (const r of ranges) range.appendChild(el('option', { value: r.id, text: r.label }));
 
@@ -82,7 +91,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
     fileInput.value = name || 'mix';
     const extLabel = el('span', { class: 'export-ext' });
     const format = () => fmtGroup.querySelector('input:checked')?.value || 'wav';
-    const syncExt = () => { extLabel.textContent = `.${format()}`; };
+    const syncExt = () => { extLabel.textContent = `.${format()}`; depthRow.hidden = format() !== 'wav'; };
     syncExt();
     fmtGroup.addEventListener('change', syncExt);
 
@@ -97,6 +106,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
 
     const form = el('form', { class: 'export-form', novalidate: true }, [
       row('Format', fmtGroup),
+      depthRow,
       row('Loudness', loud, 'export-loudness'),
       el('div', { class: 'export-hint', text: 'With a target the mix is gained to it and true-peak limited to -1 dBTP.' }),
       row('Range', range, 'export-range'),
@@ -144,7 +154,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
       const warnings = [];
       for (const [i, s] of stems.entries()) {
         status.textContent = `Exporting ${i + 1}/${stems.length}: ${s.trackName}...`;
-        const blob = await exportMix(s.project, fmt, { start: r.start, end: r.end });
+        const blob = await exportMix(s.project, fmt, { start: r.start, end: r.end, subtype: depth.value, limit: false });
         download(blob, s.fileName);
         if (blob.warning) warnings.push(`${s.trackName}: ${blob.warning}`);
       }
@@ -163,7 +173,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
       const target = LOUDNESS_TARGETS[Number(loud.value)]?.value ?? null;
       const r = ranges.find(x => x.id === range.value) || ranges[0];
       const fileName = exportFileName(fileInput.value, fmt);
-      savePrefs({ format: fmt, targetLufs: target, files: files.value });
+      savePrefs({ format: fmt, targetLufs: target, files: files.value, wavDepth: depth.value });
       status.className = 'export-status';
       status.textContent = `Exporting ${fileName}...`;
       setBusy(true);
@@ -172,7 +182,7 @@ export function openExportDialog({ project, name, end, loopRegion, markers, minL
           await runTracks(fmt, r);
           return;
         }
-        const blob = await exportMix(project, fmt, { targetLufs: target, start: r.start, end: r.end });
+        const blob = await exportMix(project, fmt, { targetLufs: target, start: r.start, end: r.end, subtype: depth.value });
         download(blob, fileName);
         exported = true;
         const level = [blob.lufs != null ? `${blob.lufs.toFixed(1)} LUFS` : null,
