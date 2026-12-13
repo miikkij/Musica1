@@ -23,6 +23,7 @@ import {
 } from './state.js';
 import { toggleAudition, isAuditioning } from './audition.js';
 import { initResults } from './results.js';
+import { startListening, stopListening, isListening, onListenChange } from './live-listen.js';
 
 const PANEL_KEY = 'composer_gen_panel';
 
@@ -31,6 +32,7 @@ let getOptions = () => ({});
 // generator null = never chosen: the first available one is shown (ACE Music when Gradio isn't running).
 let prefs = { generator: null, mode: 'loop', values: {} };
 let activeJobId = null;
+let activeLiveGen = null; // generator id of the active job when it can be heard while it writes
 let starting = false; // a POST /api/generate is in flight
 const els = {};
 
@@ -298,10 +300,18 @@ function setStatus(text, kind = '') {
   els.status.className = kind;
 }
 
+function updateListenButton() {
+  const listening = isListening();
+  els.listen.hidden = !(listening || (activeJobId && activeLiveGen));
+  els.listen.textContent = listening ? 'Stop listening' : 'Listen';
+  els.listen.setAttribute('aria-pressed', String(listening));
+}
+
 function showProgress(job) {
   const running = job && (job.state === 'queued' || job.state === 'running');
   els.progress.hidden = !running;
   els.cancel.hidden = !running;
+  updateListenButton();
   if (!running) return;
   els.progressFill.style.width = `${Math.round((job.progress || 0) * 100)}%`;
   els.progressFill.classList.toggle('queued', job.state === 'queued');
@@ -344,6 +354,8 @@ async function matchResultTempo(result, { from, to }) {
 
 async function follow(job, label, matchTempo = null) {
   activeJobId = job.id;
+  const gen = getGenerators().find((g) => g.id === job.generator);
+  activeLiveGen = gen?.live ? gen.id : null;
   showProgress(job);
   try {
     let result = await trackJob(job, { label });
@@ -365,6 +377,7 @@ async function follow(job, label, matchTempo = null) {
   } finally {
     if (activeJobId === job.id) {
       activeJobId = null;
+      activeLiveGen = null;
       showProgress(null);
     }
   }
@@ -477,6 +490,7 @@ export function initGeneratePanelForm(opts) {
     info: document.getElementById('gen-info-block'),
     btn: document.getElementById('btn-generate'),
     cancel: document.getElementById('btn-gen-cancel'),
+    listen: document.getElementById('btn-gen-listen'),
     progress: document.getElementById('gen-progress'),
     progressFill: document.getElementById('gen-progress-fill'),
     status: document.getElementById('gen-status'),
@@ -497,8 +511,14 @@ export function initGeneratePanelForm(opts) {
     renderFields();
   });
   els.btn.addEventListener('click', generate);
+  els.listen.addEventListener('click', () => {
+    if (isListening()) stopListening();
+    else if (activeJobId && activeLiveGen) startListening(activeLiveGen, activeJobId);
+  });
+  onListenChange(updateListenButton);
   els.cancel.addEventListener('click', () => {
     if (!activeJobId) return;
+    stopListening();
     els.cancel.disabled = true;
     cancelJob(activeJobId)
       .catch((err) => toast(`Cancel failed: ${err.message}`, 'error'))

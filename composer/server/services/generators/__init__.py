@@ -131,6 +131,9 @@ def describe(gen: Generator, *, fresh: bool = False) -> dict:
             info["state"] = str(getattr(gen, "state", "") or "")
         except Exception:
             info["controls"] = []
+    # The take being written can be heard (GET /api/generators/{id}/live).
+    if callable(getattr(gen, "live", None)):
+        info["live"] = True
     # A credit the model's licence asks for: {text, url, prefix?}, shown by the Generate panel.
     attribution = getattr(gen, "attribution", None)
     if isinstance(attribution, dict) and str(attribution.get("url", "")).startswith("https://"):

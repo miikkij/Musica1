@@ -41,6 +41,8 @@ class FakeAceMusic:
         self.page_size = 256
         self.shutdowns = self.wakes = 0
         self.retakes = []
+        self.pcm_requests = []
+        self.stall_at = 0
         self.linger = False      # keeps answering for a while after /api/shutdown
 
     def script(self, sid):
@@ -110,6 +112,8 @@ class FakeAceMusic:
                     return httpx.Response(200, json={"events": [], "status": "queued"})
                 if not self.stall:
                     s["shown"] = min(len(script), s["shown"] + self.step)
+                else:                               # stuck after the first stall_at events
+                    s["shown"] = max(s["shown"], min(len(script) - 1, self.stall_at))
                 visible = [e for e in script[:s["shown"]] if e["seq"] > since][:self.page_size]
                 last = script[s["shown"] - 1] if s["shown"] else None
                 done = s["shown"] == len(script) and (not visible or visible[-1] is script[-1])
@@ -128,6 +132,10 @@ class FakeAceMusic:
                 self.stops.append(sid)
                 s["status"] = "stopped"
                 return httpx.Response(200, json={"id": sid, "status": "stopped"})
+            if tail == "pcm":
+                start, end = int(request.url.params["start"]), int(request.url.params["end"])
+                self.pcm_requests.append((sid, start, end))
+                return httpx.Response(200, content=np.full((end - start) * 2, 0.25, dtype="<f4").tobytes())
             if tail == "wav":
                 return httpx.Response(200, content=wav_bytes(), headers={"content-type": "audio/wav"})
             if tail == "":
@@ -623,3 +631,53 @@ def test_no_score_no_files_and_a_broken_score_never_fails_the_take(client, fake,
     monkeypatch.setattr(am.abc, "abc_to_midi", lambda *a, **k: (_ for _ in ()).throw(ValueError("odd score")))
     job = run_job(client, {"mode": "song", "params": {"prompt": "b"}})
     assert job["state"] == "done" and job["result"]["items"][0]["midi"] is None
+
+
+# ── Listening while it writes ──────────────────────────────────────────────
+
+def test_the_take_being_written_can_be_heard(client, fake):
+    info = {g["id"]: g for g in client.get("/api/generators?fresh=1").json()}
+    assert info["ace_music"]["live"] is True and "live" not in info["rc_gradio"]
+    assert client.get("/api/generators/ace_music/live").json() == {"active": False}
+    assert client.get("/api/generators/ace_music/live/pcm?start=0&end=10").status_code == 409
+
+    fake.stall, fake.stall_at = True, 7     # stuck after both audio events (1 s), before "complete"
+    fake.gen.poll_seconds = 0.01
+    job_id = client.post("/api/generate", json={"generator": "ace_music", "mode": "song",
+                                                "params": {"prompt": "x", "duration": 20}}).json()["job_id"]
+    live = {}
+    for _ in range(300):
+        live = client.get("/api/generators/ace_music/live").json()
+        if live.get("takes") and live["takes"][0]["end"]:
+            break
+        threading.Event().wait(0.01)
+    sid = next(iter(fake.sessions))
+    assert live == {"active": True, "job_id": job_id, "running": True, "count": 1, "sample_rate": SR, "channels": 2,
+                    "takes": [{"session": sid, "take": 1, "end": SR, "done": False}]}
+    resp = client.get(f"/api/generators/ace_music/live/pcm?start=0&end={2 * SR}")   # past what exists: cut
+    assert resp.status_code == 200 and resp.headers["x-sample-rate"] == "48000"
+    assert len(resp.content) == SR * 2 * 4 and fake.pcm_requests == [(sid, 0, SR)]
+    assert client.get(f"/api/generators/ace_music/live/pcm?start=0&end=10&session={sid}").status_code == 200
+    assert client.get(f"/api/generators/ace_music/live/pcm?start=0&end=10&session={'f' * 32}").status_code == 409
+    assert client.get("/api/generators/ace_music/live/pcm?start=5&end=5").status_code == 422
+    assert client.get(f"/api/generators/ace_music/live/pcm?start=0&end={33 * SR}").status_code == 422
+    assert client.get("/api/generators/rc_gradio/live").status_code == 404
+    client.post(f"/api/jobs/{job_id}/cancel")
+    jobs.wait(job_id, timeout=5)
+    # Kept for a while after the job, so a listener can fetch the rest; then gone.
+    after = client.get("/api/generators/ace_music/live").json()
+    assert after["active"] and after["running"] is False
+    now = fake.gen.clock()
+    fake.gen.clock = lambda: now + am.LIVE_KEEP + 1
+    assert client.get("/api/generators/ace_music/live").json() == {"active": False}
+
+
+def test_every_take_of_a_variations_run_stays_listenable(client, fake):
+    job = run_job(client, {"mode": "variations", "count": 2, "params": {"prompt": "x", "seed": 3}})
+    assert job["state"] == "done"
+    live = client.get("/api/generators/ace_music/live").json()
+    assert live["running"] is False and [t["take"] for t in live["takes"]] == [1, 2]
+    assert all(t["done"] and t["end"] == SR for t in live["takes"])
+    first = live["takes"][0]["session"]
+    assert client.get(f"/api/generators/ace_music/live/pcm?start=0&end=100&session={first}").status_code == 200
+    assert fake.pcm_requests[-1] == (first, 0, 100)

@@ -11,7 +11,7 @@ accepted: unknown top-level keys are treated as ``params`` for ``rc_gradio``.
 """
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from composer.server.services import generators, jobs
@@ -42,6 +42,37 @@ class GenerateRequest(BaseModel):
 def list_generators(fresh: bool = Query(False, description="Skip the 5 s health-check cache")):
     """Every generator with its capabilities, availability (and why not) and parameter schema."""
     return generators.describe_all(fresh=fresh)
+
+
+MAX_LIVE_FRAMES = 32 * 48_000   # ACE Music's own /pcm limit
+
+
+@router.get("/generators/{gen_id}/live")
+def generator_live(gen_id: str):
+    """The take a generator is writing now (ACE Music), for listening while it is made."""
+    gen = generators.get(gen_id)
+    if gen is None or not callable(getattr(gen, "live", None)):
+        raise HTTPException(status_code=404, detail=f"'{gen_id}' can't be heard while it writes")
+    return gen.live()
+
+
+@router.get("/generators/{gen_id}/live/pcm")
+def generator_live_pcm(gen_id: str, start: int = Query(..., ge=0), end: int = Query(..., ge=1),
+                       session: Optional[str] = Query(None, max_length=64)):
+    """Raw samples start..end of the take being written: float32, stereo interleaved."""
+    gen = generators.get(gen_id)
+    if gen is None or not callable(getattr(gen, "live_pcm", None)):
+        raise HTTPException(status_code=404, detail=f"'{gen_id}' can't be heard while it writes")
+    if end <= start or end - start > MAX_LIVE_FRAMES:
+        raise HTTPException(status_code=422, detail=f"end must be after start, at most {MAX_LIVE_FRAMES} frames")
+    try:
+        data = gen.live_pcm(start, end, session)
+    except GeneratorBusy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except GeneratorUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"X-Sample-Rate": "48000", "X-Channels": "2", "Cache-Control": "no-store"})
 
 
 @router.post("/generators/{gen_id}/{action}")

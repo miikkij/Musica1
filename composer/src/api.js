@@ -114,6 +114,23 @@ export async function controlGenerator(id, action) {
     { method: 'POST' }));
 }
 
+/** GET /api/generators/{id}/live: the take being written now ({active, job_id, session, end, ...}). */
+export async function fetchLive(id) {
+  return handleResponse(await request(`/generators/${encodeURIComponent(id)}/live`));
+}
+
+/** GET .../live/pcm: samples start..end of that take as an ArrayBuffer (float32, interleaved). */
+export async function fetchLivePcm(id, start, end, session = null) {
+  const take = session ? `&session=${encodeURIComponent(session)}` : '';
+  const res = await request(`/generators/${encodeURIComponent(id)}/live/pcm?start=${start}&end=${end}${take}`);
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.arrayBuffer();
+}
+
 /**
  * POST /api/generate — start a generation job.
  * @param {{generator: string, mode: string, params: Object, count?: number}} body

@@ -81,6 +81,7 @@ PAGE = 256                       # events per page; a full page means more are w
 POLL_SECONDS = 1.0
 POLL_ERROR_GRACE = 60.0          # a busy service may miss a few polls
 TASK_TIMEOUT = 30 * 60.0         # one song (a 10 min song takes about 2 min on a 4090)
+LIVE_KEEP = 120.0                # a finished job's takes stay listenable this long
 STOP_GRACE = 20.0                # after Stop, a service that still answers is "stopping"
 START_GRACE = 90.0               # after Start, "starting" until the service answers (it binds late)
 STOP_DRAIN_TIMEOUT = 60.0        # after stop, wait until the song really ended (the GPU is free)
@@ -113,6 +114,9 @@ class AceMusicGenerator:
         self._active_lock = threading.Lock()
         self._started_at: float | None = None
         self._stopped_at: float | None = None
+        # The take being written now, for listening while it is generated (GET .../live).
+        self._live: dict | None = None
+        self._live_lock = threading.Lock()
 
     # ── HTTP ───────────────────────────────────────────────────────────────
     @property
@@ -321,6 +325,51 @@ class AceMusicGenerator:
 
     _popen = staticmethod(subprocess.Popen)   # tests replace it
 
+    # ── Listening while it writes (GET /api/generators/ace_music/live[/pcm]) ─
+    def _live_take(self, sid: str, **changes) -> None:
+        with self._live_lock:
+            for take in (self._live or {}).get("takes", []):
+                if take["session"] == sid:
+                    take.update(changes)
+
+    def _live_now(self) -> dict | None:
+        with self._live_lock:
+            live = self._live
+            if live and live["ended_at"] is not None and self.clock() - live["ended_at"] > LIVE_KEEP:
+                self._live = live = None
+            return {**live, "takes": [dict(t) for t in live["takes"]]} if live else None
+
+    def live(self) -> dict:
+        """The takes of the job running now, or that ended less than LIVE_KEEP s ago:
+        {active, job_id, running, takes: [{session, take, end (samples so far), done}],
+        count, sample_rate, channels}, or {active: false}."""
+        live = self._live_now()
+        if not live:
+            return {"active": False}
+        live.pop("ended_at", None)
+        return {"active": True, **live}
+
+    def live_pcm(self, start: int, end: int, session: str | None = None) -> bytes:
+        """Samples start..end of one take of that job (default: the latest): 32-bit float,
+        stereo interleaved, 48 kHz, as ACE Music's /pcm gives them (never past what exists)."""
+        live = self._live_now()
+        if not live or not live["takes"]:
+            raise GeneratorBusy("Nothing is being written now")
+        take = next((t for t in live["takes"] if t["session"] == session), None) if session else live["takes"][-1]
+        if take is None:
+            raise GeneratorBusy("That take isn't part of the job being written")
+        end = min(end, take["end"])
+        if not 0 <= start < end:
+            return b""
+        try:
+            with self._client(15.0) as c:
+                resp = c.get(f"/api/sessions/{take['session']}/pcm", params={"start": start, "end": end})
+        except httpx.HTTPError as e:
+            raise GeneratorUnavailable(f"ACE Music not reachable: {e}") from e
+        if resp.status_code != 200:
+            raise GeneratorUnavailable(f"ACE Music /pcm answered HTTP {resp.status_code}")
+        return resp.content
+
     def stop(self) -> str:
         """Shut the service down, which frees all of its GPU memory."""
         with self._active_lock:
@@ -473,6 +522,9 @@ class AceMusicGenerator:
                 return self._run_retake(request, ctx)
             return self._run(request, ctx)
         finally:
+            with self._live_lock:   # kept for LIVE_KEEP s so a listener can fetch the rest
+                if self._live and self._live.get("job_id") == getattr(ctx, "job_id", None):
+                    self._live.update(running=False, ended_at=self.clock())
             with self._active_lock:
                 self._active -= 1
 
@@ -613,6 +665,12 @@ class AceMusicGenerator:
         status = "queued"
         started = self.clock()
         failing_since = None
+        job_id = getattr(report.ctx, "job_id", None)
+        with self._live_lock:
+            if not self._live or self._live["job_id"] != job_id:
+                self._live = {"job_id": job_id, "running": True, "takes": [], "sample_rate": SAMPLE_RATE,
+                              "channels": 2, "count": count, "ended_at": None}
+            self._live["takes"].append({"session": sid, "take": i + 1, "end": 0, "done": False})
         with self._client(30.0) as c:
             while True:
                 report.check_cancel()
@@ -648,6 +706,7 @@ class AceMusicGenerator:
                         stage = ev.get("stage")
                     elif kind == "audio":
                         audio_end = max(audio_end, int(ev.get("end") or 0))
+                        self._live_take(sid, end=audio_end)
                     elif kind == "fork":
                         cut = ev.get("seconds", ev.get("cut"))
                         if isinstance(cut, (int, float)) and not isinstance(cut, bool):
@@ -665,6 +724,7 @@ class AceMusicGenerator:
                     continue   # more events are waiting: read them before deciding anything
                 if status == "complete":
                     song["samples"] = song["samples"] or audio_end or None
+                    self._live_take(sid, end=song["samples"] or audio_end, done=True)
                     return song
                 if status == "failed":
                     raise GenerationFailed(f"ACE Music failed: {error or 'unknown error'}")

@@ -352,3 +352,43 @@ test('ACE Music can be started and stopped from the Generate panel', async ({ pa
   await page.selectOption('#gen-generator', 'rc_gradio');
   await expect(page.locator('#gen-service')).toBeHidden();
 });
+
+test('Listen plays an ACE Music song while it is being written', async ({ page, pageErrors }) => {
+  await mockApi(page);
+  const FLASH = {
+    id: 'ace_music', name: 'ACE Music Flash', capabilities: ['song', 'variations'], available: true, reason: '',
+    state: 'ready', controls: ['stop'], live: true,
+    attribution: { text: 'ACE Music', url: 'https://acemusic.ai', prefix: 'Songs by' },
+    params_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', 'x-widget': 'prompt' } } },
+  };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [FLASH] }));
+  await page.route('**/api/generate', (route) => route.fulfill({ status: 202, json: {
+    id: 'job1', job_id: 'job1', kind: 'generate', state: 'running', progress: 0.3, message: 'Composing', generator: 'ace_music' } }));
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: {
+    id: 'job1', kind: 'generate', state: 'running', progress: 0.3, message: 'Composing' } }));
+  await page.route('**/api/events', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'retry: 500\n\n' }));
+  const pcm = [];
+  await page.route('**/api/generators/ace_music/live', (route) => route.fulfill({ json: {
+    active: true, job_id: 'job1', running: true, count: 1, sample_rate: 48000, channels: 2,
+    takes: [{ session: 's'.repeat(32), take: 1, end: 96000, done: false }] } }));
+  await page.route('**/api/generators/ace_music/live/pcm*', (route) => {
+    const url = new URL(route.request().url());
+    const start = Number(url.searchParams.get('start'));
+    const end = Number(url.searchParams.get('end'));
+    pcm.push([start, end, url.searchParams.get('session')]);
+    return route.fulfill({ body: Buffer.alloc((end - start) * 8), contentType: 'application/octet-stream' });
+  });
+  await page.goto('/');
+  await expect(page.locator('#gen-generator')).toHaveValue('ace_music');
+  await expect(page.locator('#btn-gen-listen')).toBeHidden();
+  await page.fill('#gen-prompt', 'synth pop');
+  await page.click('#btn-generate');
+
+  const listen = page.locator('#btn-gen-listen');
+  await expect(listen).toBeVisible();
+  await listen.click();
+  await expect(listen).toHaveText('Stop listening');
+  await expect.poll(() => pcm).toEqual([[0, 96000, 's'.repeat(32)]]);   // what exists, once
+  await listen.click();
+  await expect(listen).toHaveText('Listen');
+});
