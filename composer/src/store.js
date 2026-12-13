@@ -23,6 +23,7 @@ import { sanitizeClipGain } from './model/mix.js';
 import { planComp } from './model/comp.js';
 import {
   planDuplicateSection, duplicateSectionAutomation, shiftLoopRegion, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME,
+  MAX_SECTION_PROMPT,
 } from './model/markers.js';
 import { newId } from './model/ids.js';
 import { clampTrackHeight } from './model/trackheader.js';
@@ -1053,6 +1054,16 @@ export function setMarkerColor(id, color) {
   if (!m || !/^#[0-9a-f]{6}$/i.test(color)) return;
   m.color = color;
   commit('Marker color');
+}
+
+/** Set or clear a section's prompt (Generate Section Takes). One undo entry. */
+export function setMarkerPrompt(id, prompt) {
+  const m = findMarker(id);
+  if (!m) return;
+  const text = String(prompt || '').trim().slice(0, MAX_SECTION_PROMPT);
+  if ((m.prompt || '') === text) return;
+  if (text) m.prompt = text; else delete m.prompt;
+  commit(text ? 'Section prompt' : 'Clear section prompt');
 }
 
 export function deleteMarker(id) {

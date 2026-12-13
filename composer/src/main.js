@@ -31,6 +31,7 @@ import { initReference, referenceCommands, toggleReference, referenceMenuLabel }
 import { initTakeLanes, takeLaneCommands, toggleTakeLanes, takeLanesMenuState, refreshTakeMenu } from './features/take-lanes.js';
 import { initGenerateRegion, generateRegionCommands } from './features/generate-region.js';
 import { openTrackEffects } from './features/track-effects.js';
+import { initSections, sectionCommands, setSectionMenuMarker } from './features/sections.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -289,6 +290,7 @@ initBounce();
 initReference();
 initTakeLanes();
 initGenerateRegion();
+initSections();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -428,6 +430,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
   if (hit.area === 'ruler') {
     if (hit.marker) {
       menuMarkerId = hit.marker.id;
+      setSectionMenuMarker(hit.marker.id);
       const title = document.getElementById('ctx-marker-title');
       title.textContent = hit.marker.name; // text, never HTML
       showContextMenu(e.clientX, e.clientY, 'marker');
@@ -736,6 +739,7 @@ registerActions([
   ...referenceCommands(),
   ...takeLaneCommands(),
   ...generateRegionCommands(),
+  ...sectionCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
   ...timelineKeyCommands(),

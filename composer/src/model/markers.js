@@ -12,10 +12,12 @@ import { newId } from './ids.js';
 export const MARKER_PRESETS = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Drop', 'Outro'];
 export const MARKER_COLORS = ['#fbbc04', '#4dabf7', '#e94560', '#4caf82', '#b197fc', '#ff8c42', '#3bc9db', '#adb5bd'];
 export const MAX_MARKER_NAME = 40;
+/** Longest section prompt (a marker's `prompt`, for Generate Section Takes). */
+export const MAX_SECTION_PROMPT = 300;
 
 const EPS = 1e-6;
 const HEX = /^#[0-9a-f]{6}$/i;
-const MARKER_KEYS = new Set(['id', 'time', 'name', 'color']);
+const MARKER_KEYS = new Set(['id', 'time', 'name', 'color', 'prompt']);
 
 /** Sanitise untrusted marker data (project files, autosaves). Always returns a sorted array. */
 export function cleanMarkers(raw) {
@@ -31,6 +33,9 @@ export function cleanMarkers(raw) {
     const name = typeof x.name === 'string' && x.name.trim() ? x.name.trim().slice(0, MAX_MARKER_NAME) : 'Marker';
     const color = typeof x.color === 'string' && HEX.test(x.color) ? x.color : MARKER_COLORS[i % MARKER_COLORS.length];
     const marker = { id, time: Math.max(0, x.time), name, color };
+    // A section prompt (Generate Section Takes): optional text, omitted when empty.
+    const prompt = typeof x.prompt === 'string' ? x.prompt.trim().slice(0, MAX_SECTION_PROMPT) : '';
+    if (prompt) marker.prompt = prompt;
     // Unknown fields survive (in memory as `extra`, like tracks and clips).
     const extra = {};
     for (const [k, v] of Object.entries(x)) {
@@ -112,7 +117,7 @@ export function planDuplicateSection(tracks, markers, id, arrangementEnd = 0, mi
   const sorted = sortMarkers(markers);
   const copyMarkers = sorted
     .filter(x => x.time >= start - EPS && x.time < end - EPS)
-    .map(x => ({ name: x.name, color: x.color, time: x.time + length, ...(x.extra ? { extra: structuredClone(x.extra) } : {}) }));
+    .map(x => ({ name: x.name, color: x.color, time: x.time + length, ...(x.prompt ? { prompt: x.prompt } : {}), ...(x.extra ? { extra: structuredClone(x.extra) } : {}) }));
   const shiftMarkerIds = sorted.filter(x => x.time >= end - EPS).map(x => x.id);
   return { start, end, length, copyClipIds, shiftClipIds, copyMarkers, shiftMarkerIds };
 }

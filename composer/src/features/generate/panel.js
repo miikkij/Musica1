@@ -392,8 +392,8 @@ async function follow(job, label, matchTempo = null) {
 async function prepareRequest({ mode = prefs.mode, values: override = {} } = {}) {
   const gen = current();
   if (!gen) return null;
-  const prompt = els.prompt.value.trim();
-  const values = { ...valuesFor(gen.id), prompt, ...override };
+  const prompt = String(override.prompt ?? els.prompt.value).trim();
+  const values = { ...valuesFor(gen.id), ...override, prompt };
   let project = projectInfo();
   let matchTempo = null;
   const mismatch = tempoMismatch(gen, mode, project);
@@ -428,14 +428,15 @@ async function generate() {
  * regionRequest), and resolve with the job result (null when it failed or was cancelled).
  * Throws with a message when the generator can't do it.
  */
-export async function generateTakes({ seconds, barSeconds, count }) {
+export async function generateTakes({ seconds, barSeconds, count, prompt = null }) {
   const gen = current();
   if (!gen) throw new Error('Pick a generator in the Generate panel first');
   if (!gen.available) throw new Error(`${gen.name} is not available${gen.reason ? `: ${gen.reason}` : ''}`);
-  if (!els.prompt.value.trim()) throw new Error('Write a prompt in the Generate panel first');
+  const text = (prompt ?? els.prompt.value).trim();
+  if (!text) throw new Error('Write a prompt in the Generate panel first');
   const plan = regionRequest(gen, seconds, barSeconds, count);
   if (plan.error) throw new Error(plan.error);
-  const req = await prepareRequest(plan);
+  const req = await prepareRequest({ ...plan, values: { ...plan.values, prompt: text } });
   if (!req) return null;
   const result = await submit(req.body, { label: `${req.label} (loop region)`, prompt: req.prompt, matchTempo: req.matchTempo });
   return result ? { result, generator: gen, prompt: req.prompt } : null;

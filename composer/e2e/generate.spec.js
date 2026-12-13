@@ -467,3 +467,47 @@ test('Generate Takes into Loop Region: variations sized for the region land as t
   expect(track.clips[0].startTime).toBe(0);
   expect(pageErrors).toEqual([]);
 });
+
+test('a section prompt on a marker generates that section as takes, the first comped in', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('composer_autosave', JSON.stringify({
+        version: 2, name: 's', bpm: 120, timeSignature: [4, 4], masterVolume: 1, generationOpts: {},
+        markers: [{ id: 'v', time: 0, name: 'Verse', color: '#4dabf7' }, { id: 'c', time: 4, name: 'Chorus', color: '#e94560' }],
+        tracks: [{ id: 't1', name: 'Keys', volume: 1, pan: 0, automation: [],
+          clips: [{ id: 'k', filename: 'Loops/beat.wav', startTime: 0, offset: 0, duration: 2, loopCount: 4, meta: {} }] }],
+      }));
+      sessionStorage.setItem('seeded', '1');
+    }
+  });
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api, { takes: 2 });
+  await page.goto('/');
+  await expect.poll(async () => (await getState(page)).markers?.length || 0).toBe(2);
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  const markerMenu = async () => {
+    await page.mouse.click(box.x + timeX(0) + 6, box.y + 7, { button: 'right' }); // the Verse flag
+    await expect(page.locator('#ctx-marker-title')).toHaveText('Verse');
+  };
+
+  await markerMenu();
+  await expect(page.locator('#context-menu .ctx-item[data-action="section-generate"]')).toHaveClass(/disabled/);
+  await page.click('#context-menu .ctx-item[data-action="section-prompt"]');
+  await page.fill('.dialog-input', 'Rhodes Piano, Warm');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await getState(page)).markers[0].prompt).toBe('Rhodes Piano, Warm');
+
+  await markerMenu();
+  await page.click('#context-menu .ctx-item[data-action="section-generate"]');
+  await page.fill('.dialog-input', '2');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => gen.posts.length).toBe(1);
+  // The section's prompt, not the (empty) Generate panel's; 4 s at 120 BPM = 2 bars -> 4.
+  expect(gen.posts[0]).toMatchObject({ mode: 'variations', count: 2 });
+  expect(gen.posts[0].params).toMatchObject({ prompt: 'Rhodes Piano, Warm', bars: 4 });
+  await expect.poll(async () => (await getState(page)).tracks.at(-1)?.takes?.length || 0, { timeout: 10000 }).toBe(2);
+  const track = (await getState(page)).tracks.at(-1);
+  expect(track.name).toBe('Verse');
+  expect(track.clips[0].filename).toBe('Loops/gen_take1.wav');
+  expect(pageErrors).toEqual([]);
+});
