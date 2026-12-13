@@ -28,7 +28,12 @@ The plan's tempo and key are what the model wrote, so they are recorded for the 
 """
 from __future__ import annotations
 
+import os
 import random
+import shutil
+import subprocess
+import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -44,6 +49,7 @@ from composer.server.services.generators.base import (
     GenerationFailed,
     GenerationRequest,
     GenerationResult,
+    GeneratorBusy,
     GeneratorInputError,
     GeneratorUnavailable,
     check_mode,
@@ -70,6 +76,8 @@ PAGE = 256                       # events per page; a full page means more are w
 POLL_SECONDS = 1.0
 POLL_ERROR_GRACE = 60.0          # a busy service may miss a few polls
 TASK_TIMEOUT = 30 * 60.0         # one song (a 10 min song takes about 2 min on a 4090)
+STOP_GRACE = 20.0                # after Stop, a service that still answers is "stopping"
+START_GRACE = 90.0               # after Start, "starting" until the service answers (it binds late)
 STOP_DRAIN_TIMEOUT = 60.0        # after stop, wait until the song really ended (the GPU is free)
 TERMINAL = {"complete", "stopped", "failed"}
 
@@ -92,6 +100,12 @@ class AceMusicGenerator:
         self.clock = clock
         self._found_url: str | None = None   # where the port scan found the service
         self._scan_failed_at: float | None = None
+        # Service state from the last health check: stopped | warming | ready | cold | failed | foreign.
+        self.state = "stopped"
+        self._active = 0                     # generations running now (stop refuses meanwhile)
+        self._active_lock = threading.Lock()
+        self._started_at: float | None = None
+        self._stopped_at: float | None = None
 
     # ── HTTP ───────────────────────────────────────────────────────────────
     @property
@@ -172,25 +186,145 @@ class AceMusicGenerator:
             state = self._readiness()
         except GeneratorUnavailable as e:
             if "not ACE Music" in str(e):
+                self.state = "foreign"
                 raise
+            self.state = "starting" if self._starting() else "stopped"
             raise GeneratorUnavailable(self._not_running()) from e
         except (httpx.HTTPError, GenerationFailed) as e:
+            self.state = "starting" if self._starting() else "stopped"
             raise GeneratorUnavailable(self._not_running()) from e
+        if self._stopped_at is not None and self.clock() - self._stopped_at < STOP_GRACE:
+            self.state = "stopping"            # still answering while it shuts down
+            raise GeneratorUnavailable("ACE Music is stopping")
+        self._stopped_at = None
+        self.state = state if state in ("ready", "warming", "cold", "failed") else "failed"
         if state == "ready":
+            self._started_at = None
             return
         if state == "warming":
             raise GeneratorUnavailable("ACE Music is loading its models (1-4 min)")
         if state == "cold":
-            raise GeneratorUnavailable("ACE Music is running but its models are not loaded "
-                                       "(open its page or run 'acemusic service start')")
+            raise GeneratorUnavailable("ACE Music is running but its models are not loaded (Start loads them)")
         if state == "failed":
             raise GeneratorUnavailable("ACE Music failed to load its models (see its log)")
         raise GeneratorUnavailable(f"ACE Music is not ready ({state or 'unknown state'})")
 
     def _not_running(self) -> str:
+        if self._starting():
+            return "ACE Music is starting (1-4 min)"
         where = self.url if _config.ACE_MUSIC_URL_SET else f"ports {PORT_RANGE.start}-{PORT_RANGE.stop - 1}"
-        return (f"ACE Music not running ({where}). Install it outside Musica1 and run "
-                "'acemusic service start' (README: Generators)")
+        how = "press Start" if self.command() else "install it outside Musica1 (README: Generators)"
+        return f"ACE Music not running ({where}): {how}, or run 'acemusic service start'"
+
+    def _starting(self) -> bool:
+        """Start was pressed and the service hasn't answered yet (it takes a while to bind)."""
+        return self._started_at is not None and self.clock() - self._started_at < START_GRACE
+
+    # ── Starting and stopping (GET /api/generators "controls") ──────────────
+    @staticmethod
+    def command() -> str | None:
+        """The `acemusic` program: ace_music_cmd, else PATH, else where its installer puts it."""
+        if _config.ACE_MUSIC_CMD:
+            found = shutil.which(_config.ACE_MUSIC_CMD) or (
+                _config.ACE_MUSIC_CMD if Path(_config.ACE_MUSIC_CMD).is_file() else None)
+            return found
+        found = shutil.which("acemusic")
+        if found:
+            return found
+        home = Path(os.environ.get("USERPROFILE") or Path.home())
+        for name in ("acemusic.exe", "acemusic"):
+            candidate = home / ".local" / "bin" / name
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    def controls(self) -> list[str]:
+        """What the Generate panel may offer now: start (the program is installed, or the
+        service waits for its models) and stop (it answers)."""
+        out = []
+        if self.state == "cold" or (self.state == "stopped" and self.command()):
+            out.append("start")
+        if self.state in ("ready", "warming", "cold", "failed"):
+            out.append("stop")
+        return out
+
+    def start_command(self) -> list[str]:
+        cmd = self.command()
+        if not cmd:
+            raise GeneratorUnavailable("The acemusic program was not found: install ACE Music "
+                                       "(README: Generators) or set ace_music_cmd in config.json")
+        args = [cmd, "service", "start"]
+        if _config.ACE_MUSIC_MODELS:
+            args += ["--models", _config.ACE_MUSIC_MODELS]
+        if _config.ACE_MUSIC_OUT:
+            args += ["--out", _config.ACE_MUSIC_OUT]
+        if _config.ACE_MUSIC_URL_SET:
+            port = httpx.URL(_config.ACE_MUSIC_URL).port
+            if port:
+                args += ["--port", str(port)]
+        return args
+
+    def start(self) -> str:
+        """Load the models: wake a cold service, or launch `acemusic service start` in the
+        background (it returns before the models are loaded; health then says warming)."""
+        try:
+            self._check_ready()
+            return "ACE Music is already running"
+        except GeneratorUnavailable:
+            pass
+        if self.state == "foreign":
+            raise GeneratorUnavailable(f"{self.url} is another program, not ACE Music")
+        if self.state == "cold":
+            with self._client(10.0) as c:
+                self._json(c.post("/api/model/wake", json={}))
+            return "ACE Music is loading its models"
+        if self.state in ("warming", "starting"):
+            return "ACE Music is already starting"
+        if self.state == "stopping":
+            raise GeneratorBusy("ACE Music is still stopping: start it again in a few seconds")
+        if self.state == "failed":
+            raise GeneratorUnavailable("ACE Music failed to load its models: stop it, check its log, then start it")
+        args = self.start_command()
+        env = dict(os.environ)
+        env.pop("VIRTUAL_ENV", None)            # never let Musica1's venv leak into ACE Music's Python
+        if _config.ACE_MUSIC_LOW_VRAM:
+            env.setdefault("ACEMUSIC_LOW_VRAM", "1")
+        log_path = Path(_config.CACHE_DIR) / "ace_music_start.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        flags = {}
+        if sys.platform == "win32":
+            flags["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            flags["start_new_session"] = True
+        with open(log_path, "ab") as log:
+            self._popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env, **flags)
+        self._started_at = self.clock()
+        self._stopped_at = None
+        self._scan_failed_at = None
+        self.state = "starting"
+        return "Starting ACE Music (1-4 min)"
+
+    _popen = staticmethod(subprocess.Popen)   # tests replace it
+
+    def stop(self) -> str:
+        """Shut the service down, which frees all of its GPU memory."""
+        with self._active_lock:
+            if self._active:
+                raise GeneratorBusy("ACE Music is generating: cancel the job first")
+        try:
+            self._identity()
+        except (httpx.HTTPError, GenerationFailed, GeneratorUnavailable):
+            self.state = "stopped"
+            return "ACE Music is not running"
+        try:
+            with self._client(10.0) as c:
+                self._json(c.post("/api/shutdown", json={}))
+        except (httpx.HTTPError, GenerationFailed) as e:
+            raise GeneratorUnavailable(f"ACE Music did not stop: {e}") from e
+        self.state = "stopping"
+        self._started_at = None
+        self._stopped_at = self.clock()
+        return "ACE Music is stopping; its GPU memory is free in a few seconds"
 
     # ── Discovery ──────────────────────────────────────────────────────────
     def available(self) -> tuple[bool, str]:
@@ -273,6 +407,15 @@ class AceMusicGenerator:
         return request
 
     def run(self, request: GenerationRequest, ctx: Any) -> GenerationResult:
+        with self._active_lock:
+            self._active += 1
+        try:
+            return self._run(request, ctx)
+        finally:
+            with self._active_lock:
+                self._active -= 1
+
+    def _run(self, request: GenerationRequest, ctx: Any) -> GenerationResult:
         prep = request.prepared
         body = prep["body"]
         count = request.count

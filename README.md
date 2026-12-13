@@ -226,9 +226,11 @@ $env:ACEMUSIC_LOW_VRAM = "1"   # ~9 GB of VRAM instead of ~15 GB, as fast; leave
 acemusic service start         # loads the models (1-4 min)
 ```
 
+- **Start / Stop in the Composer.** With ACE Music Flash selected, the Generate panel shows its state with **Start** (launches `acemusic service start` in low-VRAM mode; the models load in about 1.5 min) or **Stop** (shuts the service down, which frees its ~9 GB of GPU memory in a few seconds). `start_ace_music.bat` does the same from the command line, and `"ace_music_autostart": true` makes `start.bat` run it. If `acemusic` isn't on your PATH or in `%USERPROFILE%\.local\bin`, set `ace_music_cmd`.
 - Pick **ACE Music Flash** in the Generate panel: **Full song**, or **Variations** for 2–8 takes with consecutive seeds. **Full Song Draft** on the timeline uses it too. *Score first* (under More) writes an ABC score before the audio.
 - Songs go to `generations/ACE-Music/Songs/` (48 kHz, 24-bit, −16 LUFS). Their library badges show the tempo and key the model planned (tooltip "from the generator"), because beat tracking misreads whole songs.
-- Musica1 finds the service on port 23765 or the next ones up to 23784; set `ace_music_url` in `config.json` for another address. `acemusic service stop` frees the GPU.
+- Musica1 finds the service on port 23765 or the next ones up to 23784; set `ace_music_url` in `config.json` for another address.
+- **Next to the Gradio model on one 24 GB GPU** (RTX 4090, measured 2026-12-13, with ~6.7 GB already used by desktop apps): both fit in low-VRAM mode (19.1 GB idle, 21.9 GB at the peak of a song), but each runs slower while the other is loaded: an 8-bar Foundation loop 17 s instead of 10–13 s, a 30 s Flash song about 29 s instead of 15 s. Without low-VRAM mode Flash needs ~15 GB and doesn't fit next to Gradio. Stop ACE Music when you work with loops for a while.
 - The Composer shows the **ACE Music** link in the Generate panel while the generator is available, as the model licence requires.
 
 **Licence (summary; the [full text](https://github.com/ACE-Music/ACE-Music-V1-Flash) is binding).** The code is Apache-2.0. The weights are under the *ACE Music v1 Flash Community License*: commercial use is free up to USD 500,000 annual revenue (above that, a separate licence); offering the model to others as a service mainly for generating music (a site, app or API) needs a separate licence whatever your revenue; outputs must not be used to train other AI models; the acceptable-use policy forbids, among other things, imitating a real singer's voice without consent. ACE Music claims no rights in outputs; you are responsible for them and how you use them. Musica1 does not ship the weights; you download them under that licence. The optional SheetSage2 transcriber that ACE Music can use for covers is CC BY-NC (non-commercial).
@@ -270,6 +272,8 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 | `hffs` | preset list | Models offered by the Gradio downloader |
 | `gradio_url` / `gradio_auth` | `http://127.0.0.1:7860` / none | How the Composer reaches the Gradio app; auth as `["user", "pass"]` |
 | `ace_music_url` | `http://127.0.0.1:23765` (then 23766–23784) | ACE Music V1 Flash service |
+| `ace_music_cmd` / `ace_music_models` / `ace_music_out` | PATH, then `%USERPROFILE%\.local\bin` / acemusic's own / acemusic's own | Starting ACE Music from the Composer or `start_ace_music.bat` |
+| `ace_music_low_vram` / `ace_music_autostart` | `true` / `false` | ~9 GB instead of ~15 GB of VRAM (same speed); start it with `start.bat` |
 | `ace_step_url` / `ace_step_dir` / `ace_step_autostart` | `http://127.0.0.1:8011` / `../ACE-Step-1.5` / `false` | ACE-Step service |
 | `ace_step_base_model` / `ace_step_api_key` | `acestep-v15-base` / none | ACE-Step base model slot and optional API key |
 | `audio_ml_device` | `auto` | `auto`, `cuda` or `cpu` for stem separation (beat tracking runs on the CPU) |
@@ -336,6 +340,7 @@ Set `gradio_auth` in `config.json` when you password-protect the UI so the Compo
 | Generation is very slow | Check that the CUDA build of PyTorch is installed: `uv run python -c "import torch; print(torch.cuda.is_available())"` |
 | `npm ci` fails with EPERM on Windows | A Vite dev server is running from `composer/` and locks a file. Stop it first |
 | The Composer shows old UI after an update | Run `start.bat` (it rebuilds when sources changed) or `cd composer && npm run build` |
+| ACE Music and Gradio slow each other down | Both fit on a 24 GB GPU in low-VRAM mode, but each runs slower while the other is loaded: press **Stop** next to ACE Music Flash in the Generate panel to free its memory |
 | Out of VRAM with ACE-Step and Gradio together | Keep `ACESTEP_OFFLOAD_TO_CPU=true`, set `ACE_STEP_NO_BASE=1`, or close other GPU apps |
 
 Known limitations are listed in [CLAUDE.md](CLAUDE.md#known-limitations).

@@ -84,6 +84,15 @@ ACE_STEP_BASE_MODEL = config.get("ace_step_base_model") or "acestep-v15-base"
 DEFAULT_ACE_MUSIC_URL = "http://127.0.0.1:23765"
 ACE_MUSIC_URL_SET = bool(os.environ.get("MUSICA1_ACE_MUSIC_URL") or config.get("ace_music_url"))
 ACE_MUSIC_URL = os.environ.get("MUSICA1_ACE_MUSIC_URL") or config.get("ace_music_url") or DEFAULT_ACE_MUSIC_URL
+# Starting it from the Composer (and start_ace_music.bat): the `acemusic` command (empty =
+# PATH, then %USERPROFILE%\.local\bin where its installer puts it), optional model and song
+# folders, and low-VRAM mode (~9 GB instead of ~15 GB, as fast; on by default so it fits
+# next to the Gradio model).
+ACE_MUSIC_CMD = os.environ.get("MUSICA1_ACE_MUSIC_CMD") or config.get("ace_music_cmd") or ""
+ACE_MUSIC_MODELS = str(_resolve_dir(config["ace_music_models"])) if config.get("ace_music_models") else ""
+ACE_MUSIC_OUT = str(_resolve_dir(config["ace_music_out"])) if config.get("ace_music_out") else ""
+ACE_MUSIC_LOW_VRAM = str(os.environ.get("MUSICA1_ACE_MUSIC_LOW_VRAM", config.get("ace_music_low_vram", "1"))).lower() \
+    not in ("0", "false", "no", "off")
 
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 

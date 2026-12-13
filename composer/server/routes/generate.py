@@ -19,6 +19,7 @@ from composer.server.services.generators.common import as_int
 from composer.server.services.generators import (
     GenerationCancelled,
     GenerationRequest,
+    GeneratorBusy,
     GeneratorInputError,
     GeneratorUnavailable,
 )
@@ -41,6 +42,25 @@ class GenerateRequest(BaseModel):
 def list_generators(fresh: bool = Query(False, description="Skip the 5 s health-check cache")):
     """Every generator with its capabilities, availability (and why not) and parameter schema."""
     return generators.describe_all(fresh=fresh)
+
+
+@router.post("/generators/{gen_id}/{action}")
+def control_generator(gen_id: str, action: str):
+    """Start or stop a generator's own service (``controls`` in the listing), e.g. stop
+    ACE Music to free its GPU memory. 404 unknown generator or action it doesn't offer,
+    409 busy (generating), 502 the backend refused or can't be started."""
+    gen = generators.get(gen_id)
+    if gen is None or action not in ("start", "stop") or not callable(getattr(gen, action, None)):
+        raise HTTPException(status_code=404, detail=f"'{gen_id}' has no '{action}' control")
+    try:
+        message = getattr(gen, action)()
+    except GeneratorBusy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except GeneratorUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    finally:
+        generators.invalidate_health(gen.id)
+    return {"status": "ok", "message": message, **generators.describe(gen, fresh=True)}
 
 
 @router.post("/generate", status_code=202)

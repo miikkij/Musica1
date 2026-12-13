@@ -6,7 +6,7 @@
  * The prompt textarea, autocomplete, prompt guide, random prompt and the Options
  * dialog stay in sidebar.js; this module reads the Options values via getOptions().
  */
-import { startGeneration, fetchJob, cancelJob, stretchClip } from '../../api.js';
+import { startGeneration, fetchJob, cancelJob, stretchClip, controlGenerator } from '../../api.js';
 import { trackJob } from '../jobs.js';
 import { onServerEvent } from '../events.js';
 import { toast, dialogSelect } from '../../toast.js';
@@ -14,7 +14,7 @@ import { doc } from '../../store.js';
 import { getSelectedClip } from '../../engine.js';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
-  fieldsKey, tempoMismatch, attributionsFor,
+  fieldsKey, tempoMismatch, attributionsFor, serviceControl,
 } from '../../model/genform.js';
 import { pendingEntries } from '../../model/genhistory.js';
 import {
@@ -87,6 +87,7 @@ function renderSelectors() {
   els.mode.disabled = modes.length < 2;
 
   renderCredits(gens);
+  renderService(gen);
   els.optionsRow.hidden = !(gen && usesOptionsDialog(gen.params_schema));
   els.info.hidden = els.optionsRow.hidden;
   els.btn.disabled = !gen || !gen.available;
@@ -110,6 +111,46 @@ function renderCredits(gens) {
     return line;
   }));
   els.credits.hidden = !credits.length;
+}
+
+/** "Not running [Start]" / "Running [Stop]" for a generator with its own service (ACE Music). */
+let serviceBusy = false;
+let servicePoll = null;
+function renderService(gen) {
+  const ctl = serviceControl(gen);
+  els.service.hidden = !ctl;
+  if (!ctl) return;
+  els.serviceText.textContent = `${gen.name}: ${ctl.text}`;
+  els.serviceBtn.hidden = !ctl.action;
+  els.serviceBtn.textContent = ctl.label || '';
+  els.serviceBtn.title = ctl.title || '';
+  els.serviceBtn.dataset.action = ctl.action || '';
+  els.serviceBtn.disabled = serviceBusy;
+  // While it loads or stops, look again every 3 s (the normal refresh is slower).
+  const transient = ['starting', 'warming', 'stopping'].includes(gen.state);
+  if (transient && !servicePoll) {
+    servicePoll = setInterval(() => refreshGenerators({ fresh: true }), 3000);
+  } else if (!transient && servicePoll) {
+    clearInterval(servicePoll);
+    servicePoll = null;
+  }
+}
+
+async function runServiceAction() {
+  const gen = current();
+  const action = els.serviceBtn.dataset.action;
+  if (!gen || !action || serviceBusy) return;
+  serviceBusy = true;
+  els.serviceBtn.disabled = true;
+  try {
+    const res = await controlGenerator(gen.id, action);
+    toast(res.message || `${gen.name}: ${action}`, 'info', 4000);
+  } catch (err) {
+    toast(`${gen.name}: ${err.message}`, 'error', 8000);
+  } finally {
+    serviceBusy = false;
+    await refreshGenerators({ fresh: true });
+  }
 }
 
 function fieldControl(field, value, onChange) {
@@ -425,6 +466,9 @@ export function initGeneratePanelForm(opts) {
     generator: document.getElementById('gen-generator'),
     mode: document.getElementById('gen-mode'),
     credits: document.getElementById('gen-credits'),
+    service: document.getElementById('gen-service'),
+    serviceText: document.getElementById('gen-service-text'),
+    serviceBtn: document.getElementById('btn-gen-service'),
     prompt: document.getElementById('gen-prompt'),
     fields: document.getElementById('gen-fields'),
     optionsRow: document.getElementById('btn-gen-options').parentElement,
@@ -444,6 +488,7 @@ export function initGeneratePanelForm(opts) {
     renderSelectors();
   });
   els.generator.addEventListener('mousedown', () => refreshGenerators());
+  els.serviceBtn.addEventListener('click', runServiceAction);
   els.mode.addEventListener('change', () => {
     prefs.mode = els.mode.value;
     savePrefs();

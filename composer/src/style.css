@@ -1383,6 +1383,8 @@ body.sidebar-resizing {
 #gen-credits { font-size: 11px; color: var(--text-muted); margin: -2px 0 6px; }
 #gen-credits a { color: var(--text); text-decoration: underline; }
 #gen-credits a:hover, #gen-credits a:focus-visible { color: var(--accent); }
+#gen-service { display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 11px; color: var(--text-muted); margin: -2px 0 6px; }
 #gen-fields:empty { display: none; }
 #gen-fields .gen-field-block { flex-direction: column; align-items: stretch; gap: 3px; }
 #gen-fields textarea { width: 100%; resize: vertical; font-size: 11px; }

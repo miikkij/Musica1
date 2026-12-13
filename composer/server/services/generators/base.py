@@ -46,6 +46,10 @@ class GeneratorUnavailable(GeneratorError):
     """The backend can't be reached or isn't installed (HTTP 502)."""
 
 
+class GeneratorBusy(GeneratorError):
+    """The backend can't do that now, e.g. stop while it generates (HTTP 409)."""
+
+
 class GenerationFailed(GeneratorError):
     """The backend accepted the request but generation failed (job error)."""
 

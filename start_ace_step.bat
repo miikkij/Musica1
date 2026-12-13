@@ -20,7 +20,7 @@ for /f "usebackq delims=" %%L in (`powershell -NoProfile -Command ^
   "$dir = if ($env:MUSICA1_ACE_STEP_DIR) { $env:MUSICA1_ACE_STEP_DIR } elseif ($c.ace_step_dir) { $c.ace_step_dir } else { '..\ACE-Step-1.5' };" ^
   "$url = if ($env:MUSICA1_ACE_STEP_URL) { $env:MUSICA1_ACE_STEP_URL } elseif ($c.ace_step_url) { $c.ace_step_url } else { 'http://127.0.0.1:8011' };" ^
   "$base = if ($c.ace_step_base_model) { $c.ace_step_base_model } else { 'acestep-v15-base' };" ^
-  "'ACE_DIR=' + [IO.Path]::GetFullPath((Join-Path (Get-Location) $dir)); 'ACE_PORT=' + ([Uri]$url).Port; 'ACE_BASE=' + $base"`) do set "%%L"
+  "'ACE_DIR=' + [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $dir)); 'ACE_PORT=' + ([Uri]$url).Port; 'ACE_BASE=' + $base"`) do set "%%L"
 
 if not exist "%ACE_DIR%\pyproject.toml" (
     echo   ACE-Step is not installed at %ACE_DIR% - skipping.

@@ -81,6 +81,10 @@ if errorlevel 1 (
 powershell -NoProfile -Command "try { if ((Get-Content -Raw 'config.json' | ConvertFrom-Json).ace_step_autostart) { exit 0 } } catch {}; exit 1"
 if not errorlevel 1 call "%~dp0start_ace_step.bat"
 
+:: --- Optional ACE Music V1 Flash (config.json "ace_music_autostart": true) -
+powershell -NoProfile -Command "try { if ((Get-Content -Raw 'config.json' | ConvertFrom-Json).ace_music_autostart) { exit 0 } } catch {}; exit 1"
+if not errorlevel 1 call "%~dp0start_ace_music.bat"
+
 :: --- Wait until both answer ------------------------------------------------
 echo   Waiting for Composer on port 8000...
 call :wait_port 8000 90

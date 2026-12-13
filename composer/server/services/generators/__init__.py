@@ -18,6 +18,7 @@ from composer.server.services.generators.base import (  # noqa: F401  (re-export
     GenerationRequest,
     GenerationResult,
     Generator,
+    GeneratorBusy,
     GeneratorError,
     GeneratorInputError,
     GeneratorUnavailable,
@@ -123,6 +124,13 @@ def describe(gen: Generator, *, fresh: bool = False) -> dict:
         "reason": reason,
         "params_schema": schema,
     }
+    # Service controls the Generate panel may offer ("start", "stop") and the service state.
+    if callable(getattr(gen, "controls", None)):
+        try:
+            info["controls"] = [c for c in gen.controls() if c in ("start", "stop")]
+            info["state"] = str(getattr(gen, "state", "") or "")
+        except Exception:
+            info["controls"] = []
     # A credit the model's licence asks for: {text, url, prefix?}, shown by the Generate panel.
     attribution = getattr(gen, "attribution", None)
     if isinstance(attribution, dict) and str(attribution.get("url", "")).startswith("https://"):

@@ -166,13 +166,14 @@ Musica1/
 ├── setup.bat / setup_musica1.py     # First-time setup: checks Python, uv, Node 22.12+, git, models
 ├── start.bat                        # Windows launcher (Gradio + Composer, optional ACE-Step)
 ├── start_ace_step.bat               # Starts the optional ACE-Step API if installed
+├── start_ace_music.bat              # Starts the optional ACE Music service (low-VRAM) if installed
 ├── CHANGELOG.md                     # Upstream versions + the "Musica1" section
 └── docs/superpowers/                # Design specs and implementation plans
     ├── specs/                       # Feature design documents (incl. SA3 feasibility)
     └── plans/                       # Step-by-step implementation plans
 ```
 
-**config.json keys:** `models_directory`, `generations_directory`, `hffs` (upstream model downloader), `projects_directory`, `gradio_url`, `gradio_auth` (`["user", "pass"]`), `cache_directory`, `separator_models_directory`, `audio_ml_device` (`auto|cuda|cpu`, Demucs only), `auto_analyze`, `audio_separator_cmd`, `ace_music_url`, `ace_step_url`, `ace_step_dir`, `ace_step_autostart`, `ace_step_api_key`, `ace_step_base_model`. Only the first few are in the shipped file; the rest have defaults.
+**config.json keys:** `models_directory`, `generations_directory`, `hffs` (upstream model downloader), `projects_directory`, `gradio_url`, `gradio_auth` (`["user", "pass"]`), `cache_directory`, `separator_models_directory`, `audio_ml_device` (`auto|cuda|cpu`, Demucs only), `auto_analyze`, `audio_separator_cmd`, `ace_music_url`, `ace_music_cmd`, `ace_music_models`, `ace_music_out`, `ace_music_low_vram`, `ace_music_autostart`, `ace_step_url`, `ace_step_dir`, `ace_step_autostart`, `ace_step_api_key`, `ace_step_base_model`. Only the first few are in the shipped file; the rest have defaults.
 
 ## Key Technical Decisions
 
@@ -268,6 +269,8 @@ Musica1/
   - **Request:** `POST /api/sessions {caption, lyrics, duration, seed, bpm, keyscale, timesignature (numerator), abc}`; empty lyrics = instrumental. Follow `GET /api/sessions/{id}/events?since=N` (pages of at most 256: read on while a page is full); download `/wav` to `generations/ACE-Music/Songs/` (48 kHz, 24-bit, −16 LUFS).
   - **Variations are one take per request** (seed, seed+1, ...), never the service's `batch`: `/stop` on a queued song of a batch doesn't take it off the queue (seen live), so a cancelled batch went on using the GPU. Cancel = `/stop` on the running song, then wait (≤ 60 s) until it ended.
   - **Planned tempo and key:** the plan's `bpm`/`keyscale` (else the score's `K:`) go into the take's meta (`bpmSource`/`keySource: "generator"`) and into `<cache>/analysis/generated.json` (`analysis.set_generated`), which `apply_override` applies over the detected values (a manual key still wins). The loop-length prior misreads whole songs (124 → 128, 84 → 80).
+  - **Start / stop** (`controls()`, `start()`, `stop()`; `POST /api/generators/{id}/{start|stop}`: 404 no such control, 409 busy, 502 can't): Start launches `acemusic service start` detached (`ace_music_cmd`, else PATH, else `%USERPROFILE%\.local\bin`; `--models`/`--out`/`--port` from config; `ACEMUSIC_LOW_VRAM=1` unless `ace_music_low_vram` is false; `VIRTUAL_ENV` dropped; output to `<cache>/ace_music_start.log`) or wakes a `cold` service. Stop posts `/api/shutdown` (refused while one of its generations runs). The listing adds `state` (stopped, starting, warming, ready, cold, failed, stopping, foreign) and `controls`; the Generate panel's service row (`model/genform.js` `serviceControl`) shows Start/Stop and polls every 3 s while it loads or stops, and a generator with controls stays selectable while unavailable. Measured live: Stop frees ~9 GB in ~7 s, Start is ready in ~100 s. `start_ace_music.bat` (+ `ace_music_autostart` in `start.bat`) does the same from the command line.
+  - **Next to Gradio on a 24 GB GPU** (RTX 4090, 2026-12-13, ~6.7 GB used by desktop apps): Foundation-1.2 +2.7 GB idle (peak +5 GB), Flash low-VRAM +9.4 GB (peak +12 GB); together 19.1 GB idle, 21.9 GB peak: it fits, but an 8-bar loop took 17 s instead of 10–13 s and a 30 s song 29 s instead of 15 s while the other model was loaded. Default (non-low-VRAM) Flash (~15.5 GB) doesn't fit next to Gradio.
   - **Attribution (licence rule, keep it):** a generator may declare `attribution = {text, url, prefix}`; `describe()` lists it (https only) and the Generate panel (`#gen-credits`, `model/genform.js` `attributionsFor`) shows "Songs by ACE Music" linked to https://acemusic.ai while ACE Music is available or selected; the Help dialog's Credits and the README carry the same link. The licence wants it visible, legible and clickable on the screen where music is made: don't hide it behind hover, a collapsed section or a tooltip.
 - **Timeline AI actions:**
   - **Menus:** the clip menu's AI ▸ submenu has Regenerate Region, Extend Clip, Add Part Over Region and Extract Instrument; the empty-timeline menu has Add Part and Full Song Draft.
@@ -471,7 +474,7 @@ Before starting improvement work, read the plan there (AIMEAT MCP: `aimeat_works
 - Duplicate Section copies only clips that start inside the section; a clip that starts earlier and runs into it is neither copied nor shifted
 - The MIDI viewer shows the basic-pitch MIDI as written (always 120 BPM, 4/4 in the file); the grid uses the clip's tempo. "Show MIDI" is in the timeline clip menu only (library rows have no menu entry)
 - The leave-page prompt appears whenever the project is dirty, even though the autosave would restore the work
-- ACE Music Flash: only songs and variations are wired in (no retake/repaint, covers or score-to-MIDI yet); a song stopped in ACE Music's own page ends the Musica1 job as an error. Running it next to the Gradio model on one 24 GB GPU was not measured
+- ACE Music Flash: only songs and variations are wired in (no retake/repaint, covers or score-to-MIDI yet); a song stopped in ACE Music's own page ends the Musica1 job as an error. Next to the Gradio model both fit on a 24 GB GPU (low-VRAM mode), but each generates more slowly while the other is loaded; nothing unloads either one automatically (Stop in the Generate panel does)
 - Stable Audio 3 isn't wired in (gated weights; see `docs/superpowers/specs/2026-10-09-sa3-feasibility.md`)
 
 ## Coding Conventions

@@ -106,6 +106,15 @@ export async function fetchGenerators({ fresh = false } = {}) {
 }
 
 /**
+ * POST /api/generators/{id}/{start|stop}: start or stop a generator's own service
+ * (e.g. stop ACE Music to free its GPU memory). Resolves with {message, ...generator}.
+ */
+export async function controlGenerator(id, action) {
+  return handleResponse(await request(`/generators/${encodeURIComponent(id)}/${encodeURIComponent(action)}`,
+    { method: 'POST' }));
+}
+
+/**
  * POST /api/generate — start a generation job.
  * @param {{generator: string, mode: string, params: Object, count?: number}} body
  * @returns {Promise<Object>} the job ({job_id, id, state, ...}); follow it with trackJob()

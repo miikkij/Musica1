@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, coerce, projectValue, buildRequest, jobLabel,
-  attributionsFor,
+  attributionsFor, serviceControl,
 } from '../src/model/genform.js';
 import {
   addEntry, updateEntry, applyResult, variationGroups, metaForFile, parseHistory, pendingEntries, nextTake,
@@ -47,6 +47,13 @@ describe('genform', () => {
     const opts = generatorOptions([RC, ACE, { id: 'x', capabilities: ['extract_stem'] }]);
     expect(opts.map((o) => o.id)).toEqual(['rc_gradio', 'ace_step']);
     expect(opts[1]).toMatchObject({ disabled: true, title: 'not running', label: 'ACE-Step 1.5 (unavailable)' });
+  });
+
+  it('keeps an unavailable generator selectable when the panel can start it', () => {
+    const flash = { id: 'ace_music', name: 'ACE Music Flash', capabilities: ['song'], available: false,
+      reason: 'not running', controls: ['start'], state: 'stopped' };
+    expect(generatorOptions([flash])[0]).toMatchObject({ disabled: false, label: 'ACE Music Flash (not ready)' });
+    expect(generatorOptions([{ ...flash, controls: [] }])[0]).toMatchObject({ disabled: true });
   });
 
   it('shows mode-specific fields, never prompt/options/project fields', () => {
@@ -232,5 +239,26 @@ describe('generator credits (attribution links)', () => {
     }
     expect(attributionsFor([{ ...ace, attribution: { text: ' ', url: 'https://x.y' } }], 'ace_music')).toEqual([]);
     expect(attributionsFor(null)).toEqual([]);
+  });
+});
+
+describe('generator service row (Start / Stop)', () => {
+  const g = (state, controls) => ({ id: 'ace_music', name: 'ACE Music Flash', state, controls });
+
+  it('offers the action the service state allows', () => {
+    expect(serviceControl(g('stopped', ['start']))).toMatchObject({ text: 'Not running', action: 'start', label: 'Start' });
+    expect(serviceControl(g('stopped', []))).toBeNull();               // not installed: nothing to start
+    expect(serviceControl(g('starting', []))).toMatchObject({ text: 'Loading models…', action: null });
+    expect(serviceControl(g('warming', ['stop']))).toMatchObject({ text: 'Loading models…', action: 'stop' });
+    expect(serviceControl(g('ready', ['stop']))).toMatchObject({ text: 'Running', action: 'stop', label: 'Stop' });
+    expect(serviceControl(g('ready', ['stop'])).title).toMatch(/free its GPU memory/);
+    expect(serviceControl(g('stopping', []))).toMatchObject({ text: 'Stopping…', action: null });
+    expect(serviceControl(g('cold', ['start', 'stop']))).toMatchObject({ action: 'start' });
+    expect(serviceControl(g('failed', ['stop']))).toMatchObject({ text: 'Failed to load', action: 'stop' });
+  });
+
+  it('is absent for generators without controls', () => {
+    expect(serviceControl({ id: 'rc_gradio', available: true })).toBeNull();
+    expect(serviceControl(null)).toBeNull();
   });
 });

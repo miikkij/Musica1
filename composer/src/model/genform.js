@@ -29,16 +29,22 @@ export function panelModes(generator) {
   return PANEL_MODES.filter((m) => caps.has(m));
 }
 
-/** Generators sorted available-first, each with a label for the <select>. */
+/**
+ * Generators for the <select>, each with a label. An unavailable one stays selectable
+ * when the panel can start it (`controls`, e.g. ACE Music's Start button).
+ */
 export function generatorOptions(generators) {
   return [...(generators || [])]
     .filter((g) => panelModes(g).length > 0)
-    .map((g) => ({
-      id: g.id,
-      label: g.available ? g.name : `${g.name} (unavailable)`,
-      disabled: !g.available,
-      title: g.available ? '' : g.reason || 'Unavailable',
-    }));
+    .map((g) => {
+      const controllable = Array.isArray(g.controls) && g.controls.length > 0;
+      return {
+        id: g.id,
+        label: g.available ? g.name : `${g.name} (${controllable ? 'not ready' : 'unavailable'})`,
+        disabled: !g.available && !controllable,
+        title: g.available ? '' : g.reason || 'Unavailable',
+      };
+    });
 }
 
 function appliesTo(prop, mode) {
@@ -173,6 +179,37 @@ export function attributionsFor(generators, selectedId) {
     out.push({ text, url, prefix: String(a.prefix || '').trim() });
   }
   return out;
+}
+
+/**
+ * The service row under the generator selector, for a generator with `controls`
+ * (ACE Music): {text, action, label, title} or null. `action` is 'start' | 'stop' | null.
+ */
+export function serviceControl(generator) {
+  if (!generator || !Array.isArray(generator.controls)) return null;
+  const can = new Set(generator.controls);
+  const name = generator.name || generator.id;
+  switch (generator.state) {
+    case 'ready':
+      return can.has('stop')
+        ? { text: 'Running', action: 'stop', label: 'Stop', title: `Stop ${name} and free its GPU memory` }
+        : { text: 'Running', action: null };
+    case 'starting':
+    case 'warming':
+      return { text: 'Loading models…', action: can.has('stop') ? 'stop' : null, label: 'Stop',
+        title: `Stop ${name}` };
+    case 'stopping':
+      return { text: 'Stopping…', action: null };
+    case 'cold':
+      return { text: 'Models not loaded', action: can.has('start') ? 'start' : null, label: 'Start',
+        title: `Load ${name}'s models` };
+    case 'failed':
+      return { text: 'Failed to load', action: can.has('stop') ? 'stop' : null, label: 'Stop', title: `Stop ${name}` };
+    default:
+      return can.has('start')
+        ? { text: 'Not running', action: 'start', label: 'Start', title: `Start ${name} (loading takes 1-4 min)` }
+        : null;
+  }
 }
 
 /** A short label for a job in the history list / job widget. */

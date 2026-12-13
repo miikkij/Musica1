@@ -7,6 +7,7 @@ paged /events?since=N, /wav, /stop and GET /api/sessions/{id}.
 import io
 import json
 import threading
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -38,6 +39,8 @@ class FakeAceMusic:
         self.bodies, self.stops, self.requests = [], [], []
         self.sessions = {}   # id -> {"seed", "shown", "status"}
         self.page_size = 256
+        self.shutdowns = self.wakes = 0
+        self.linger = False      # keeps answering for a while after /api/shutdown
 
     def script(self, sid):
         s = self.sessions[sid]
@@ -68,6 +71,15 @@ class FakeAceMusic:
             return httpx.Response(200, json={"service": self.service, "version": "0.1.1"})
         if path == "/api/info":
             return httpx.Response(200, json={"readiness": self.readiness, "busy": False, "running": []})
+        if path == "/api/shutdown":
+            self.shutdowns += 1
+            if not self.linger:
+                self.ports = set()
+            return httpx.Response(202, json={"shutting_down": True})
+        if path == "/api/model/wake":
+            self.wakes += 1
+            self.readiness = "warming"
+            return httpx.Response(200, json={"accepted": True})
         if path == "/api/sessions" and request.method == "POST":
             body = json.loads(request.content)
             self.bodies.append(body)
@@ -377,3 +389,127 @@ def test_generated_facts_beat_detection_and_a_manual_key_beats_them(tmp_generati
     analysis.set_generated("b.wav", generator="x", bpm=None, key="H dorian")   # nothing usable: not stored
     assert analysis.get_generated("b.wav") is None
     assert analysis.apply_override(detected, "c.wav") is detected
+
+
+# ── Start / stop (the Generate panel's service row) ────────────────────────
+
+@pytest.fixture
+def acemusic_cmd(tmp_path, monkeypatch):
+    exe = tmp_path / "acemusic.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(config, "ACE_MUSIC_CMD", str(exe))
+    monkeypatch.setattr(config, "ACE_MUSIC_MODELS", "")
+    monkeypatch.setattr(config, "ACE_MUSIC_OUT", "")
+    monkeypatch.setattr(config, "ACE_MUSIC_LOW_VRAM", True)
+    return str(exe)
+
+
+@pytest.fixture
+def launched(fake, monkeypatch):
+    calls = []
+    monkeypatch.setattr(fake.gen, "_popen", lambda args, **kw: calls.append((args, kw)))
+    return calls
+
+
+def test_controls_follow_the_service_state(fake, acemusic_cmd, monkeypatch):
+    fake.gen.available()
+    assert fake.gen.state == "ready" and fake.gen.controls() == ["stop"]
+    fake.ports = set()
+    fake.gen.available()
+    assert fake.gen.state == "stopped" and fake.gen.controls() == ["start"]
+    monkeypatch.setattr(config, "ACE_MUSIC_CMD", "")
+    monkeypatch.setattr(am.shutil, "which", lambda name: None)
+    monkeypatch.setenv("USERPROFILE", str(Path(acemusic_cmd).parent / "nohome"))
+    assert fake.gen.controls() == []                       # not installed: nothing to start
+    fake.ports, fake.readiness = {23765}, "cold"
+    fake.gen.available()
+    assert fake.gen.controls() == ["start", "stop"]
+
+
+def test_command_is_found_where_the_installer_puts_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ACE_MUSIC_CMD", "")
+    monkeypatch.setattr(am.shutil, "which", lambda name: None)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert am.AceMusicGenerator.command() is None
+    (tmp_path / ".local" / "bin").mkdir(parents=True)
+    (tmp_path / ".local" / "bin" / "acemusic.exe").write_bytes(b"")
+    assert am.AceMusicGenerator.command().endswith("acemusic.exe")
+
+
+def test_start_launches_the_service_in_low_vram_mode(client, fake, acemusic_cmd, launched, monkeypatch):
+    fake.ports = set()
+    monkeypatch.setenv("VIRTUAL_ENV", "musica1-venv")
+    monkeypatch.setattr(config, "ACE_MUSIC_MODELS", "E:/models")
+    monkeypatch.setattr(config, "ACE_MUSIC_OUT", "E:/songs")
+    resp = client.post("/api/generators/ace_music/start")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["message"].startswith("Starting ACE Music") and body["state"] == "starting"
+    assert body["controls"] == [] and "starting" in body["reason"]
+    (args, kw), = launched
+    assert args == [acemusic_cmd, "service", "start", "--models", "E:/models", "--out", "E:/songs", "--port", "23765"]
+    assert kw["env"]["ACEMUSIC_LOW_VRAM"] == "1" and "VIRTUAL_ENV" not in kw["env"]
+    assert kw["stdin"] is am.subprocess.DEVNULL
+    # The service comes up and loads its models.
+    fake.ports, fake.readiness = {23765}, "warming"
+    info = {g["id"]: g for g in client.get("/api/generators?fresh=1").json()}["ace_music"]
+    assert info["state"] == "warming" and info["controls"] == ["stop"] and not info["available"]
+    # A second Start while it loads launches nothing.
+    assert client.post("/api/generators/ace_music/start").json()["message"] == "ACE Music is already starting"
+    assert len(launched) == 1
+
+
+def test_low_vram_can_be_switched_off(fake, acemusic_cmd, launched, monkeypatch):
+    fake.ports = set()
+    monkeypatch.setattr(config, "ACE_MUSIC_LOW_VRAM", False)
+    monkeypatch.delenv("ACEMUSIC_LOW_VRAM", raising=False)
+    fake.gen.start()
+    assert "ACEMUSIC_LOW_VRAM" not in launched[0][1]["env"]
+
+
+def test_start_wakes_a_cold_service_and_needs_the_program_otherwise(client, fake, acemusic_cmd, launched, monkeypatch):
+    fake.readiness = "cold"
+    assert client.post("/api/generators/ace_music/start").status_code == 200
+    assert fake.wakes == 1 and not launched
+    fake.ports = set()
+    monkeypatch.setattr(config, "ACE_MUSIC_CMD", "C:/nowhere/acemusic.exe")
+    resp = client.post("/api/generators/ace_music/start")
+    assert resp.status_code == 502 and "not found" in resp.json()["detail"]
+
+
+def test_stop_frees_the_gpu_and_reports_stopping_until_it_is_gone(client, fake, acemusic_cmd):
+    fake.linger = True
+    now = {"t": 0.0}
+    fake.gen.clock = lambda: now["t"]
+    resp = client.post("/api/generators/ace_music/stop")
+    assert resp.status_code == 200 and fake.shutdowns == 1
+    assert resp.json()["state"] == "stopping" and resp.json()["controls"] == []
+    assert "stopping" in fake.gen.available()[1]
+    fake.ports = set()                                      # the service ended
+    fake.gen.available()
+    assert fake.gen.state == "stopped" and fake.gen.controls() == ["start"]
+    assert client.post("/api/generators/ace_music/stop").json()["message"] == "ACE Music is not running"
+
+
+def test_stop_is_refused_while_generating(client, fake):
+    fake.stall = True
+    fake.gen.poll_seconds = 0.01
+    job_id = client.post("/api/generate", json={"generator": "ace_music", "mode": "song",
+                                                "params": {"prompt": "x"}}).json()["job_id"]
+    for _ in range(300):
+        if fake.sessions:
+            break
+        threading.Event().wait(0.01)
+    resp = client.post("/api/generators/ace_music/stop")
+    assert resp.status_code == 409 and "cancel the job" in resp.json()["detail"]
+    assert fake.shutdowns == 0
+    client.post(f"/api/jobs/{job_id}/cancel")
+    jobs.wait(job_id, timeout=5)
+
+
+def test_control_route_rejects_unknown_generators_and_actions(client, fake):
+    assert client.post("/api/generators/nope/start").status_code == 404
+    assert client.post("/api/generators/ace_music/explode").status_code == 404
+    assert client.post("/api/generators/rc_gradio/stop").status_code == 404   # has no controls
+    info = {g["id"]: g for g in client.get("/api/generators?fresh=1").json()}
+    assert "controls" not in info["rc_gradio"] and info["ace_music"]["controls"] == ["stop"]

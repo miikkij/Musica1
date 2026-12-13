@@ -303,3 +303,52 @@ test('an available ACE Music shows its credit link in the Generate panel', async
   await page.locator('#gen-generator').dispatchEvent('mousedown');   // refreshes the list
   await expect(page.locator('#gen-credits')).toBeHidden();
 });
+
+test('ACE Music can be started and stopped from the Generate panel', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  await mockGeneration(page, api);
+  const base = {
+    id: 'ace_music', name: 'ACE Music Flash', capabilities: ['song', 'variations'],
+    attribution: { text: 'ACE Music', url: 'https://acemusic.ai', prefix: 'Songs by' },
+    params_schema: { type: 'object', properties: { prompt: { type: 'string', 'x-widget': 'prompt' } } },
+  };
+  const states = {
+    stopped: { available: false, reason: 'ACE Music not running', state: 'stopped', controls: ['start'] },
+    starting: { available: false, reason: 'ACE Music is starting (1-4 min)', state: 'starting', controls: [] },
+    ready: { available: true, reason: '', state: 'ready', controls: ['stop'] },
+    stopping: { available: false, reason: 'ACE Music is stopping', state: 'stopping', controls: [] },
+  };
+  let now = 'stopped';
+  const posts = [];
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [RC, { ...base, ...states[now] }] }));
+  await page.route('**/api/generators/ace_music/*', (route) => {
+    const action = route.request().url().split('/').pop();
+    posts.push(action);
+    now = action === 'start' ? 'starting' : 'stopping';
+    return route.fulfill({ json: { status: 'ok', message: action === 'start' ? 'Starting ACE Music (1-4 min)' : 'ACE Music is stopping', ...base, ...states[now] } });
+  });
+  await page.goto('/');
+
+  // Not running, but selectable: the panel can start it. Generate stays disabled.
+  await expect(page.locator('#gen-generator option[value="ace_music"]')).toBeEnabled();
+  await page.selectOption('#gen-generator', 'ace_music');
+  await expect(page.locator('#gen-service-text')).toHaveText('ACE Music Flash: Not running');
+  await expect(page.locator('#btn-generate')).toBeDisabled();
+  await page.click('#btn-gen-service');
+  await expect.poll(() => posts).toEqual(['start']);
+  await expect(page.locator('#gen-service-text')).toHaveText('ACE Music Flash: Loading models…');
+  await expect(page.locator('#btn-gen-service')).toBeHidden();
+
+  // The models are loaded: Generate works and Stop frees the GPU.
+  now = 'ready';
+  await expect(page.locator('#gen-service-text')).toHaveText('ACE Music Flash: Running', { timeout: 8000 });
+  await expect(page.locator('#btn-generate')).toBeEnabled();
+  await expect(page.locator('#btn-gen-service')).toHaveText('Stop');
+  await page.click('#btn-gen-service');
+  await expect.poll(() => posts).toEqual(['start', 'stop']);
+  await expect(page.locator('#gen-service-text')).toHaveText('ACE Music Flash: Stopping…');
+
+  // RC Gradio has no service row.
+  await page.selectOption('#gen-generator', 'rc_gradio');
+  await expect(page.locator('#gen-service')).toBeHidden();
+});
