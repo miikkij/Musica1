@@ -6,6 +6,8 @@ Changes in this fork, on top of the upstream releases listed further down.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13 — the Composer grows up: generators, ACE Music, take lanes, MIDI, recording
+
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added

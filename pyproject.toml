@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 # uses the dependencies listed here.
 [project]
 name = "musica1"
-version = "0.2.0"
+version = "0.3.0"
 description = "AI music composition suite: RC Stable Audio Tools + multi-track Composer"
 readme = "README.md"
 # CPython 3.11 (3.10 reached end of life in October 2026). numpy<2 and librosa<=0.10 still
