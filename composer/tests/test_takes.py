@@ -53,7 +53,7 @@ def test_delete_moves_to_trash_with_midi_and_restore_undoes_it(client, tmp_gener
     restored = client.post("/api/clips/restore", json={"trash": body["trash"]})
     assert restored.status_code == 200, restored.text
     assert (tmp_generations / "Loops/take.wav").is_file() and (tmp_generations / "Loops/take_basic_pitch.mid").is_file()
-    assert "favorite" not in listed(client)["Loops/take.wav"]  # deleting dropped the star
+    assert listed(client)["Loops/take.wav"].get("favorite") is True   # the star came back with it
     assert client.post("/api/clips/restore", json={"trash": body["trash"]}).status_code == 404
 
 

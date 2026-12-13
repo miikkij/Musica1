@@ -79,9 +79,12 @@ export async function deleteClip(filename, { force = false } = {}) {
   if (res.status === 409) {
     let body = null;
     try { body = await res.json(); } catch { /* not JSON */ }
-    const err = new Error(body?.detail?.message || 'Used by saved projects');
+    // Two kinds of 409: used by saved projects ({message, projects}), or the file is in use
+    // right now (a string: playing or being analysed, try again).
+    const detail = body?.detail;
+    const err = new Error(typeof detail === 'string' ? detail : (detail?.message || 'Used by saved projects'));
     err.status = 409;
-    err.projects = body?.detail?.projects || [];
+    err.projects = Array.isArray(detail?.projects) ? detail.projects : [];
     throw err;
   }
   return handleResponse(res);

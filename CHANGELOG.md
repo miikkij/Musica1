@@ -26,6 +26,7 @@ The plan and the status of each item live in the public AIMEAT organism "Musica1
 - Rewrite From Playhead (AI ▸, for ACE Music Flash songs): keeps the song up to the playhead and writes the rest again as a new take on its own track, the original muted.
 - ACE Music without Gradio: `start_ace_music_only.bat` / `start.bat --ace-music` (Composer + ACE Music), `start.bat --no-gradio` and `"gradio_autostart": false`. Without a saved choice the Generate panel opens on the first available generator, a song generator on Full song, and the prompt box shows the generator's own example. `config.json` names `../ACE-Music/bin/acemusic.exe` (a missing path falls through to PATH).
 #### Fixed
+- Deleting a take that is playing or being analysed answers "in use, try again" instead of leaving a copy in the trash; its MIDI moves back. A deleted take's star, manual key and generator tempo/key go to the trash with it and come back with Undo, and a new file with the same name no longer inherits them. Stretched clips and stems remember the source they were made from.
 - `start_ace_step.bat` failed on an absolute `ace_step_dir`.
 - A project load superseded by New or another load no longer overwrites the newer document; library drops, tempo/transpose and stems refuse to write into a project that changed meanwhile.
 - Drags end when the mouse button is no longer held or the window loses focus; commits, undo and async results end a drag first instead of capturing its half-dragged state.

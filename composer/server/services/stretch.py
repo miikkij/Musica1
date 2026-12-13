@@ -139,11 +139,12 @@ def stretch_file(gen_dir: Path, src: Path, *, original_bpm: float | None = None,
     out_rel = output_name(src_rel, original_bpm=original_bpm, target_bpm=target_bpm, semitones=semitones,
                           engine=engine, seamless=loop)
     out_path = Path(gen_dir) / out_rel
-    if out_path.is_file() and out_path.stat().st_mtime >= src.stat().st_mtime:
+    if filecache.derived_fresh(out_path, src):
         info = sf.info(str(out_path))
         return {"output_filename": out_rel, "engine": engine, "rate": rate,
                 "duration": info.frames / info.samplerate, "cached": True}
     audio, sr = sf.read(str(src), dtype="float32", always_2d=True)
     out = stretch_audio(audio, sr, rate=rate, semitones=semitones, engine=engine, seamless=loop)
     filecache.write_audio_atomic(out_path, out, sr)
+    filecache.record_derived(out_path, src)
     return {"output_filename": out_rel, "engine": engine, "rate": rate, "duration": len(out) / sr, "cached": False}

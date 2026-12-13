@@ -101,7 +101,7 @@ def cached_result(gen_dir: Path, src: Path, preset: Preset) -> dict | None:
     src_rel = rel_posix(gen_dir, src)
     out = output_dir(gen_dir, src_rel, preset.id)
     files = [out / f"{s}.wav" for s in preset.stems]
-    if all(f.is_file() and f.stat().st_mtime >= src.stat().st_mtime for f in files):
+    if all(filecache.derived_fresh(f, src) for f in files):
         return _result(gen_dir, src_rel, preset, files, cached=True)
     return None
 
@@ -292,5 +292,6 @@ def separate(gen_dir: Path, src: Path, preset_id: str, *, device: str | None = N
     for name in preset.stems:
         path = out / f"{name}.wav"
         filecache.write_audio_atomic(path, stems[name], sr)
+        filecache.record_derived(path, src)
         files.append(path)
     return _result(gen_dir, src_rel, preset, files, cached=False)

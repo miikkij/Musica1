@@ -84,3 +84,33 @@ def read_bytes(kind: str, key: str, suffix: str) -> bytes | None:
 
 def write_bytes(kind: str, key: str, suffix: str, data: bytes) -> None:
     _atomic_write(cache_path(kind, key, suffix), data)
+
+
+# ── Derived files (stretched clips, stems) ──────────────────────────────────
+# A derived file is fresh when it was made from the source as it is now. Comparing
+# mtimes isn't enough: moving a file (trash, restore) keeps its mtime, so another file
+# at the same path could look older than an output made from a different source. Each
+# output records the source's key (path + mtime_ns + size) in the cache instead.
+
+def _derived_key(out: Path) -> str:
+    return hashlib.sha1(str(Path(out).resolve()).encode("utf-8")).hexdigest()
+
+
+def record_derived(out: Path, src: Path) -> None:
+    """Note that ``out`` was just made from ``src`` as it is now."""
+    write_json("derived", _derived_key(out), {"source": file_key(src)})
+
+
+def derived_fresh(out: Path, src: Path) -> bool:
+    """``out`` exists and was made from ``src`` as it is now. An output from before this
+    record existed counts as fresh when it is newer than its source (the old rule)."""
+    out, src = Path(out), Path(src)
+    if not out.is_file():
+        return False
+    try:
+        value = json.loads(cache_path("derived", _derived_key(out), ".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        value = None
+    if isinstance(value, dict) and "source" in value:
+        return value["source"] == file_key(src)
+    return out.stat().st_mtime >= src.stat().st_mtime

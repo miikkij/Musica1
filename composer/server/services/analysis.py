@@ -31,7 +31,7 @@ import numpy as np
 import soundfile as sf
 
 import composer.server.config as _config
-from composer.server.services import events, filecache, mlutil
+from composer.server.services import events, filecache, filestate, mlutil
 
 log = logging.getLogger(__name__)
 
@@ -289,7 +289,7 @@ def clip_meta(analysis: dict | None) -> dict | None:
 OVERRIDES_FILE = "overrides.json"
 SCALES = ("major", "minor")
 _FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
-_override_lock = threading.Lock()
+_override_lock = filestate.LOCK   # one lock for every per-file store (filestate.py)
 
 
 def _overrides_path() -> Path:
@@ -410,6 +410,26 @@ def set_generated(filename: str, *, generator: str, bpm: float | None = None, ke
         data[filename] = entry
         filecache._atomic_write(_generated_path(), json.dumps(data, indent=1, sort_keys=True).encode("utf-8"))
         _meta_memo.clear()
+
+
+def _json_store(path_fn: Callable[[], Path], load: Callable[[], dict]):
+    """take/put for a {clip path: entry} JSON file (called with filestate.LOCK held)."""
+    def save(data: dict) -> None:
+        filecache._atomic_write(path_fn(), json.dumps(data, indent=1, sort_keys=True).encode("utf-8"))
+        _meta_memo.clear()
+
+    def take(filename: str):
+        data = load()
+        value = data.pop(filename, None)
+        if value is not None:
+            save(data)
+        return value
+
+    def put(filename: str, value) -> None:
+        data = load()
+        data[filename] = value
+        save(data)
+    return take, put
 
 
 def get_generated(filename: str, generated: dict | None = None) -> dict | None:
@@ -544,3 +564,8 @@ def _reset_for_tests() -> None:
                 _queue.get_nowait()
             except queue.Empty:
                 break
+
+
+# A deleted take's manual key and generator facts go to the trash with it (filestate.py).
+filestate.register("key_override", *_json_store(_overrides_path, load_overrides))
+filestate.register("generated", *_json_store(_generated_path, load_generated))

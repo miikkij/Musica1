@@ -1,6 +1,6 @@
 import { test, expect, mockApi } from './fixtures.js';
 
-async function setup(page, { usedBy = [] } = {}) {
+async function setup(page, { usedBy = [], inUse = false } = {}) {
   const api = await mockApi(page);
   const calls = { favorite: [], deleted: [], restored: [] };
   await page.route('**/api/clips/favorite', (route) => {
@@ -17,6 +17,9 @@ async function setup(page, { usedBy = [] } = {}) {
   await page.route('**/api/clips/pad.wav*', (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     const force = new URL(route.request().url()).searchParams.get('force') === 'true';
+    if (inUse) {
+      return route.fulfill({ status: 409, json: { detail: 'pad.wav is in use right now (playing or being analysed): try again in a moment' } });
+    }
     if (usedBy.length && !force) {
       return route.fulfill({ status: 409, json: { detail: { message: `Used by ${usedBy.length} saved project(s)`, projects: usedBy } } });
     }
@@ -95,4 +98,15 @@ test('a row focused by a mouse drag leaves F and Delete to the timeline', async 
   await expect(pad).toBeFocused();
   await page.keyboard.press('f');
   await expect.poll(() => calls.favorite.length).toBe(1);
+});
+
+test('a take that is in use right now says so (no "saved projects" question)', async ({ page, pageErrors }) => {
+  const { calls } = await setup(page, { inUse: true });
+  await page.locator('#clip-list li[data-filename="pad.wav"]').hover();
+  await page.click('#clip-list li[data-filename="pad.wav"] .clip-delete');
+  await page.click('.dialog-box .dialog-ok');
+  await expect(page.locator('.toast', { hasText: 'in use right now' })).toBeVisible();
+  await expect(page.locator('.dialog-title', { hasText: 'Used by saved projects' })).toHaveCount(0);
+  expect(calls.deleted).toHaveLength(0);
+  await expect(page.locator('#clip-list li[data-filename="pad.wav"]')).toHaveCount(1);
 });

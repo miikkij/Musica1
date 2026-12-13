@@ -79,7 +79,7 @@ export async function deleteTake(clip, { onDeleted, onRestored } = {}) {
   try {
     result = await deleteClip(clip.filename);
   } catch (err) {
-    if (err.status !== 409) {
+    if (err.status !== 409 || !err.projects?.length) {   // e.g. 409 "in use right now"
       toast(`Could not delete the take: ${err.message}`, 'error');
       return false;
     }
