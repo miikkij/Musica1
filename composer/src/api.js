@@ -23,6 +23,14 @@ export async function bounceAudio({ project, start, end, name }) {
   }));
 }
 
+/** POST /api/loudness: {lufs, true_peak_db, seconds} of a project spec as heard (reference tracks excluded). */
+export async function measureLoudness(project, { start, end } = {}) {
+  return handleResponse(await request('/loudness', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project, start, end }), timeoutMs: 5 * 60_000,
+  }));
+}
+
 /** GET /api/health: {status, version, build}. */
 export async function fetchHealth() {
   return handleResponse(await request('/health', { timeoutMs: 5000 }));

@@ -49,7 +49,7 @@ export function drawHeader(track, y) {
   ctx.fillStyle = track.mute ? '#8b91a3' : '#e0e0e0';
   ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'left';
-  let name = track.name;
+  let name = track.reference ? `REF · ${track.name}` : track.name; // A/B reference: never in the mix
   if (ctx.measureText(name).width > L.name.w) {
     while (name.length > 1 && ctx.measureText(`${name}…`).width > L.name.w) name = name.slice(0, -1);
     name = `${name}…`;

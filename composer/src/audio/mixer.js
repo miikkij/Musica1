@@ -34,6 +34,7 @@ export class Mixer {
     this.master = ctx.createGain();
     this.master.connect(destination);
     this.strips = new Map(); // trackId -> { automation, gain, pan, tap }
+    this.ab = { reference: false, referenceGain: 1 }; // A/B listening (model/mix.js trackGain)
     // Meters: master peak (post-fader) and a K-weighting pair (high shelf + high pass,
     // BS.1770 stage 1 and 2, approximated with BiquadFilterNodes) for short-term loudness.
     this.masterTap = makeTap(ctx, this.master);
@@ -65,7 +66,7 @@ export class Mixer {
       automation.connect(gain);
       gain.connect(pan);
       pan.connect(this.master);
-      gain.gain.value = trackGain(track, tracks);
+      gain.gain.value = trackGain(track, tracks, this.ab);
       pan.pan.value = track.pan || 0;
       strip = { automation, gain, pan, tap: makeTap(this.ctx, pan) };
       this.strips.set(track.id, strip);
@@ -104,7 +105,7 @@ export class Mixer {
       live.add(track.id);
       const strip = this.strips.get(track.id);
       if (!strip) continue;
-      set(strip.gain.gain, trackGain(track, doc.tracks));
+      set(strip.gain.gain, trackGain(track, doc.tracks, this.ab));
       set(strip.pan.pan, Math.max(-1, Math.min(1, track.pan || 0)));
     }
     // Tracks deleted during playback fade out and disconnect.

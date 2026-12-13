@@ -52,7 +52,7 @@ export function mixSource(doc, start, end) {
   return {
     project: {
       masterVolume: doc.masterVolume ?? 1,
-      tracks: doc.tracks.map((t) => ({
+      tracks: doc.tracks.filter((t) => !t.reference).map((t) => ({
         volume: t.volume,
         pan: t.pan || 0,
         mute: !!t.mute,

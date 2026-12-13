@@ -25,7 +25,7 @@ export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc0
 export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
-const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'height', 'automation', 'clips'];
+const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'height', 'automation', 'clips'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut',
   ...FADE_PROGRESS_KEYS, 'gain', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
@@ -132,6 +132,8 @@ function migrateTrack(t, index, ctx) {
     pan: clamp(num(t.pan, 0), -1, 1),
     mute: !!(t.mute ?? t.muted),
     solo: !!t.solo,
+    // A/B reference track: never rendered or exported; omitted when false.
+    ...(t.reference === true ? { reference: true } : {}),
     // Optional track height in px (header bottom-edge drag); absent = default.
     ...(typeof t.height === 'number' && Number.isFinite(t.height) ? { height: clampTrackHeight(t.height) } : {}),
     automation,
@@ -221,6 +223,7 @@ export function serializeProject(state, { history = false } = {}) {
       pan: t.pan || 0,
       mute: !!t.mute,
       solo: !!t.solo,
+      ...(t.reference ? { reference: true } : {}),
       ...(t.height ? { height: t.height } : {}),
       automation: (t.automation || []).map(p => ({ time: p.time, value: p.value })),
       clips: (t.clips || []).map(serializeClip),

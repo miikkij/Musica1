@@ -500,7 +500,8 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
 
     gain(t) = masterVolume × track.volume × automation(t), with automation
     linearly interpolated, held flat outside its points, and 1 when there
-    are none. Mute/solo follow engine semantics. Pan uses the equal-power
+    are none. Mute/solo follow engine semantics;
+    reference tracks (``reference: true``) are left out. Pan uses the equal-power
     StereoPannerNode law. A track whose clips are all mono pans as mono, as a
     Web Audio graph does. Peak normalisation to -1 dBFS only happens when
     ``normalize``; otherwise anything over 0 dBFS is limited and reported.
@@ -519,7 +520,8 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     RenderTooLongError past MAX_RENDER_SECONDS.
     """
     sr = MIX_SAMPLE_RATE
-    tracks = [t for t in (project.get("tracks") or []) if isinstance(t, dict)]
+    # Reference tracks (track.reference, for A/B listening) are never part of a render.
+    tracks = [t for t in (project.get("tracks") or []) if isinstance(t, dict) and t.get("reference") is not True]
     any_solo = any(t.get("solo") for t in tracks)
     active = [t for t in tracks if not _is_muted(t) and (not any_solo or t.get("solo"))]
     if end is not None and end > MAX_RENDER_SECONDS:

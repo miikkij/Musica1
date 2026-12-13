@@ -47,3 +47,19 @@ def test_bounce_rejects_bad_ranges_and_missing_audio(client, tmp_generations):
     assert client.post("/api/bounce", json={"project": project(ok), "start": 1, "end": 0.5}).status_code == 422
     assert client.post("/api/bounce", json={"project": {"no": "tracks"}, "start": 0, "end": 1}).status_code == 422
     assert client.post("/api/bounce", json={"project": project(ok), "start": 0, "end": 99999}).status_code == 422
+
+
+def test_reference_tracks_are_never_rendered_and_loudness_measures_a_spec(client, tmp_generations):
+    write(tmp_generations / "a.wav", 0.1 * np.sin(2 * np.pi * 440 * np.arange(2 * SR) / SR))
+    clip = {"filename": "a.wav", "startTime": 0, "duration": 2}
+    mix = {"masterVolume": 1, "tracks": [
+        {"volume": 1, "clips": [clip]},
+        {"volume": 1, "reference": True, "solo": True, "clips": [clip, clip]},  # ignored, even soloed
+    ]}
+    a = client.post("/api/loudness", json={"project": mix}).json()
+    b = client.post("/api/loudness", json={"project": project(clip)}).json()
+    assert a["lufs"] is not None and abs(a["lufs"] - b["lufs"]) < 0.01
+    assert a["seconds"] == 2.0
+    loud = client.post("/api/loudness", json={"project": project(clip, volume=1.0) | {"masterVolume": 2}}).json()
+    assert abs(loud["lufs"] - b["lufs"] - 6.02) < 0.05
+    assert client.post("/api/loudness", json={"project": project(clip), "start": 1, "end": 0.5}).status_code == 422

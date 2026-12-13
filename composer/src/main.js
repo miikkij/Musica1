@@ -27,6 +27,7 @@ import {
 import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
 import { initClipGain, clipGainCommands } from './features/clip-gain.js';
 import { initBounce, bounceCommands, bounceTrack } from './features/bounce.js';
+import { initReference, referenceCommands, toggleReference, referenceMenuLabel } from './features/reference.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -281,6 +282,7 @@ initServerPeaks();
 initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
 initClipGain();
 initBounce();
+initReference();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -430,6 +432,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     // Outside the timeline (e.g. the ruler corner): no menu.
   } else if (hit.area === 'header') {
     menuTrackId = hit.track.id;
+    setItemText('track-reference', referenceMenuLabel(hit.track));
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
     // The right mousedown already made the clicked clip part of the selection (engine.js).
@@ -516,6 +519,9 @@ initContextMenu(async (action) => {
       break;
     case 'track-bounce':
       if (menuTrack) bounceTrack(menuTrack.id);
+      break;
+    case 'track-reference':
+      if (menuTrack) toggleReference(menuTrack.id);
       break;
 
     case 'delete':
@@ -706,6 +712,7 @@ registerActions([
   ...audioToolCommands(),
   ...clipGainCommands(),
   ...bounceCommands(),
+  ...referenceCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
 ]);
@@ -763,6 +770,7 @@ if (import.meta.env.DEV) {
       playhead: player.getPlayhead(),
       loop: player.isLoopEnabled(),
       metronome: player.isMetronomeOn(),
+      ab: player.getReferenceMode(),
     }),
   };
 }

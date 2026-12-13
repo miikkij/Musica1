@@ -53,16 +53,31 @@ export function matchLoudnessGains(clips, referenceId) {
   return out;
 }
 
-/** A track is heard unless muted, or unless another track is soloed and this one isn't. */
-export function isAudible(track, tracks) {
-  if (track.mute) return false;
-  const anySolo = tracks.some(t => t.solo);
+/**
+ * A track is heard unless muted, or unless another track is soloed and this one isn't.
+ * Reference tracks (`track.reference`, for A/B) are never part of the mix: with
+ * `{reference: true}` (A/B on the reference) only they are heard, else they are silent.
+ */
+export function isAudible(track, tracks, { reference = false } = {}) {
+  if (reference) return !!track.reference && !track.mute;
+  if (track.reference || track.mute) return false;
+  const anySolo = tracks.some(t => t.solo && !t.reference);
   return !anySolo || !!track.solo;
 }
 
-/** Static part of a track's gain (no automation, no master). */
-export function trackGain(track, tracks) {
-  return isAudible(track, tracks) ? track.volume : 0;
+/**
+ * Static part of a track's gain (no automation, no master). On the reference side of A/B a
+ * reference track plays at `referenceGain` (the level match), not at its fader.
+ */
+export function trackGain(track, tracks, ab = {}) {
+  if (!isAudible(track, tracks, ab)) return 0;
+  return ab.reference ? (ab.referenceGain ?? 1) : track.volume;
+}
+
+/** A/B level match: the linear gain that brings the reference to the mix's loudness (±24 dB). */
+export function referenceMatchGain(mixLufs, refLufs) {
+  if (!Number.isFinite(mixLufs) || !Number.isFinite(refLufs)) return 1;
+  return 10 ** (Math.max(-24, Math.min(24, mixLufs - refLufs)) / 20);
 }
 
 /** Full gain of a track at timeline time t. */

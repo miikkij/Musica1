@@ -59,6 +59,18 @@ export function setMetronome(on) {
 }
 export function setCountIn(on) { countInOn = !!on; }
 
+// A/B against reference tracks: view state (never in the document or an export).
+let ab = { reference: false, referenceGain: 1 };
+export function getReferenceMode() { return { ...ab }; }
+/** Hear the reference tracks (at `referenceGain`, the level match) instead of the mix. */
+export function setReferenceMode(on, referenceGain = 1) {
+  ab = { reference: !!on, referenceGain: Number.isFinite(referenceGain) ? referenceGain : 1 };
+  if (mixer) {
+    mixer.ab = { ...ab };
+    mixer.sync(doc, { immediate: true });
+  }
+}
+
 function notify() { if (onTick) onTick(); }
 
 function currentLoop() {
@@ -208,6 +220,7 @@ export function play(fromTime) {
   const start = resolveStart(fromTime ?? playheadTime, { loop, contentEnd: contentEnd(doc.tracks) });
 
   mixer = new Mixer(audioCtx);
+  mixer.ab = { ...ab };
   clickBus = audioCtx.createGain();
   clickBus.gain.value = 0.8;
   clickBus.connect(audioCtx.destination);
