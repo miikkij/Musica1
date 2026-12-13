@@ -22,6 +22,8 @@ export function getSelectedClips() {
 }
 
 export function getSelectedTrack() { return S.selectedTrack; }
+/** The take clip last clicked in a take lane: {trackId, takeId, clipId} or null. */
+export function getTakeSelection() { return S.takeSelection ? { ...S.takeSelection } : null; }
 
 export function selectOnly(clip) {
   S.selection = new Set(clip ? [clip.id] : []);

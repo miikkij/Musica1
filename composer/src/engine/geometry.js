@@ -7,7 +7,7 @@ import { buildTrackLayout, trackIndexAt, trackTop } from '../model/tracklayout.j
 import { doc } from '../store.js';
 import {
   AUTOMATION_LANE_HEIGHT, CLIP_PADDING, FADE_HANDLE_BAND, FADE_HANDLE_GRAB, LOOP_EDGE_GRAB,
-  MARKER_FONT, MARKER_LANE_H, RESIZE_HANDLE_WIDTH, RULER_HEIGHT, TRACK_GAP, TRACK_HEADER_WIDTH,
+  MARKER_FONT, MARKER_LANE_H, RESIZE_HANDLE_WIDTH, RULER_HEIGHT, TAKE_LANE_HEIGHT, TRACK_GAP, TRACK_HEADER_WIDTH,
   TRACK_HEIGHT,
 } from './constants.js';
 import { S } from './state.js';
@@ -19,7 +19,17 @@ export function baseHeight(track) {
   return track.height ? clampTrackHeight(track.height) : TRACK_HEIGHT;
 }
 
+/** Height of a track's shown take lanes (below the automation lane), 0 when hidden. */
+export function takesHeight(track) {
+  return track.takesVisible && (track.takes || []).length ? track.takes.length * TAKE_LANE_HEIGHT : 0;
+}
+
 export function getTrackHeight(track) {
+  return baseHeight(track) + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0) + takesHeight(track);
+}
+
+/** Offset of a track's first take lane from the track top. */
+export function takesTop(track) {
   return baseHeight(track) + (track.automationVisible ? AUTOMATION_LANE_HEIGHT : 0);
 }
 
@@ -73,15 +83,33 @@ export function xToTime(x) {
 /** Track under screen y (accounts for vertical scroll). */
 export function trackAtY(y) {
   const list = tracks();
-  if (y < RULER_HEIGHT) return { track: null, index: -1, relY: 0, inAutomationLane: false };
+  const none = { track: null, relY: 0, inAutomationLane: false, inTakeLane: false, takeIndex: -1 };
+  if (y < RULER_HEIGHT) return { ...none, index: -1 };
   const hit = trackIndexAt(layout(), y - RULER_HEIGHT + S.scrollY);
-  if (hit.index >= list.length) return { track: null, index: list.length, relY: 0, inAutomationLane: false };
+  if (hit.index >= list.length) return { ...none, index: list.length };
   // The gap below a track counts as the next track (as the old linear scan did).
   const index = hit.inTrack ? hit.index : hit.index + 1;
-  if (index >= list.length) return { track: null, index: list.length, relY: 0, inAutomationLane: false };
+  if (index >= list.length) return { ...none, index: list.length };
   const relY = hit.inTrack ? hit.relY : 0;
   const t = list[index];
-  return { track: t, index, relY, inAutomationLane: relY >= baseHeight(t) && t.automationVisible };
+  const base = baseHeight(t);
+  const lanesTop = takesTop(t);
+  const inTakeLane = takesHeight(t) > 0 && relY >= lanesTop;
+  return {
+    track: t, index, relY,
+    inAutomationLane: !!t.automationVisible && relY >= base && relY < base + AUTOMATION_LANE_HEIGHT,
+    inTakeLane,
+    takeIndex: inTakeLane ? Math.min(t.takes.length - 1, Math.floor((relY - lanesTop) / TAKE_LANE_HEIGHT)) : -1,
+  };
+}
+
+/** The take clip under (x, y) in a take lane: {track, take, clip} (clip null on an empty part), or null. */
+export function takeAtPos(x, y) {
+  const { track, inTakeLane, takeIndex } = trackAtY(y);
+  if (!track || !inTakeLane) return null;
+  const take = track.takes[takeIndex];
+  const time = xToTime(x);
+  return { track, take, clip: take.clips.find(c => clipContains(c, time)) || null, time };
 }
 
 /**
@@ -110,8 +138,8 @@ export function fadeHandleXs(clip) {
 
 /** Fade handle ('in' | 'out') of the clip under (x, y), or null. Handles sit on the clip's top corners. */
 export function fadeHandleAt(x, y) {
-  const { track, index, inAutomationLane } = trackAtY(y);
-  if (!track || inAutomationLane) return null;
+  const { track, index, inAutomationLane, inTakeLane } = trackAtY(y);
+  if (!track || inAutomationLane || inTakeLane) return null;
   const top = clipTopY(index);
   if (y < top - 2 || y > top + FADE_HANDLE_BAND) return null;
   for (const clip of track.clips) {
@@ -135,8 +163,8 @@ export const clipPlacement = (c) => Object.fromEntries(CLIP_STATE_KEYS.map(k => 
 export const samePlacement = (a, b) => CLIP_STATE_KEYS.every(k => Math.abs((a[k] || 0) - (b[k] || 0)) < 1e-9);
 
 export function clipAtPos(x, y) {
-  const { track, inAutomationLane } = trackAtY(y);
-  if (!track || inAutomationLane) return null;
+  const { track, inAutomationLane, inTakeLane } = trackAtY(y);
+  if (!track || inAutomationLane || inTakeLane) return null;
   const time = xToTime(x);
   for (const clip of track.clips) {
     if (clipContains(clip, time)) return clip;
@@ -260,9 +288,13 @@ export function hitTest(clientX, clientY) {
     if (x < TRACK_HEADER_WIDTH) return { area: null };
     return { area: 'ruler', time: Math.max(0, xToTime(x)), marker: markerAt(x, y) };
   }
-  const { track } = trackAtY(y);
+  const { track, inTakeLane } = trackAtY(y);
   if (x < TRACK_HEADER_WIDTH) return track ? { area: 'header', track } : { area: 'empty' };
   const time = Math.max(0, xToTime(x));
+  if (inTakeLane) {
+    const hit = takeAtPos(x, y);
+    return { area: 'take', track, take: hit.take, clip: hit.clip, time };
+  }
   const clip = clipAtPos(x, y);
   if (clip) return { area: 'clip', track, clip, time };
   return track ? { area: 'track', track, time } : { area: 'empty', time };

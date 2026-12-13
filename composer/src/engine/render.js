@@ -5,12 +5,12 @@ import {
   AUTOMATION_LANE_HEIGHT, RULER_HEIGHT, TRACK_GAP, TRACK_HEADER_WIDTH, TRACK_HEIGHT, VSCROLL_WIDTH,
 } from './constants.js';
 import { drawAutomationEnvelope } from './draw-automation.js';
-import { drawClip } from './draw-clip.js';
+import { drawClip, drawTakeLanes } from './draw-clip.js';
 import { drawHeader } from './draw-header.js';
 import { drawBarLines, drawLoopRegion, drawMarkers, drawRuler } from './draw-ruler.js';
 import {
-  baseHeight, clampScrollY, getTrackHeight, invalidateLayout, layoutFor, timeToX, trackYOffset, tracks,
-  vScrollThumb,
+  baseHeight, clampScrollY, getTrackHeight, invalidateLayout, layoutFor, takesHeight, takesTop, timeToX,
+  trackYOffset, tracks, vScrollThumb,
 } from './geometry.js';
 import { makeEdgeMemo } from '../model/fades.js';
 import { S } from './state.js';
@@ -263,6 +263,8 @@ export function drawTrack(track, index, displayW) {
 
     drawAutomationEnvelope(track, autoY, displayW);
   }
+
+  if (takesHeight(track) > 0) drawTakeLanes(track, y + takesTop(track), displayW);
 
   ctx.strokeStyle = '#222';
   ctx.lineWidth = 1;

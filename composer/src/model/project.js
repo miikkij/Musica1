@@ -25,12 +25,12 @@ export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc0
 export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
-const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'height', 'automation', 'clips'];
+const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'height', 'automation', 'clips', 'takes'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut',
   ...FADE_PROGRESS_KEYS, 'gain', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
 const LEGACY_PROJECT_KEYS = ['engine', 'nextTrackId', 'nextClipId', 'pixelsPerSecond'];
-const LEGACY_TRACK_KEYS = ['muted', 'automationVisible'];
+const LEGACY_TRACK_KEYS = ['muted', 'automationVisible', 'takesVisible'];
 const LEGACY_CLIP_KEYS = ['file', 'startBar', 'trackId', 'originalDuration', 'buffer', 'peaks', 'peakLevels', 'missing'];
 
 const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -143,7 +143,19 @@ function migrateTrack(t, index, ctx) {
       .filter(isObj)
       .map(c => migrateClip(c, ctx))
       .filter(Boolean),
+    // Take lanes (model/comp.js): [{id, name, clips}], never played; empty lanes are dropped.
+    takes: migrateTakes(t.takes, ctx),
+    takesVisible: t.takesVisible === true,
   };
+}
+
+function migrateTakes(takes, ctx) {
+  if (!Array.isArray(takes)) return [];
+  return takes.filter(isObj).map((take, i) => ({
+    id: uniqueId(take.id, ctx.seenIds),
+    name: typeof take.name === 'string' && take.name ? take.name.slice(0, 60) : `Take ${i + 1}`,
+    clips: (Array.isArray(take.clips) ? take.clips : []).filter(isObj).map(c => migrateClip(c, ctx)).filter(Boolean),
+  })).filter((take) => take.clips.length);
 }
 
 /**
@@ -227,8 +239,12 @@ export function serializeProject(state, { history = false } = {}) {
       ...(t.height ? { height: t.height } : {}),
       automation: (t.automation || []).map(p => ({ time: p.time, value: p.value })),
       clips: (t.clips || []).map(serializeClip),
+      ...((t.takes || []).length ? {
+        takes: t.takes.map(k => ({ id: k.id, name: k.name, clips: (k.clips || []).map(serializeClip) })),
+      } : {}),
     };
     if (!history && t.automationVisible) out.automationVisible = true;
+    if (!history && t.takesVisible && (t.takes || []).length) out.takesVisible = true;
     return out;
   });
 

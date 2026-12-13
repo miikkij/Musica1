@@ -9,6 +9,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added
+- Take lanes and comping: takes stack under a track (never played); a take comps onto the track over the loop region (double-click or the take menu) with 20 ms crossfades.
 - Reference tracks (track menu) with A/B listening (`R`), level-matched to the mix's measured loudness; never exported or rendered.
 - Bounce Track / Bounce Clips / Bounce Loop Region: render into one new clip (`Bounced/`, 32-bit float, not limited) on a new track, originals muted.
 - Clip gain (dB per clip, in playback and export) and Match Loudness for the selected clips (clip menu ▸ Gain, palette).

@@ -21,7 +21,7 @@ export {
 } from './engine/view.js';
 export {
   clearAutomationSelection, clearSelection, copySelection, cutSelection, deleteSelectedAutomationPoint,
-  deleteSelection, duplicateSelection, getSelectedClip, getSelectedClips, getSelectedTrack,
+  deleteSelection, duplicateSelection, getSelectedClip, getSelectedClips, getSelectedTrack, getTakeSelection,
   hasClipboard, pasteClipboard, selectAllClips, selectClips,
 } from './engine/selection.js';
 export {
@@ -49,6 +49,7 @@ subscribe('applied', ({ reason }) => {
   S.dragState = null;
   S.selectedAutomationPoint = null;
   S.hoveredAutomationPoint = null;
+  S.takeSelection = null;
   if (reason === 'history') {
     pruneSelection();
     S.selectedTrack = S.selectedTrack ? findTrack(S.selectedTrack.id) : null;

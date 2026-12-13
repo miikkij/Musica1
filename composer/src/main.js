@@ -28,6 +28,7 @@ import { initAudioTools, refreshClipBadges, audioToolCommands } from './features
 import { initClipGain, clipGainCommands } from './features/clip-gain.js';
 import { initBounce, bounceCommands, bounceTrack } from './features/bounce.js';
 import { initReference, referenceCommands, toggleReference, referenceMenuLabel } from './features/reference.js';
+import { initTakeLanes, takeLaneCommands, toggleTakeLanes, takeLanesMenuState, refreshTakeMenu } from './features/take-lanes.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -283,6 +284,7 @@ initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectSt
 initClipGain();
 initBounce();
 initReference();
+initTakeLanes();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -430,9 +432,18 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     }
   } else if (hit.area === null) {
     // Outside the timeline (e.g. the ruler corner): no menu.
+  } else if (hit.area === 'take') {
+    // A take lane: the take menu acts on the take clip the right mousedown picked.
+    if (hit.clip) {
+      refreshTakeMenu();
+      showContextMenu(e.clientX, e.clientY, 'take');
+    }
   } else if (hit.area === 'header') {
     menuTrackId = hit.track.id;
     setItemText('track-reference', referenceMenuLabel(hit.track));
+    const lanes = takeLanesMenuState(hit.track);
+    setItemText('track-takes', lanes.text);
+    setItemState('track-takes', { disabled: lanes.disabled, title: lanes.title });
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
     // The right mousedown already made the clicked clip part of the selection (engine.js).
@@ -522,6 +533,9 @@ initContextMenu(async (action) => {
       break;
     case 'track-reference':
       if (menuTrack) toggleReference(menuTrack.id);
+      break;
+    case 'track-takes':
+      if (menuTrack) toggleTakeLanes(menuTrack.id);
       break;
 
     case 'delete':
@@ -713,6 +727,7 @@ registerActions([
   ...clipGainCommands(),
   ...bounceCommands(),
   ...referenceCommands(),
+  ...takeLaneCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
 ]);
