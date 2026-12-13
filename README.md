@@ -255,6 +255,7 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 **Timeline actions.** Draw a region in Select mode (`3`), then right-click:
 - **Regenerate Region**: a new take of that part of a clip, on a new track. Only the original clip is muted, for A/B; nothing is deleted.
 - **Extend Clip**: continues a clip by 2, 4, 8 or 16 bars.
+- **Rewrite From Playhead** (ACE Music Flash songs): keeps the song up to the playhead and writes the rest again, as a new take on its own track (the original is muted for A/B).
 - **Add Part Over Region**: a bass, drums or other part generated against the mix of the region.
 - **Extract Instrument**: isolates one instrument from a clip.
 - **Full Song Draft**: a whole song from a prompt and optional lyrics, at the project tempo and key.

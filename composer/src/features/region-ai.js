@@ -10,14 +10,16 @@ import { trackJob } from './jobs.js';
 import { toast, dialogPrompt, dialogSelect, showDialog } from '../toast.js';
 import { doc, trackOfClip, placeGeneratedClip, documentGeneration } from '../store.js';
 import { setItemState } from '../context-menu.js';
+import { getPlayhead } from '../audio/player.js';
 import {
-  ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams,
+  ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, retakePlan, projectParams,
 } from '../model/regionai.js';
 import { getGenerators, refreshGenerators, onGeneratorsChange, recordJob, recordResult, updateJob } from './generate/state.js';
 import { jobLabel } from '../model/genform.js';
 
 let projectState = null;
 let states = actionStates([]);
+let menuClip = null; // the clip the open clip menu is for (Rewrite From Playhead depends on it)
 
 const LABELS = {
   'ai-repaint': 'AI: Regenerate region',
@@ -25,6 +27,7 @@ const LABELS = {
   'ai-add-part': 'AI: Add part',
   'ai-extract': 'AI: Extract instrument',
   'ai-song': 'AI: Full song draft',
+  'ai-retake': 'AI: Rewrite from playhead',
 };
 
 function updateMenu() {
@@ -32,6 +35,16 @@ function updateMenu() {
   for (const action of Object.keys(ACTIONS)) {
     setItemState(action, { disabled: !states[action].enabled, title: states[action].title });
   }
+  applyClipState();
+}
+
+function applyClipState() {
+  const state = states['ai-retake'];
+  if (!state?.enabled || !menuClip) return;
+  const plan = retakePlan(menuClip, getPlayhead());
+  setItemState('ai-retake', plan.error
+    ? { disabled: true, title: plan.error }
+    : { disabled: false, title: `Keeps the song up to ${plan.keep.toFixed(1)} s and writes the rest again (${state.generator.name})` });
 }
 
 export function initRegionAI(opts) {
@@ -40,8 +53,18 @@ export function initRegionAI(opts) {
   updateMenu();
 }
 
+/**
+ * The clip menu opened on `clip`: Rewrite From Playhead also needs a Flash song and the
+ * playhead inside it, so its state (and the reason) depends on the clip.
+ */
+export function refreshRegionClipMenu(clip) {
+  menuClip = clip || null;
+  applyClipState();
+}
+
 /** Call before showing the context menu: menu reflects the latest availability. */
 export function refreshRegionMenu() {
+  menuClip = null;
   updateMenu();
   refreshGenerators();
 }
@@ -54,6 +77,7 @@ export function regionActionCommands(getClip) {
     { id: 'ai-repaint', label: 'AI: Regenerate the region of the selected clip', group: 'AI', enabled: needsClip, keywords: 'repaint redo', run: run('ai-repaint') },
     { id: 'ai-extend', label: 'AI: Extend the selected clip', group: 'AI', enabled: needsClip, keywords: 'continue outpaint', run: run('ai-extend') },
     { id: 'ai-add-part', label: 'AI: Add a part (over the region)', group: 'AI', keywords: 'lego layer instrument', run: run('ai-add-part') },
+    { id: 'ai-retake', label: 'AI: Rewrite the selected song from the playhead', group: 'AI', enabled: needsClip, keywords: 'retake redo ace music flash', run: run('ai-retake') },
     { id: 'ai-extract', label: 'AI: Extract an instrument from the selected clip', group: 'AI', enabled: needsClip, keywords: 'stem isolate', run: run('ai-extract') },
     { id: 'ai-song', label: 'AI: Full song draft...', group: 'AI', keywords: 'ace step lyrics vocals', run: () => runRegionAction('ai-song') },
   ];
@@ -205,6 +229,18 @@ export async function runRegionAction(action, { clip = null } = {}) {
       const plan = extractPlan(clip);
       await run(action, 'extract_stem', { track: part, ...plan.params }, `AI: Extract ${part}`, () => ({
         newTrackName: `${track?.name || 'Clip'} – ${part}`.slice(0, 32), ...plan.place,
+      }), docGeneration);
+      return;
+    }
+    case 'ai-retake': {
+      const plan = retakePlan(clip, getPlayhead());
+      if (plan.error) {
+        toast(plan.error, 'warning', 5000);
+        return;
+      }
+      const trackName = `${track?.name || 'Track'} (rewrite)`.slice(0, 32);
+      await run(action, 'retake', { prompt: clip.meta?.prompt || '', ...plan.params }, LABELS[action], () => ({
+        newTrackName: trackName, muteClipId: clip.id, ...plan.place,
       }), docGeneration);
       return;
     }

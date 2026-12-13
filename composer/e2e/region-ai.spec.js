@@ -1,4 +1,4 @@
-import { test, expect, mockApi, getState, getHistory, trackY, timeX, newProject, openSubmenu } from './fixtures.js';
+import { test, expect, mockApi, getState, getHistory, getTransport, trackY, timeX, newProject, openSubmenu, makeWav } from './fixtures.js';
 
 const ACE = {
   id: 'ace_step', name: 'ACE-Step 1.5', capabilities: ['add_part', 'extend', 'extract_stem', 'repaint', 'song'],
@@ -142,4 +142,69 @@ test('Mute Clip toggles one clip, undoably', async ({ page, pageErrors }) => {
   await expect(page.locator('#context-menu .ctx-item[data-action="clip-mute"]')).toHaveText('Unmute Clip');
   await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
   await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBeUndefined();
+});
+
+test('rewrite a Flash song from the playhead: retake job, new take on its own track, original muted', async ({ page, pageErrors }) => {
+  const session = 'a'.repeat(32);
+  const flashProject = {
+    ...project, loopRegion: null,
+    tracks: [
+      { ...project.tracks[0], clips: [{ id: 'c1', filename: 'ACE-Music/Songs/s.wav', startTime: 0, offset: 0, duration: 10, loopCount: 1,
+        meta: { prompt: 'funk', aceMusicSession: session } }] },
+      { ...project.tracks[0], id: 't2', name: 'Loop', clips: [{ id: 'c2', filename: 'Loops/beat.wav', startTime: 0, offset: 0, duration: 2, loopCount: 1 }] },
+    ],
+  };
+  await page.addInitScript((p) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('composer_autosave', JSON.stringify(p));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, flashProject);
+  const api = await mockApi(page, { clips: ['ACE-Music/Songs/s.wav', 'Loops/beat.wav'] });
+  const long = makeWav(10);
+  await page.route(/\/api\/clips\/ACE-Music\/Songs\/(s|r)\.wav$/, (route) => route.fulfill({ body: long, contentType: 'audio/wav' }));
+  const FLASH = { id: 'ace_music', name: 'ACE Music Flash', capabilities: ['retake', 'song', 'variations'], available: true,
+    reason: '', state: 'ready', controls: ['stop'], params_schema: { type: 'object', properties: {} } };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [FLASH] }));
+  const posts = [];
+  await page.route('**/api/generate', (route) => {
+    posts.push(JSON.parse(route.request().postData()));
+    api.clips.push('ACE-Music/Songs/r.wav');
+    return route.fulfill({ status: 202, json: { id: 'job1', job_id: 'job1', kind: 'generate', state: 'queued', progress: 0 } });
+  });
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: {
+    id: 'job1', kind: 'generate', state: 'done', progress: 1, message: 'Done',
+    result: { files: ['ACE-Music/Songs/r.wav'], items: [{ filename: 'ACE-Music/Songs/r.wav', midi: null,
+      meta: { generator: 'ace_music', mode: 'retake', retakeOf: session, keptSeconds: 4, aceMusicSession: 'b'.repeat(32) } }], meta: {} },
+  } }));
+  await page.goto('/');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(2);
+
+  // A clip that ACE Music didn't make: greyed out with the reason.
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 1)), { button: 'right' });
+  await openSubmenu(page, 'ai');
+  const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-retake"]');
+  await expect(item).toHaveClass(/disabled/);
+  await expect(item).toHaveAttribute('title', /Only songs ACE Music Flash made/);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  // The Flash song: the playhead at 4 s (a click in Cursor mode), then the menu.
+  await page.mouse.click(...(await canvasPoint(page, 4.0, 0)));
+  await expect.poll(async () => (await getTransport(page)).playhead).toBeCloseTo(4, 1);
+  await page.mouse.click(...(await canvasPoint(page, 4.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
+  await expect(item).not.toHaveClass(/disabled/);
+  await expect(item).toHaveAttribute('title', /up to 4\.\d s/);
+  await item.click();
+
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({ generator: 'ace_music', mode: 'retake', params: { source_session: session, prompt: 'funk' } });
+  expect(posts[0].params.keep_seconds).toBeCloseTo(4, 1);
+  await expect.poll(async () => (await getState(page)).tracks.length, { timeout: 10000 }).toBe(3);
+  const state = await getState(page);
+  expect(state.tracks[0].clips[0]).toMatchObject({ id: 'c1', mute: true });
+  const rewrite = state.tracks.find((t) => t.name === 'Keys (rewrite)');
+  expect(rewrite.clips[0]).toMatchObject({ filename: 'ACE-Music/Songs/r.wav', startTime: 0, offset: 0, duration: 10 });
+  expect((await getHistory(page)).undoLabel).toBe('AI: Rewrite from playhead');
 });

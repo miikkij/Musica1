@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -83,14 +84,16 @@ TERMINAL = {"complete", "stopped", "failed"}
 
 ATTRIBUTION = {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
 
-PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "seed", "write_score", "count"}
+PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "seed", "write_score", "count",
+          "source_session", "keep_seconds"}
+SESSION_ID = re.compile(r"[0-9a-f]{32}")
 STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Composing"}
 
 
 class AceMusicGenerator:
     id = "ace_music"
     name = "ACE Music Flash"
-    capabilities = frozenset({"song", "variations"})
+    capabilities = frozenset({"song", "variations", "retake"})
     attribution = ATTRIBUTION
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None, poll_seconds: float = POLL_SECONDS,
@@ -358,6 +361,10 @@ class AceMusicGenerator:
                 "key": {"type": "string", "title": "Key", "x-project": "key"},
                 "time_signature": {"type": "string", "title": "Time signature", "x-project": "timeSignature"},
                 "seed": {"type": "integer", "title": "Seed (-1 random)", "default": -1, "x-advanced": True},
+                "source_session": {"type": "string", "x-widget": "hidden", "x-modes": ["retake"],
+                                   "description": "The ACE Music song to rewrite (a take's aceMusicSession)"},
+                "keep_seconds": {"type": "number", "minimum": 1, "x-widget": "hidden", "x-modes": ["retake"],
+                                 "description": "Seconds of the song kept; the rest is written again"},
                 "write_score": {"type": "boolean", "title": "Score first", "default": True, "x-advanced": True,
                                 "description": "Write an ABC score before the audio (keeps the song on its key "
                                                "and form; about 1 s slower)"},
@@ -373,6 +380,8 @@ class AceMusicGenerator:
         unknown = sorted(set(p) - PARAMS)
         if unknown:
             raise GeneratorInputError(f"Unknown parameter(s) for {self.name}: {', '.join(unknown)}")
+        if mode == "retake":
+            return self._prepare_retake(request, p)
         prompt = str(p.get("prompt") or "").strip()
         if not prompt:
             raise GeneratorInputError("prompt is required")
@@ -414,10 +423,50 @@ class AceMusicGenerator:
         request.prepared = {"body": body, "meta": {"prompt": prompt}}
         return request
 
+    def _prepare_retake(self, request: GenerationRequest, p: dict) -> GenerationRequest:
+        """Rewrite a Flash song from ``keep_seconds`` on: ACE Music keeps the beginning of its
+        own song (``source_session``, recorded as the take's ``aceMusicSession``)."""
+        sid = str(p.get("source_session") or "")
+        if not SESSION_ID.fullmatch(sid):
+            raise GeneratorInputError("source_session must be the id of a song ACE Music made")
+        if p.get("keep_seconds") is None:
+            raise GeneratorInputError("keep_seconds is required (where the rewrite starts)")
+        keep = as_float(p["keep_seconds"], "keep_seconds")
+        seed = -1 if p.get("seed") is None else as_int(p["seed"], "seed")
+        self._check_ready()
+        try:
+            with self._client(10.0) as c:
+                src = self._json(c.get(f"/api/sessions/{sid}"))
+        except GenerationFailed as e:
+            if getattr(e, "status", 0) == 404:
+                raise GeneratorInputError("ACE Music no longer has this song (deleted from its library?), "
+                                          "so it can't rewrite it") from e
+            raise GeneratorUnavailable(str(e)) from e
+        except httpx.HTTPError as e:
+            raise GeneratorUnavailable(f"ACE Music not reachable: {e}") from e
+        status = src.get("status") if isinstance(src, dict) else None
+        if status not in ("complete", "stopped", "paused"):
+            raise GeneratorInputError("ACE Music is still writing that song: wait until it is finished")
+        options = src.get("options") if isinstance(src.get("options"), dict) else {}
+        duration = options.get("duration")
+        duration = float(duration) if isinstance(duration, (int, float)) and not isinstance(duration, bool) else None
+        if keep < 1 or (duration and keep > duration - 1):
+            raise GeneratorInputError(f"keep_seconds must leave at least 1 s at each end"
+                                      f"{f' of the {duration:.0f} s song' if duration else ''}")
+        body: dict[str, Any] = {"seconds": round(keep, 3)}
+        if seed >= 0:
+            body["seed"] = seed
+        request.count = 1
+        request.prepared = {"retake": sid, "body": body, "source": options,
+                            "meta": {"prompt": str(options.get("caption") or "")}}
+        return request
+
     def run(self, request: GenerationRequest, ctx: Any) -> GenerationResult:
         with self._active_lock:
             self._active += 1
         try:
+            if "retake" in request.prepared:
+                return self._run_retake(request, ctx)
             return self._run(request, ctx)
         finally:
             with self._active_lock:
@@ -454,6 +503,39 @@ class AceMusicGenerator:
             publish_clip(filename, generator=self.id, group=group)
         report(1.0, "Done")
         return make_result(items, generator=self.id, mode=request.mode, group=group)
+
+    def _run_retake(self, request: GenerationRequest, ctx: Any) -> GenerationResult:
+        prep = request.prepared
+        source_sid, source = prep["retake"], prep["source"]
+        prompt = prep["meta"]["prompt"]
+        report = ProgressReporter(ctx)
+        report(0.0, "Submitting")
+        report.check_cancel()
+        try:
+            with self._client(60.0) as c:
+                data = self._json(c.post(f"/api/sessions/{source_sid}/retake", json=prep["body"]))
+        except httpx.HTTPError as e:
+            raise GenerationFailed(f"ACE Music not reachable: {e}") from e
+        sid = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(sid, str) or not sid:
+            raise GenerationFailed(f"ACE Music returned no song id: {data!r}")
+        duration = source.get("duration")
+        duration = float(duration) if isinstance(duration, (int, float)) and not isinstance(duration, bool) else 60.0
+        try:
+            song = self._wait(sid, report, 0, 1, "Rewriting: ", duration)
+        except GenerationCancelled:
+            self._stop(sid)
+            self._drain(sid, report)
+            raise
+        path = self._download(sid, f"{prompt or 'song'} rewrite")
+        filename = rel(path)
+        planned = {k: source[k] for k in ("bpm", "keyscale", "timesignature") if source.get(k)}
+        meta = self._meta("retake", prompt, song, sid, planned)
+        meta.update(retakeOf=source_sid, keptSeconds=song.get("fork_cut") or prep["body"]["seconds"])
+        analysis.set_generated(filename, generator=self.id, bpm=meta.get("bpm"), key=meta.get("key"))
+        publish_clip(filename, generator=self.id)
+        report(1.0, "Done")
+        return make_result([{"filename": filename, "midi": None, "meta": meta}], generator=self.id, mode="retake")
 
     def _meta(self, mode: str, prompt: str, song: dict, sid: str, body: dict) -> dict:
         plan = song.get("metadata") or {}
@@ -533,6 +615,10 @@ class AceMusicGenerator:
                         stage = ev.get("stage")
                     elif kind == "audio":
                         audio_end = max(audio_end, int(ev.get("end") or 0))
+                    elif kind == "fork":
+                        cut = ev.get("seconds", ev.get("cut"))
+                        if isinstance(cut, (int, float)) and not isinstance(cut, bool):
+                            song["fork_cut"] = round(float(cut), 3)
                     elif kind == "abc_final":
                         song["score_key"] = score_key(ev.get("text"))
                     elif kind == "error":

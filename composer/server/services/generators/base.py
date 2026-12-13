@@ -31,6 +31,7 @@ CAPABILITIES = frozenset({
     "add_part",      # add an instrument over existing audio (ACE "lego")
     "extract_stem",  # isolate one instrument from existing audio
     "init_audio",    # style transfer from an init clip
+    "retake",        # rewrite a song the generator made, from a point on (ACE Music)
 })
 
 

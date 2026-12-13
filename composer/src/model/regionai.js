@@ -9,6 +9,7 @@
 import { clipEnd } from './loop.js';
 import { fadeProgressFields } from './fades.js';
 import { barsToSeconds } from './timebase.js';
+import { sourcePositionAt } from './clipedit.js';
 
 /** Timeline AI actions: menu action id -> generator capability. */
 export const ACTIONS = {
@@ -17,6 +18,7 @@ export const ACTIONS = {
   'ai-add-part': 'add_part',
   'ai-extract': 'extract_stem',
   'ai-song': 'song',
+  'ai-retake': 'retake',
 };
 
 function clipSpec(clip, { keepMute = false } = {}) {
@@ -112,6 +114,26 @@ export function extractPlan(clip) {
   };
 }
 
+/**
+ * Rewrite a song ACE Music Flash made, from the playhead on: ACE Music keeps the song up
+ * to that point (its own session, `meta.aceMusicSession`) and writes the rest again. The
+ * new take is placed like the clip, on a new track, and the clip is muted for A/B.
+ * @returns {{params, place, keep}|{error: string}}
+ */
+export function retakePlan(clip, playhead) {
+  const session = clip?.meta?.aceMusicSession;
+  if (!session) return { error: 'Only songs ACE Music Flash made can be rewritten from a point' };
+  const at = sourcePositionAt(clip, playhead);
+  if (at === null) return { error: 'Put the playhead inside the clip, where the rewrite should start' };
+  const songEnd = (clip.offset || 0) + clip.duration;
+  if (at < 1 || at > songEnd - 1) return { error: 'Put the playhead at least 1 s from the start and end of the song' };
+  return {
+    keep: at,
+    params: { source_session: session, keep_seconds: round3(at) },
+    place: { startTime: clip.startTime, offset: clip.offset || 0, duration: clip.duration },
+  };
+}
+
 /** Project values every action sends (generators ignore what they don't use). */
 export function projectParams(project) {
   const ts = project.timeSignature || [4, 4];
@@ -135,7 +157,7 @@ export function actionStates(generators) {
         generator: null,
         title: capable.length
           ? capable.map((g) => `${g.name}: ${g.reason || 'unavailable'}`).join('\n')
-          : 'No generator supports this. Install ACE-Step (README: Optional generators).',
+          : 'No generator supports this. Install ACE Music or ACE-Step (README: Generators).',
       };
   }
   return states;

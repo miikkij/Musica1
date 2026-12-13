@@ -40,11 +40,15 @@ class FakeAceMusic:
         self.sessions = {}   # id -> {"seed", "shown", "status"}
         self.page_size = 256
         self.shutdowns = self.wakes = 0
+        self.retakes = []
         self.linger = False      # keeps answering for a while after /api/shutdown
 
     def script(self, sid):
         s = self.sessions[sid]
         evs = [{"event": "status", "status": "running", "seed": s["seed"], "elapsed": 0.0}]
+        if s.get("fork"):
+            evs.append({"event": "fork", "source": s["fork"][0], "cut_frame": int(s["fork"][1] * 25),
+                        "seconds": round(s["fork"][1] - 0.02, 2), "seed": s["seed"]})
         if self.metadata:
             evs.append({"event": "metadata", "metadata": self.metadata})
         evs += [{"event": "lm_progress", "stage": "plan", "tokens": 10, "seconds": 0.2},
@@ -86,7 +90,8 @@ class FakeAceMusic:
             seed = body.get("seed", 777)
             ids = [f"{len(self.sessions) + i + 1:032x}" for i in range(body.get("batch", 1))]
             for i, sid in enumerate(ids):
-                self.sessions[sid] = {"seed": seed + i, "shown": 0, "status": "running" if i == 0 else "queued"}
+                self.sessions[sid] = {"seed": seed + i, "shown": 0, "status": "running" if i == 0 else "queued",
+                                      "options": {**body, "seed": seed + i}}
             return httpx.Response(200, json={"id": ids[0], "status": "running", "options": body, "batch": ids})
         parts = path.split("/")
         if len(parts) >= 4 and parts[1:3] == ["api", "sessions"]:
@@ -109,7 +114,16 @@ class FakeAceMusic:
                 last = script[s["shown"] - 1] if s["shown"] else None
                 done = s["shown"] == len(script) and (not visible or visible[-1] is script[-1])
                 status = last["status"] if done and last and last["event"] == "status" else "running"
+                if status in ("complete", "failed"):
+                    s["status"] = status
                 return httpx.Response(200, json={"events": visible, "status": status})
+            if tail == "retake":
+                body = json.loads(request.content)
+                self.retakes.append((sid, body))
+                new = f"{len(self.sessions) + 1:032x}"
+                self.sessions[new] = {"seed": body.get("seed", 5), "shown": 0, "status": "running",
+                                      "options": s["options"], "fork": (sid, body["seconds"])}
+                return httpx.Response(200, json={"id": new, "status": "running", "options": s["options"]})
             if tail == "stop":
                 self.stops.append(sid)
                 s["status"] = "stopped"
@@ -117,7 +131,7 @@ class FakeAceMusic:
             if tail == "wav":
                 return httpx.Response(200, content=wav_bytes(), headers={"content-type": "audio/wav"})
             if tail == "":
-                return httpx.Response(200, json={"id": sid, "status": s["status"]})
+                return httpx.Response(200, json={"id": sid, "status": s["status"], "options": s.get("options", {})})
         return httpx.Response(404, json={"error": "not found"})
 
 
@@ -211,7 +225,7 @@ def test_listed_before_ace_step_with_the_attribution(client, fake):
     assert ids.index("ace_music") < ids.index("ace_step")  # songs: Flash first
     info = {g["id"]: g for g in listing}["ace_music"]
     assert info["available"] is True
-    assert set(info["capabilities"]) == {"song", "variations"}
+    assert set(info["capabilities"]) == {"song", "variations", "retake"}
     assert info["attribution"] == {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
     assert "attribution" not in {g["id"]: g for g in listing}["rc_gradio"]
 
@@ -527,3 +541,53 @@ def test_control_route_rejects_unknown_generators_and_actions(client, fake):
     assert client.post("/api/generators/rc_gradio/stop").status_code == 404   # has no controls
     info = {g["id"]: g for g in client.get("/api/generators?fresh=1").json()}
     assert "controls" not in info["rc_gradio"] and info["ace_music"]["controls"] == ["stop"]
+
+
+# ── Retake (Rewrite From Playhead) ─────────────────────────────────────────
+
+def test_retake_rewrites_a_flash_song_from_a_point(client, fake, tmp_generations):
+    first = run_job(client, {"mode": "song", "params": {"prompt": "funk", "duration": 20, "bpm": 110, "seed": 8}})
+    source = first["result"]["items"][0]["meta"]["aceMusicSession"]
+    job = run_job(client, {"mode": "retake", "params": {
+        "source_session": source, "keep_seconds": 8.0, "seed": 99, "prompt": "funk", "bpm": 110,
+        "key": "A minor", "time_signature": "4/4"}})       # the timeline sends project values too
+    assert job["state"] == "done", job
+    assert fake.retakes == [(source, {"seconds": 8.0, "seed": 99})]
+    item = job["result"]["items"][0]
+    assert item["filename"].startswith("ACE-Music/Songs/") and item["filename"].endswith("_funk_rewrite.wav")
+    meta = item["meta"]
+    assert meta["mode"] == "retake" and meta["retakeOf"] == source and meta["keptSeconds"] == 7.98   # the real cut
+    assert meta["seed"] == 99 and meta["bpm"] == 124 and meta["aceMusicSession"] != source
+    assert (tmp_generations / item["filename"]).is_file()
+
+
+@pytest.mark.parametrize("params, words", [
+    ({"source_session": "nope", "keep_seconds": 5}, "id of a song"),
+    ({"source_session": "f" * 32, "keep_seconds": 5}, "no longer has this song"),
+    ({"source_session": "SESSION"}, "keep_seconds is required"),
+    ({"source_session": "SESSION", "keep_seconds": 0.5}, "at least 1 s"),
+    ({"source_session": "SESSION", "keep_seconds": 19.5}, "at least 1 s"),
+])
+def test_retake_requests_are_checked(client, fake, params, words):
+    first = run_job(client, {"mode": "song", "params": {"prompt": "funk", "duration": 20}})
+    sid = first["result"]["items"][0]["meta"]["aceMusicSession"]
+    params = {k: (sid if v == "SESSION" else v) for k, v in params.items()}
+    resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "retake", "params": params})
+    assert resp.status_code == 422 and words in resp.json()["detail"], resp.text
+
+
+def test_retake_waits_for_the_song_to_finish(client, fake):
+    fake.stall = True
+    fake.gen.poll_seconds = 0.01
+    job_id = client.post("/api/generate", json={"generator": "ace_music", "mode": "song",
+                                                "params": {"prompt": "x", "duration": 20}}).json()["job_id"]
+    for _ in range(300):
+        if fake.sessions:
+            break
+        threading.Event().wait(0.01)
+    sid = next(iter(fake.sessions))
+    resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "retake",
+                                              "params": {"source_session": sid, "keep_seconds": 5}})
+    assert resp.status_code == 422 and "still writing" in resp.json()["detail"]
+    client.post(f"/api/jobs/{job_id}/cancel")
+    jobs.wait(job_id, timeout=5)

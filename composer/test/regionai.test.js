@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   clipSource, mixSource, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams, actionStates,
+  retakePlan,
 } from '../src/model/regionai.js';
 
 const clip = { id: 'c', filename: 'Loops/a.wav', startTime: 8, offset: 1, duration: 4, loopCount: 2, meta: {}, buffer: {} };
@@ -70,5 +71,29 @@ describe('regionai', () => {
     const up = actionStates([{ id: 'ace', name: 'ACE', capabilities: ['repaint'], available: true }]);
     expect(up['ai-repaint']).toMatchObject({ enabled: true, title: 'Uses ACE' });
     expect(up['ai-repaint'].generator.id).toBe('ace');
+  });
+});
+
+describe('rewrite a Flash song from the playhead (retake)', () => {
+  const song = { id: 's', filename: 'ACE-Music/Songs/s.wav', startTime: 10, offset: 0, duration: 30, loopCount: 1,
+    meta: { aceMusicSession: 'a'.repeat(32) } };
+
+  it('keeps the song up to the playhead (seconds into the file) and places the take like the clip', () => {
+    expect(retakePlan(song, 22.5)).toEqual({
+      keep: 12.5,
+      params: { source_session: 'a'.repeat(32), keep_seconds: 12.5 },
+      place: { startTime: 10, offset: 0, duration: 30 },
+    });
+    const trimmed = { ...song, offset: 4, duration: 20 };   // left-trimmed: file time = offset + t
+    expect(retakePlan(trimmed, 15).params.keep_seconds).toBe(9);
+    expect(retakePlan(trimmed, 15).place).toEqual({ startTime: 10, offset: 4, duration: 20 });
+  });
+
+  it('explains why it can\'t', () => {
+    expect(retakePlan({ ...song, meta: {} }, 20).error).toMatch(/Only songs ACE Music Flash made/);
+    expect(retakePlan(song, 5).error).toMatch(/inside the clip/);
+    expect(retakePlan(song, 50).error).toMatch(/inside the clip/);
+    expect(retakePlan(song, 10.5).error).toMatch(/at least 1 s/);
+    expect(retakePlan(song, 39.5).error).toMatch(/at least 1 s/);
   });
 });

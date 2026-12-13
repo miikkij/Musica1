@@ -21,7 +21,9 @@ import { setClipInserter } from './features/library/drag.js';
 import { initImport, pickAndImport } from './features/import.js';
 import { initMinimap } from './minimap.js';
 import { initJobs } from './features/jobs.js';
-import { initRegionAI, refreshRegionMenu, isRegionAction, runRegionAction, regionActionCommands } from './features/region-ai.js';
+import {
+  initRegionAI, refreshRegionMenu, refreshRegionClipMenu, isRegionAction, runRegionAction, regionActionCommands,
+} from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -423,6 +425,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     const clips = getSelectedClips();
     menuClipId = (hit.clip || getSelectedClip()).id;
     menuClipIds = clips.map(c => c.id);
+    refreshRegionClipMenu(findClip(menuClipId));
     const n = clips.length;
     const many = (one, verb) => (n > 1 ? `${verb} ${n} Clips` : one);
     setItemText('clip-mute', clips.every(c => c.mute) ? many('Unmute Clip', 'Unmute') : many('Mute Clip', 'Mute'));
