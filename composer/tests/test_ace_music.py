@@ -17,6 +17,7 @@ import soundfile as sf
 import composer.server.config as config
 from composer.server.services import analysis, events, generators, jobs
 from composer.server.services.generators import ace_music as am
+from composer.tests.conftest import create_test_wav
 
 SR = 48000
 
@@ -233,7 +234,7 @@ def test_listed_before_ace_step_with_the_attribution(client, fake):
     assert ids.index("ace_music") < ids.index("ace_step")  # songs: Flash first
     info = {g["id"]: g for g in listing}["ace_music"]
     assert info["available"] is True
-    assert set(info["capabilities"]) == {"song", "variations", "retake"}
+    assert set(info["capabilities"]) == {"song", "variations", "retake", "cover"}
     assert info["attribution"] == {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
     assert "attribution" not in {g["id"]: g for g in listing}["rc_gradio"]
 
@@ -681,3 +682,32 @@ def test_every_take_of_a_variations_run_stays_listenable(client, fake):
     first = live["takes"][0]["session"]
     assert client.get(f"/api/generators/ace_music/live/pcm?start=0&end=100&session={first}").status_code == 200
     assert fake.pcm_requests[-1] == (first, 0, 100)
+
+
+# ── Covers ──────────────────────────────────────────────────────────────────
+
+def test_a_cover_follows_the_score_of_a_flash_take(client, fake, tmp_generations):
+    fake.score = 'X:1\nM:4/4\nL:1/8\nQ:1/4=96\nK:G\n"G"GABc dedB|'
+    first = run_job(client, {"mode": "song", "params": {"prompt": "folk", "lyrics": "[Verse]\nriver", "duration": 20}})
+    take = first["result"]["items"][0]
+    job = run_job(client, {"mode": "cover", "params": {
+        "prompt": "synthwave", "source_clip": take["filename"], "source_session": take["meta"]["aceMusicSession"],
+        "bpm": 120, "key": "C minor", "time_signature": "3/4"}})      # project values: the score decides
+    assert job["state"] == "done", job
+    body = fake.bodies[-1]
+    assert body["score"] == fake.score and body["caption"] == "synthwave"
+    assert body["lyrics"] == "[Verse]\nriver"                    # kept from the original song
+    assert body["duration"] == 10.0                              # the original's length, at least 10 s (fake: 1 s)
+    assert not {"bpm", "keyscale", "timesignature"} & set(body)
+    assert job["result"]["items"][0]["meta"]["coverOf"] == take["filename"]
+
+
+def test_a_cover_needs_a_take_with_a_score(client, fake, tmp_generations):
+    (tmp_generations / "Loops").mkdir()
+    create_test_wav(tmp_generations / "Loops" / "beat.wav", duration_s=2.0)
+    for params, words in [({"prompt": "x"}, "needs source_clip"),
+                          ({"prompt": "x", "source_clip": "Loops/beat.wav"}, "has no score"),
+                          ({"prompt": "x", "source_clip": "Loops/missing.wav"}, "not found"),
+                          ({"source_clip": "Loops/beat.wav"}, "prompt is required")]:
+        resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "cover", "params": params})
+        assert resp.status_code == 422 and words in resp.json()["detail"], (params, resp.text)

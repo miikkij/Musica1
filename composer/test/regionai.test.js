@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   clipSource, mixSource, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams, actionStates,
-  retakePlan,
+  retakePlan, coverPlan,
 } from '../src/model/regionai.js';
 
 const clip = { id: 'c', filename: 'Loops/a.wav', startTime: 8, offset: 1, duration: 4, loopCount: 2, meta: {}, buffer: {} };
@@ -95,5 +95,21 @@ describe('rewrite a Flash song from the playhead (retake)', () => {
     expect(retakePlan(song, 50).error).toMatch(/inside the clip/);
     expect(retakePlan(song, 10.5).error).toMatch(/at least 1 s/);
     expect(retakePlan(song, 39.5).error).toMatch(/at least 1 s/);
+  });
+});
+
+describe('cover a Flash song in another style', () => {
+  it('sends the clip (its score is next to it) and places the cover like the clip', () => {
+    const song = { filename: 'ACE-Music/Songs/s.wav', startTime: 8, offset: 2, duration: 20,
+      meta: { aceMusicSession: 'a'.repeat(32), score: 'ACE-Music/Songs/s.abc' } };
+    expect(coverPlan(song)).toEqual({
+      params: { source_clip: 'ACE-Music/Songs/s.wav', source_session: 'a'.repeat(32) },
+      place: { startTime: 8, offset: 0 },
+    });
+    expect(coverPlan({ ...song, meta: { score: 'x.abc' } }).params).toEqual({ source_clip: 'ACE-Music/Songs/s.wav' });
+  });
+
+  it('explains that other clips have no score', () => {
+    expect(coverPlan({ filename: 'Loops/a.wav', meta: { prompt: 'x' } }).error).toMatch(/only Flash songs/);
   });
 });

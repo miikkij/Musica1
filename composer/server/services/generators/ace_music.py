@@ -65,6 +65,7 @@ from composer.server.services.generators.common import (
     output_dir,
     publish_clip,
     rel,
+    resolve_clip,
     slug,
     unique_path,
 )
@@ -90,7 +91,7 @@ TERMINAL = {"complete", "stopped", "failed"}
 ATTRIBUTION = {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
 
 PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "seed", "write_score", "count",
-          "source_session", "keep_seconds"}
+          "source_session", "keep_seconds", "source_clip"}
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
 STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Composing"}
 
@@ -98,7 +99,7 @@ STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Com
 class AceMusicGenerator:
     id = "ace_music"
     name = "ACE Music Flash"
-    capabilities = frozenset({"song", "variations", "retake"})
+    capabilities = frozenset({"song", "variations", "retake", "cover"})
     attribution = ATTRIBUTION
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None, poll_seconds: float = POLL_SECONDS,
@@ -418,6 +419,8 @@ class AceMusicGenerator:
                                    "description": "The ACE Music song to rewrite (a take's aceMusicSession)"},
                 "keep_seconds": {"type": "number", "minimum": 1, "x-widget": "hidden", "x-modes": ["retake"],
                                  "description": "Seconds of the song kept; the rest is written again"},
+                "source_clip": {"type": "string", "x-widget": "hidden", "x-modes": ["cover"],
+                                "description": "Clip whose score (<stem>.abc) the cover follows"},
                 "write_score": {"type": "boolean", "title": "Score first", "default": True, "x-advanced": True,
                                 "description": "Write an ABC score before the audio (keeps the song on its key "
                                                "and form; about 1 s slower)"},
@@ -438,6 +441,9 @@ class AceMusicGenerator:
         prompt = str(p.get("prompt") or "").strip()
         if not prompt:
             raise GeneratorInputError("prompt is required")
+        cover = self._cover_source(p) if mode == "cover" else None
+        if cover:
+            p.setdefault("duration", cover["duration"])
 
         duration = 60.0 if p.get("duration") in (None, "") else as_float(p["duration"], "duration")
         if not 10 <= duration <= 600:
@@ -470,11 +476,51 @@ class AceMusicGenerator:
             seed = random.randrange(0, 2**31 - count)   # takes are seed, seed+1, ...: known up front
         if seed >= 0:
             body["seed"] = seed
+        if cover:
+            # The model follows the score (tempo, key, metre, melody, chords) in a new style.
+            body["score"] = cover["score"]
+            body.pop("bpm", None)
+            body.pop("keyscale", None)
+            body.pop("timesignature", None)
+            if cover.get("lyrics") and "lyrics" not in body:
+                body["lyrics"] = cover["lyrics"]
 
         self._check_ready()
         request.count = count
-        request.prepared = {"body": body, "meta": {"prompt": prompt}}
+        request.prepared = {"body": body, "meta": {"prompt": prompt, **({"coverOf": cover["clip"]} if cover else {})}}
         return request
+
+    def _cover_source(self, p: dict) -> dict:
+        """The song a cover follows: a clip (Flash take) with its score next to it (<stem>.abc),
+        its length, and its lyrics when ACE Music still has the song."""
+        clip = str(p.get("source_clip") or "")
+        if not clip:
+            raise GeneratorInputError("A cover needs source_clip (a song ACE Music Flash made)")
+        wav = resolve_clip(clip)
+        score_path = wav.with_suffix(".abc")
+        if not score_path.is_file():
+            raise GeneratorInputError("This clip has no score: covers follow the score ACE Music Flash wrote "
+                                      "with the song (made with Score first)")
+        score = score_path.read_text(encoding="utf-8", errors="replace")
+        if len(score.encode("utf-8")) > 48_000:
+            raise GeneratorInputError("The score is too long to send (ACE Music takes 64 kB requests)")
+        import soundfile as sf
+        try:
+            info = sf.info(str(wav))
+        except Exception as e:  # noqa: BLE001
+            raise GeneratorInputError(f"Can't read {clip}: {e}") from e
+        out = {"clip": clip, "score": score, "duration": round(min(600.0, max(10.0, info.frames / info.samplerate)), 2)}
+        sid = str(p.get("source_session") or "")
+        if SESSION_ID.fullmatch(sid):
+            try:
+                with self._client(5.0) as c:
+                    src = self._json(c.get(f"/api/sessions/{sid}"))
+                lyrics = ((src or {}).get("options") or {}).get("lyrics")
+                if isinstance(lyrics, str) and lyrics.strip():
+                    out["lyrics"] = lyrics
+            except (httpx.HTTPError, GenerationFailed):
+                pass        # no lyrics then: the cover is an instrumental
+        return out
 
     def _prepare_retake(self, request: GenerationRequest, p: dict) -> GenerationRequest:
         """Rewrite a Flash song from ``keep_seconds`` on: ACE Music keeps the beginning of its
@@ -552,6 +598,8 @@ class AceMusicGenerator:
             path = self._download(sid, prep["meta"]["prompt"])
             filename = rel(path)
             meta = self._meta(request.mode, prep["meta"]["prompt"], song, sid, take_body)
+            if prep["meta"].get("coverOf"):
+                meta["coverOf"] = prep["meta"]["coverOf"]
             if group:
                 meta.update(group=group, take=i + 1)
             midi = self._write_score(path, song, meta)

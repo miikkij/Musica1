@@ -12,7 +12,8 @@ import { doc, trackOfClip, placeGeneratedClip, documentGeneration } from '../sto
 import { setItemState } from '../context-menu.js';
 import { getPlayhead } from '../audio/player.js';
 import {
-  ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, retakePlan, projectParams,
+  ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, retakePlan, coverPlan,
+  projectParams,
 } from '../model/regionai.js';
 import { getGenerators, refreshGenerators, onGeneratorsChange, recordJob, recordResult, updateJob } from './generate/state.js';
 import { jobLabel } from '../model/genform.js';
@@ -28,6 +29,7 @@ const LABELS = {
   'ai-extract': 'AI: Extract instrument',
   'ai-song': 'AI: Full song draft',
   'ai-retake': 'AI: Rewrite from playhead',
+  'ai-cover': 'AI: Cover',
 };
 
 function updateMenu() {
@@ -39,12 +41,21 @@ function updateMenu() {
 }
 
 function applyClipState() {
-  const state = states['ai-retake'];
-  if (!state?.enabled || !menuClip) return;
-  const plan = retakePlan(menuClip, getPlayhead());
-  setItemState('ai-retake', plan.error
-    ? { disabled: true, title: plan.error }
-    : { disabled: false, title: `Keeps the song up to ${plan.keep.toFixed(1)} s and writes the rest again (${state.generator.name})` });
+  if (!menuClip) return;
+  const retake = states['ai-retake'];
+  if (retake?.enabled) {
+    const plan = retakePlan(menuClip, getPlayhead());
+    setItemState('ai-retake', plan.error
+      ? { disabled: true, title: plan.error }
+      : { disabled: false, title: `Keeps the song up to ${plan.keep.toFixed(1)} s and writes the rest again (${retake.generator.name})` });
+  }
+  const cover = states['ai-cover'];
+  if (cover?.enabled) {
+    const plan = coverPlan(menuClip);
+    setItemState('ai-cover', plan.error
+      ? { disabled: true, title: plan.error }
+      : { disabled: false, title: `Same melody and chords in another style (${cover.generator.name})` });
+  }
 }
 
 export function initRegionAI(opts) {
@@ -78,6 +89,7 @@ export function regionActionCommands(getClip) {
     { id: 'ai-extend', label: 'AI: Extend the selected clip', group: 'AI', enabled: needsClip, keywords: 'continue outpaint', run: run('ai-extend') },
     { id: 'ai-add-part', label: 'AI: Add a part (over the region)', group: 'AI', keywords: 'lego layer instrument', run: run('ai-add-part') },
     { id: 'ai-retake', label: 'AI: Rewrite the selected song from the playhead', group: 'AI', enabled: needsClip, keywords: 'retake redo ace music flash', run: run('ai-retake') },
+    { id: 'ai-cover', label: 'AI: Cover the selected song in another style...', group: 'AI', enabled: needsClip, keywords: 'restyle arrangement ace music flash', run: run('ai-cover') },
     { id: 'ai-extract', label: 'AI: Extract an instrument from the selected clip', group: 'AI', enabled: needsClip, keywords: 'stem isolate', run: run('ai-extract') },
     { id: 'ai-song', label: 'AI: Full song draft...', group: 'AI', keywords: 'ace step lyrics vocals', run: () => runRegionAction('ai-song') },
   ];
@@ -240,6 +252,24 @@ export async function runRegionAction(action, { clip = null } = {}) {
       }
       const trackName = `${track?.name || 'Track'} (rewrite)`.slice(0, 32);
       await run(action, 'retake', { prompt: clip.meta?.prompt || '', ...plan.params }, LABELS[action], () => ({
+        newTrackName: trackName, muteClipId: clip.id, ...plan.place,
+      }), docGeneration);
+      return;
+    }
+    case 'ai-cover': {
+      const plan = coverPlan(clip);
+      if (plan.error) {
+        toast(plan.error, 'warning', 6000);
+        return;
+      }
+      const prompt = await askPrompt('Describe the new style (genre, instruments, mood, voice):', '');
+      if (prompt === null) return;
+      if (!prompt.trim()) {
+        toast('Describe the style of the cover', 'warning');
+        return;
+      }
+      const trackName = `${track?.name || 'Track'} (cover)`.slice(0, 32);
+      await run(action, 'cover', { prompt, ...plan.params }, LABELS[action], () => ({
         newTrackName: trackName, muteClipId: clip.id, ...plan.place,
       }), docGeneration);
       return;

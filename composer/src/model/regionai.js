@@ -19,6 +19,7 @@ export const ACTIONS = {
   'ai-extract': 'extract_stem',
   'ai-song': 'song',
   'ai-retake': 'retake',
+  'ai-cover': 'cover',
 };
 
 function clipSpec(clip, { keepMute = false } = {}) {
@@ -131,6 +132,23 @@ export function retakePlan(clip, playhead) {
     keep: at,
     params: { source_session: session, keep_seconds: round3(at) },
     place: { startTime: clip.startTime, offset: clip.offset || 0, duration: clip.duration },
+  };
+}
+
+/**
+ * A cover of a song ACE Music Flash made: a new song that follows its score (melody,
+ * chords, tempo, key, form) in another style. Placed like the clip on a new track, the
+ * clip muted for A/B. The backend reads the score next to the file (<stem>.abc).
+ * @returns {{params, place}|{error: string}}
+ */
+export function coverPlan(clip) {
+  const meta = clip?.meta || {};
+  if (!meta.score && !meta.aceMusicSession) {
+    return { error: 'Covers follow the score ACE Music Flash wrote with a song: only Flash songs (made with Score first)' };
+  }
+  return {
+    params: { source_clip: clip.filename, ...(meta.aceMusicSession ? { source_session: meta.aceMusicSession } : {}) },
+    place: { startTime: clip.startTime, offset: 0 },
   };
 }
 

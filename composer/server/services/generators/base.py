@@ -32,6 +32,7 @@ CAPABILITIES = frozenset({
     "extract_stem",  # isolate one instrument from existing audio
     "init_audio",    # style transfer from an init clip
     "retake",        # rewrite a song the generator made, from a point on (ACE Music)
+    "cover",         # a new song following another one's score in another style (ACE Music)
 })
 
 
