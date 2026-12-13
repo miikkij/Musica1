@@ -99,6 +99,7 @@ Then open:
 - **Multi-clip editing**: Shift/Ctrl-click or rubber-band (Move mode) to select several clips, then move them as a group, duplicate, delete, or copy/cut/paste them at the playhead
 - **Undo/redo**: every document edit, up to 200 steps
 - **Track EQ and reverb** (track menu ▸ Track Effects): a 3-band EQ (low shelf, sweepable mid, high shelf) and a send to one shared reverb, live while playing and rendered the same way in exports
+- **Recording**: ● Rec (Alt+R) records your microphone while the project plays, latency-compensated, onto the selected track or into a take lane; hum an idea and use it for style transfer (Generate panel ▸ use selected clip)
 - **MIDI tracks**: play a clip's MIDI (RC Gradio loops, ACE Music scores) with an instrument on its own track (clip menu ▸ MIDI), edit the notes in a piano roll, change the instrument, download the .mid; renders the same in export
 - **Song sections with their own prompts**: give a marker a prompt (marker menu ▸ Section Prompt), then Generate Section Takes, or generate every section with a prompt in one go from the palette
 - **Generate into the loop region** (timeline menu): N variations from the Generate panel's generator and prompt, sized for the region, land as take lanes with the first one on the track

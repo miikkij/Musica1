@@ -9,6 +9,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added
+- Recording: ● Rec (Alt+R) records the microphone while playing, latency-compensated, onto the selected track or into a take lane.
 - MIDI tracks: a clip's MIDI becomes a playable MIDI clip (six built-in instruments, rendered by the backend, identical in export) with a piano-roll editor and .mid download.
 - Sections from markers: a marker can carry a prompt; Generate Section Takes (or every section from the palette) makes takes of that section with it.
 - Keyboard-only timeline: Tab to it; arrows select clips, Alt+arrows move them, Shift/Ctrl+Shift+arrows trim, I/O fades, Enter seeks; a live region announces the selection.

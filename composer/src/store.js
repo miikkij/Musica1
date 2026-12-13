@@ -988,6 +988,37 @@ export async function addTakeLanes({ trackId, newTrackName = null, takes, compFi
   return { track, takes: added };
 }
 
+/**
+ * Place a recording (an imported file) at `startTime`, `offset` seconds into the file: on the
+ * track `trackId` (else a new track "Recording"), or as a new take lane of that track when
+ * clips already play there. One undo entry. Returns {track, clip, take}.
+ */
+export async function placeRecording({ trackId = null, filename, startTime, offset = 0, duration, expectGeneration = null }) {
+  if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while recording');
+  const buffer = await loadAudioBuffer(filename);
+  missingFiles.delete(filename);
+  if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while recording');
+  finishGesture();
+  const track = (trackId && findTrack(trackId)) || createTrack('Recording');
+  const end = startTime + duration;
+  const clip = {
+    id: newId(), trackId: track.id, filename, startTime, offset, duration: Math.min(duration, buffer.duration - offset),
+    loopCount: 1, meta: { recorded: true }, extra: {}, buffer, missing: false,
+  };
+  const busy = track.clips.some(c => c.startTime < end && clipEnd(c) > startTime);
+  let take = null;
+  if (busy) {
+    track.takes = track.takes || [];
+    take = { id: newId(), name: `Take ${track.takes.length + 1}`, clips: [clip] };
+    track.takes.push(take);
+    track.takesVisible = true;
+  } else {
+    track.clips.push(clip);
+  }
+  commit(busy ? 'Record a take' : 'Record');
+  return { track, clip, take };
+}
+
 /** Apply a comp plan to `track` (no commit). Returns the new main-lane clip or null. */
 function applyComp(track, takeClip, start, end) {
   const plan = planComp(track.clips, takeClip, start, end);

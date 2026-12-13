@@ -62,6 +62,11 @@ export function setCountIn(on) { countInOn = !!on; }
 // A/B against reference tracks: view state (never in the document or an export).
 let ab = { reference: false, referenceGain: 1 };
 export function getReferenceMode() { return { ...ab }; }
+
+/** The context time at which the timeline position `start` of this playback is heard (null when stopped). */
+export function playbackOrigin() {
+  return playing && clock ? { ctx: clock.startCtx, timeline: playStartTime } : null;
+}
 /** Hear the reference tracks (at `referenceGain`, the level match) instead of the mix. */
 export function setReferenceMode(on, referenceGain = 1) {
   ab = { reference: !!on, referenceGain: Number.isFinite(referenceGain) ? referenceGain : 1 };

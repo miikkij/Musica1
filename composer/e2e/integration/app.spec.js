@@ -125,3 +125,18 @@ test('bounce a track: a real float WAV under Bounced/, listed in the library', a
   await expect(row(page, listed[0].filename)).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+
+test('record from the (fake) microphone: the built page imports a real WAV and places it', async ({ page, context, request, pageErrors }) => {
+  await context.grantPermissions(['microphone']);
+  await page.goto('/');
+  await expect(row(page, PAD)).toBeVisible();
+  await page.click('#btn-rec');
+  await expect(page.locator('#btn-rec')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1500);
+  await page.click('#btn-rec');
+  await expect(page.locator('.toast', { hasText: /Recorded \d+\.\d s/ })).toBeVisible();
+  const recs = (await (await request.get('/api/clips')).json()).filter((c) => /^Imported\/Recording \d{14}\.wav$/.test(c.filename));
+  expect(recs).toHaveLength(1);
+  expect(recs[0].duration).toBeGreaterThan(1);
+  expect(pageErrors).toEqual([]);
+});

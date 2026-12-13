@@ -33,6 +33,7 @@ import { initGenerateRegion, generateRegionCommands } from './features/generate-
 import { openTrackEffects } from './features/track-effects.js';
 import { initSections, sectionCommands, setSectionMenuMarker } from './features/sections.js';
 import { initMidiTracks, midiTrackCommands, refreshMidiClipMenu } from './features/midi-tracks.js';
+import { initRecording, recordingCommands } from './features/recording.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -293,6 +294,7 @@ initTakeLanes();
 initGenerateRegion();
 initSections();
 initMidiTracks();
+initRecording();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -744,6 +746,7 @@ registerActions([
   ...generateRegionCommands(),
   ...sectionCommands(),
   ...midiTrackCommands(),
+  ...recordingCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
   ...timelineKeyCommands(),
