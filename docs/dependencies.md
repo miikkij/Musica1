@@ -6,6 +6,13 @@
 - **`audio-ml` extra:** `beat-this`, `python-stretch` and `demucs` (`uv sync --extra audio-ml`). `pyloudnorm` is a base dependency. Before installing anything into the shared venv, dry-run with a constraints file pinning `torch==2.5.1+cu121`, `torchaudio==2.5.1+cu121`, `numpy==1.24.4`, `scipy==1.11.4`, `librosa==0.9.2` and `protobuf==3.19.6`, e.g. `uv pip install --dry-run -c constraints.txt <pkg>`.
 - **Config overrides:** `MUSICA1_GENERATIONS_DIR`, `MUSICA1_PROJECTS_DIR`, `MUSICA1_GRADIO_URL`, `MUSICA1_GRADIO_AUTH` (`user:pass`), `MUSICA1_CACHE_DIR`, `MUSICA1_AUDIO_ML_DEVICE` (`auto|cuda|cpu`), `MUSICA1_AUTO_ANALYZE` (`0` turns background analysis off), `MUSICA1_AUDIO_SEPARATOR_CMD`, `MUSICA1_ACE_STEP_URL`, `MUSICA1_ACE_STEP_API_KEY` and `MUSICA1_TRUST_CKPT` (`1` trusts every `.ckpt`; by default a `.ckpt` loads only from `models/<owner>-<repo>/` of a repo listed in `config.json` `hffs`, anything else is refused, because a `.ckpt` is a pickle and `weights_only=True` is bypassable on torch 2.5.1, CVE-2025-32434; `.safetensors` always load). A broken `config.json` stops the server with a `ConfigError` naming the line and column; an unknown `audio_ml_device` falls back to `auto` with a warning. The same settings exist in `config.json` as `cache_directory`, `audio_ml_device`, `auto_analyze`, `audio_separator_cmd` and `separator_models_directory`.
 
+## Extras
+
+- `audio-ml`: in-process analysis, stretch and stems (above).
+- `train`: training and dataset tools only (`train.py`, `pre_encode.py`, `stable_audio_tools/training`, `stable_audio_tools/data`): aeiou, auraloss, ema-pytorch, pedalboard, prefigure, pytorch_lightning, s3fs, webdataset. The Gradio app uses the vendored `stable_audio_tools/interface/aeiou.py` for its spectrogram. `uv sync --extra train` before training.
+- Platforms: Windows, Linux and Apple Silicon macOS (`tool.uv.environments`); PyTorch has no Intel-Mac wheels since 2.3.
+- `tools/generation_check.py` renders a fixed-seed Foundation-1.2 take and compares it with an earlier one (bit-identical, or difference figures): run it before and after a dependency change.
+
 ## Advisories
 
 The nightly CI `audit` job runs pip-audit on the lock (all extras) and `npm audit`;

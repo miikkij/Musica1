@@ -15,7 +15,7 @@ import inspect
 
 
 
-from aeiou.viz import audio_spectrogram_image
+from .aeiou import audio_spectrogram_image  # vendored copy (Apache-2.0): aeiou.viz pulls wandb, umap, plotly, bokeh
 from einops import rearrange
 from safetensors.torch import load_file
 from torch.nn import functional as F

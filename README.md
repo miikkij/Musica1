@@ -406,7 +406,7 @@ Browser
 
 [CLAUDE.md](CLAUDE.md) is the technical guide (layout, rules, commands); it points to [composer/src/CLAUDE.md](composer/src/CLAUDE.md) (frontend), [composer/server/CLAUDE.md](composer/server/CLAUDE.md) (backend), [docs/contracts.md](docs/contracts.md) (what both sides share) and [docs/dependencies.md](docs/dependencies.md). Design specs and implementation plans live in [docs/superpowers](docs/superpowers). The history is in [CHANGELOG.md](CHANGELOG.md).
 
-**Syncing with upstream.** This repo tracks [RoyalCities/RC-stable-audio-tools](https://github.com/RoyalCities/RC-stable-audio-tools) as `upstream`: `git pull upstream main`. For training and other Stable Audio Tools commands, see the [Stable Audio Tools documentation](https://github.com/Stability-AI/stable-audio-tools).
+**Syncing with upstream.** This repo tracks [RoyalCities/RC-stable-audio-tools](https://github.com/RoyalCities/RC-stable-audio-tools) as `upstream`: `git pull upstream main`. For training and other Stable Audio Tools commands, see the [Stable Audio Tools documentation](https://github.com/Stability-AI/stable-audio-tools); their packages are an extra here: `uv sync --extra train` (generation and the Composer don't need them).
 
 ---
 
