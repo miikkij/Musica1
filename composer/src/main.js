@@ -208,12 +208,9 @@ lengthInput.addEventListener('change', () => {
     return;
   }
   const parts = val.split(':');
-  let seconds = 0;
-  if (parts.length === 2) {
-    seconds = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-  } else {
-    seconds = parseInt(parts[0], 10);
-  }
+  const seconds = parts.length === 2
+    ? parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10)
+    : parseInt(parts[0], 10);
   if (!isNaN(seconds) && seconds > 0) {
     projectState.targetLength = seconds;
     markExtraDirty();
