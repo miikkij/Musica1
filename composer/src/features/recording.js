@@ -48,6 +48,7 @@ export async function toggleRecording() {
   const trackId = getSelectedTrack()?.id || (sel ? trackOfClip(sel.id)?.id : null) || null;
   take = { timelineStart, trackId, loopWas: player.isLoopEnabled(), generation: documentGeneration(), started };
   player.setLoopEnabled(false); // one straight pass: a wrap would scramble the take's placement
+  player.setHoldOpen(true); // keep playing past the end of the content while recording
   player.play(timelineStart);
   take.origin = player.playbackOrigin();
   paint();
@@ -58,6 +59,7 @@ async function finishRecording() {
   const t = take;
   take = null;
   const rec = stopRecording();
+  player.setHoldOpen(false);
   player.stop();
   player.setLoopEnabled(t?.loopWas ?? false);
   paint();

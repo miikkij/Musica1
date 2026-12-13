@@ -63,6 +63,10 @@ export function setCountIn(on) { countInOn = !!on; }
 let ab = { reference: false, referenceGain: 1 };
 export function getReferenceMode() { return { ...ab }; }
 
+// While recording, playback runs on past the end of the content (an empty project too).
+let holdOpen = false;
+export function setHoldOpen(on) { holdOpen = !!on; }
+
 /** The context time at which the timeline position `start` of this playback is heard (null when stopped). */
 export function playbackOrigin() {
   return playing && clock ? { ctx: clock.startCtx, timeline: playStartTime } : null;
@@ -254,7 +258,7 @@ function tick() {
 
   // Auto-stop at the end of the content when not looping (metronome-only play keeps going).
   const end = contentEnd(doc.tracks);
-  if (!clock.loop && (end > 0 || !metronomeOn) && playheadTime >= end && audioCtx.currentTime >= clock.startCtx) {
+  if (!clock.loop && !holdOpen && (end > 0 || !metronomeOn) && playheadTime >= end && audioCtx.currentTime >= clock.startCtx) {
     stop();
     playheadTime = playStartTime;
     notify();
