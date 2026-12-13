@@ -1,10 +1,35 @@
 @echo off
 setlocal EnableExtensions
-title Musica1 - Gradio + Composer
+title Musica1
 cd /d "%~dp0"
 
+:: Usage: start.bat [--no-gradio] [--ace-music]
+::   --no-gradio  Composer only, without the Gradio app and its Foundation model
+::                (config.json "gradio_autostart": false does the same every time)
+::   --ace-music  Composer + ACE Music V1 Flash, without Gradio (start_ace_music_only.bat)
+set "NO_GRADIO="
+set "WANT_ACE_MUSIC="
+:parse_args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="--no-gradio" set "NO_GRADIO=1"
+if /i "%~1"=="--ace-music" (
+    set "NO_GRADIO=1"
+    set "WANT_ACE_MUSIC=1"
+)
+shift
+goto :parse_args
+:args_done
+powershell -NoProfile -Command "try { if ((Get-Content -Raw 'config.json' | ConvertFrom-Json).gradio_autostart -eq $false) { exit 0 } } catch {}; exit 1"
+if not errorlevel 1 set "NO_GRADIO=1"
+powershell -NoProfile -Command "try { if ((Get-Content -Raw 'config.json' | ConvertFrom-Json).ace_music_autostart) { exit 0 } } catch {}; exit 1"
+if not errorlevel 1 set "WANT_ACE_MUSIC=1"
+
 echo.
-echo   Musica1: starting Gradio (port 7860) and Composer (port 8000)
+if defined NO_GRADIO (
+    echo   Musica1: starting Composer ^(port 8000^) without Gradio
+) else (
+    echo   Musica1: starting Gradio ^(port 7860^) and Composer ^(port 8000^)
+)
 echo.
 
 :: --- Prerequisites --------------------------------------------------------
@@ -64,12 +89,14 @@ if defined NEED_BUILD (
 )
 
 :: --- Launch (skip a service whose port is already taken) -------------------
+if defined NO_GRADIO goto :skip_gradio
 call :port_open 7860
 if errorlevel 1 (
     start "Gradio - Audio Generator" /D "%~dp0" cmd /k uv run python run_gradio.py
 ) else (
     echo   [WARN] Port 7860 is already in use - assuming Gradio is already running.
 )
+:skip_gradio
 call :port_open 8000
 if errorlevel 1 (
     start "Composer - Multi-Track DAW" /D "%~dp0" cmd /k uv run python -m composer.server.app
@@ -81,9 +108,8 @@ if errorlevel 1 (
 powershell -NoProfile -Command "try { if ((Get-Content -Raw 'config.json' | ConvertFrom-Json).ace_step_autostart) { exit 0 } } catch {}; exit 1"
 if not errorlevel 1 call "%~dp0start_ace_step.bat"
 
-:: --- Optional ACE Music V1 Flash (config.json "ace_music_autostart": true) -
-powershell -NoProfile -Command "try { if ((Get-Content -Raw 'config.json' | ConvertFrom-Json).ace_music_autostart) { exit 0 } } catch {}; exit 1"
-if not errorlevel 1 call "%~dp0start_ace_music.bat"
+:: --- Optional ACE Music V1 Flash ("ace_music_autostart": true, or --ace-music) -
+if defined WANT_ACE_MUSIC call "%~dp0start_ace_music.bat"
 
 :: --- Wait until both answer ------------------------------------------------
 echo   Waiting for Composer on port 8000...
@@ -93,6 +119,14 @@ if errorlevel 1 (
     goto :fail
 )
 echo   Composer ready:  http://127.0.0.1:8000
+if defined NO_GRADIO (
+    echo.
+    echo   Gradio was not started ^(loops and one-shots need it; ACE Music and the
+    echo   rest of the Composer work without it^). Close the Composer window to stop it.
+    echo   Press any key to close this window.
+    pause >nul
+    exit /b 0
+)
 echo   Waiting for Gradio on port 7860 ^(loading the model can take a few minutes^)...
 call :wait_port 7860 600
 if errorlevel 1 (

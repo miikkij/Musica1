@@ -426,6 +426,18 @@ def test_controls_follow_the_service_state(fake, acemusic_cmd, monkeypatch):
     assert fake.gen.controls() == ["start", "stop"]
 
 
+def test_a_relative_command_is_from_the_repo_root_and_a_missing_one_falls_through(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ROOT_DIR", tmp_path / "Musica1")
+    (tmp_path / "ACE-Music" / "bin").mkdir(parents=True)
+    exe = tmp_path / "ACE-Music" / "bin" / "acemusic.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(config, "ACE_MUSIC_CMD", "../ACE-Music/bin/acemusic.exe")
+    assert am.AceMusicGenerator.command() == str(exe.resolve())
+    exe.unlink()                                   # someone else's checkout: not there
+    monkeypatch.setattr(am.shutil, "which", lambda name: "C:/tools/acemusic.exe" if name == "acemusic" else None)
+    assert am.AceMusicGenerator.command() == "C:/tools/acemusic.exe"
+
+
 def test_command_is_found_where_the_installer_puts_it(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ACE_MUSIC_CMD", "")
     monkeypatch.setattr(am.shutil, "which", lambda name: None)
@@ -473,6 +485,8 @@ def test_start_wakes_a_cold_service_and_needs_the_program_otherwise(client, fake
     assert fake.wakes == 1 and not launched
     fake.ports = set()
     monkeypatch.setattr(config, "ACE_MUSIC_CMD", "C:/nowhere/acemusic.exe")
+    monkeypatch.setattr(am.shutil, "which", lambda name: None)
+    monkeypatch.setenv("USERPROFILE", str(Path(acemusic_cmd).parent / "nohome"))
     resp = client.post("/api/generators/ace_music/start")
     assert resp.status_code == 502 and "not found" in resp.json()["detail"]
 

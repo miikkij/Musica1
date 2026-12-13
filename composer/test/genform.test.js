@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, coerce, projectValue, buildRequest, jobLabel,
-  attributionsFor, serviceControl,
+  attributionsFor, serviceControl, pickGenerator, defaultMode, promptPlaceholder, DEFAULT_PROMPT_PLACEHOLDER,
 } from '../src/model/genform.js';
 import {
   addEntry, updateEntry, applyResult, variationGroups, metaForFile, parseHistory, pendingEntries, nextTake,
@@ -260,5 +260,44 @@ describe('generator service row (Start / Stop)', () => {
   it('is absent for generators without controls', () => {
     expect(serviceControl({ id: 'rc_gradio', available: true })).toBeNull();
     expect(serviceControl(null)).toBeNull();
+  });
+});
+
+describe('which generator the panel shows', () => {
+  const rc = { id: 'rc_gradio', name: 'RC', capabilities: ['loop'], available: false, reason: 'Gradio is not running' };
+  const flash = { id: 'ace_music', name: 'Flash', capabilities: ['song'], available: true };
+  const step = { id: 'ace_step', name: 'Step', capabilities: ['song'], available: false };
+
+  it('keeps a saved choice, even when it is not running', () => {
+    expect(pickGenerator([rc, flash], 'rc_gradio')).toBe('rc_gradio');
+  });
+
+  it('without a choice shows the first available one (ACE Music without Gradio)', () => {
+    expect(pickGenerator([rc, flash], null)).toBe('ace_music');
+    expect(pickGenerator([rc, flash], 'gone')).toBe('ace_music');
+    expect(pickGenerator([{ ...rc, available: true }, flash], null)).toBe('rc_gradio');
+  });
+
+  it('falls back to one the panel can start, then to the first listed', () => {
+    const stopped = { ...flash, available: false, controls: ['start'], state: 'stopped' };
+    expect(pickGenerator([rc, step, stopped], null)).toBe('ace_music');
+    expect(pickGenerator([rc, step], null)).toBe('rc_gradio');
+    expect(pickGenerator([], null)).toBeNull();
+  });
+});
+
+describe('mode and prompt defaults per generator', () => {
+  it('prefers one take over Variations', () => {
+    expect(defaultMode(['variations', 'song'])).toBe('song');
+    expect(defaultMode(['loop', 'oneshot', 'variations'])).toBe('loop');
+    expect(defaultMode(['variations'])).toBe('variations');
+    expect(defaultMode([])).toBeNull();
+  });
+
+  it("shows the generator's own prompt example", () => {
+    const gen = { params_schema: { properties: { prompt: { 'x-widget': 'prompt', description: "e.g. 'synth pop, bright vocal'" } } } };
+    expect(promptPlaceholder(gen)).toBe("Enter prompt... (e.g. 'synth pop, bright vocal')");
+    expect(promptPlaceholder({ params_schema: { properties: { prompt: { 'x-widget': 'prompt' } } } })).toBe(DEFAULT_PROMPT_PLACEHOLDER);
+    expect(promptPlaceholder(null)).toBe(DEFAULT_PROMPT_PLACEHOLDER);
   });
 });

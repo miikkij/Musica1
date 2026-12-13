@@ -29,6 +29,21 @@ export function panelModes(generator) {
   return PANEL_MODES.filter((m) => caps.has(m));
 }
 
+/** The mode to show when the remembered one doesn't apply: one take before Variations. */
+export function defaultMode(modes) {
+  return (modes || []).find((m) => m !== 'variations') || (modes || [])[0] || null;
+}
+
+export const DEFAULT_PROMPT_PLACEHOLDER = 'Enter prompt... (e.g. Rhodes Piano, Warm, Rich, Chord Progression)';
+
+/** The prompt box's example: the generator's own prompt description, else the default. */
+export function promptPlaceholder(generator) {
+  const props = generator?.params_schema?.properties || {};
+  const prompt = Object.values(props).find((p) => p['x-widget'] === 'prompt');
+  const text = String(prompt?.description || '').trim();
+  return text ? `Enter prompt... (${text})` : DEFAULT_PROMPT_PLACEHOLDER;
+}
+
 /**
  * Generators for the <select>, each with a label. An unavailable one stays selectable
  * when the panel can start it (`controls`, e.g. ACE Music's Start button).
@@ -45,6 +60,18 @@ export function generatorOptions(generators) {
         title: g.available ? '' : g.reason || 'Unavailable',
       };
     });
+}
+
+/**
+ * The generator the panel shows: the saved choice while it is listed (even unavailable),
+ * else the first available one, else the first selectable one (e.g. ACE Music, which the
+ * panel can start), else null.
+ */
+export function pickGenerator(generators, savedId) {
+  const opts = generatorOptions(generators);
+  if (savedId && opts.some((o) => o.id === savedId)) return savedId;
+  const available = new Set((generators || []).filter((g) => g.available).map((g) => g.id));
+  return (opts.find((o) => available.has(o.id)) || opts.find((o) => !o.disabled) || opts[0])?.id || null;
 }
 
 function appliesTo(prop, mode) {

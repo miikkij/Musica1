@@ -13,8 +13,8 @@ import { toast, dialogSelect } from '../../toast.js';
 import { doc } from '../../store.js';
 import { getSelectedClip } from '../../engine.js';
 import {
-  panelModes, generatorOptions, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
-  fieldsKey, tempoMismatch, attributionsFor, serviceControl,
+  panelModes, generatorOptions, pickGenerator, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
+  fieldsKey, tempoMismatch, attributionsFor, serviceControl, defaultMode, promptPlaceholder,
 } from '../../model/genform.js';
 import { pendingEntries } from '../../model/genhistory.js';
 import {
@@ -28,7 +28,8 @@ const PANEL_KEY = 'composer_gen_panel';
 
 let projectState = null;
 let getOptions = () => ({});
-let prefs = { generator: 'rc_gradio', mode: 'loop', values: {} };
+// generator null = never chosen: the first available one is shown (ACE Music when Gradio isn't running).
+let prefs = { generator: null, mode: 'loop', values: {} };
 let activeJobId = null;
 let starting = false; // a POST /api/generate is in flight
 const els = {};
@@ -67,16 +68,17 @@ function renderSelectors() {
     el.disabled = true;
     els.generator.append(el);
   }
-  // Keep the user's choice if it still exists (even when unavailable); else first available.
-  if (!opts.some((o) => o.id === prefs.generator)) {
-    prefs.generator = (opts.find((o) => !o.disabled) || opts[0])?.id || prefs.generator;
-  }
-  els.generator.value = prefs.generator;
+  // Keep the user's choice if it still exists (even when unavailable); else the first
+  // available one, without saving it, so a later visit with Gradio running starts there.
+  prefs.generator = pickGenerator(gens, prefs.generator) || prefs.generator;
+  els.generator.value = prefs.generator || '';
   const gen = current();
   els.generator.title = gen && !gen.available ? `Unavailable: ${gen.reason}` : 'Generator';
 
   const modes = gen ? panelModes(gen) : [];
-  if (!modes.includes(prefs.mode)) prefs.mode = modes[0] || prefs.mode;
+  if (!modes.includes(prefs.mode)) prefs.mode = defaultMode(modes) || prefs.mode;
+  // The prompt's example follows the generator (Foundation tags vs a song description).
+  els.prompt.placeholder = promptPlaceholder(gen);
   els.mode.replaceChildren(...modes.map((m) => {
     const el = document.createElement('option');
     el.value = m;

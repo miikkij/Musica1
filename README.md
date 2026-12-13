@@ -226,7 +226,8 @@ $env:ACEMUSIC_LOW_VRAM = "1"   # ~9 GB of VRAM instead of ~15 GB, as fast; leave
 acemusic service start         # loads the models (1-4 min)
 ```
 
-- **Start / Stop in the Composer.** With ACE Music Flash selected, the Generate panel shows its state with **Start** (launches `acemusic service start` in low-VRAM mode; the models load in about 1.5 min) or **Stop** (shuts the service down, which frees its ~9 GB of GPU memory in a few seconds). `start_ace_music.bat` does the same from the command line, and `"ace_music_autostart": true` makes `start.bat` run it. If `acemusic` isn't on your PATH or in `%USERPROFILE%\.local\bin`, set `ace_music_cmd`.
+- **ACE Music without Gradio.** Double-click `start_ace_music_only.bat` (same as `start.bat --ace-music`): the Composer and ACE Music start, the Gradio app and its Foundation model don't, so the whole GPU is ACE Music's. The Generate panel then opens on ACE Music Flash; loops and one-shots come back when you start Gradio. `start.bat --no-gradio` (or `"gradio_autostart": false`) starts the Composer alone.
+- **Start / Stop in the Composer.** With ACE Music Flash selected, the Generate panel shows its state with **Start** (launches `acemusic service start` in low-VRAM mode; the models load in about 1.5 min) or **Stop** (shuts the service down, which frees its ~9 GB of GPU memory in a few seconds). `start_ace_music.bat` does the same from the command line, and `"ace_music_autostart": true` makes `start.bat` run it. The shipped `config.json` looks for `..\ACE-Music\bin\acemusic.exe` (a folder next to Musica1) first, then PATH and `%USERPROFILE%\.local\bin`; set `ace_music_cmd` for another place.
 - Pick **ACE Music Flash** in the Generate panel: **Full song**, or **Variations** for 2–8 takes with consecutive seeds. **Full Song Draft** on the timeline uses it too. *Score first* (under More) writes an ABC score before the audio.
 - Songs go to `generations/ACE-Music/Songs/` (48 kHz, 24-bit, −16 LUFS). Their library badges show the tempo and key the model planned (tooltip "from the generator"), because beat tracking misreads whole songs.
 - Musica1 finds the service on port 23765 or the next ones up to 23784; set `ace_music_url` in `config.json` for another address.
@@ -272,7 +273,8 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 | `hffs` | preset list | Models offered by the Gradio downloader |
 | `gradio_url` / `gradio_auth` | `http://127.0.0.1:7860` / none | How the Composer reaches the Gradio app; auth as `["user", "pass"]` |
 | `ace_music_url` | `http://127.0.0.1:23765` (then 23766–23784) | ACE Music V1 Flash service |
-| `ace_music_cmd` / `ace_music_models` / `ace_music_out` | PATH, then `%USERPROFILE%\.local\bin` / acemusic's own / acemusic's own | Starting ACE Music from the Composer or `start_ace_music.bat` |
+| `gradio_autostart` | `true` | `false`: `start.bat` starts the Composer without the Gradio app (also `start.bat --no-gradio`) |
+| `ace_music_cmd` / `ace_music_models` / `ace_music_out` | `../ACE-Music/bin/acemusic.exe`, then PATH, then `%USERPROFILE%\.local\bin` / acemusic's own / acemusic's own | Starting ACE Music from the Composer or `start_ace_music.bat` |
 | `ace_music_low_vram` / `ace_music_autostart` | `true` / `false` | ~9 GB instead of ~15 GB of VRAM (same speed); start it with `start.bat` |
 | `ace_step_url` / `ace_step_dir` / `ace_step_autostart` | `http://127.0.0.1:8011` / `../ACE-Step-1.5` / `false` | ACE-Step service |
 | `ace_step_base_model` / `ace_step_api_key` | `acestep-v15-base` / none | ACE-Step base model slot and optional API key |

@@ -223,11 +223,19 @@ class AceMusicGenerator:
     # ── Starting and stopping (GET /api/generators "controls") ──────────────
     @staticmethod
     def command() -> str | None:
-        """The `acemusic` program: ace_music_cmd, else PATH, else where its installer puts it."""
-        if _config.ACE_MUSIC_CMD:
-            found = shutil.which(_config.ACE_MUSIC_CMD) or (
-                _config.ACE_MUSIC_CMD if Path(_config.ACE_MUSIC_CMD).is_file() else None)
-            return found
+        """The `acemusic` program: ace_music_cmd (a relative path is from the repo root), else
+        PATH, else where its installer puts it. A configured program that isn't there falls
+        through to the others, so a shared config.json can name the usual sibling folder."""
+        configured = _config.ACE_MUSIC_CMD
+        if configured:
+            path = Path(configured)
+            if not path.is_absolute() and ("/" in configured or "\\" in configured):
+                path = _config.ROOT_DIR / path
+            if path.is_file():
+                return str(path.resolve())
+            found = shutil.which(configured)
+            if found:
+                return found
         found = shutil.which("acemusic")
         if found:
             return found

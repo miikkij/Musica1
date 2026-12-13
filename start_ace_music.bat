@@ -8,7 +8,8 @@ cd /d "%~dp0"
 :: generator), which is how to free its GPU memory without closing anything.
 ::
 :: Settings (config.json, or environment variables):
-::   ace_music_cmd       MUSICA1_ACE_MUSIC_CMD       the acemusic program; default: PATH,
+::   ace_music_cmd       MUSICA1_ACE_MUSIC_CMD       the acemusic program (relative: from this folder;
+::                                                   missing: the next places); then PATH,
 ::                                                   then %USERPROFILE%\.local\bin\acemusic.exe
 ::   ace_music_models                                models folder (default: acemusic's own setting)
 ::   ace_music_out                                   songs folder (default: acemusic's own setting)
@@ -19,6 +20,8 @@ cd /d "%~dp0"
 for /f "usebackq delims=" %%L in (`powershell -NoProfile -Command ^
   "$c = @{}; try { $c = Get-Content -Raw 'config.json' | ConvertFrom-Json } catch {};" ^
   "$cmd = if ($env:MUSICA1_ACE_MUSIC_CMD) { $env:MUSICA1_ACE_MUSIC_CMD } elseif ($c.ace_music_cmd) { $c.ace_music_cmd } else { '' };" ^
+  "if ($cmd -and ($cmd.Contains('/') -or $cmd.Contains('\'))) { $cmd = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $cmd)) };" ^
+  "if ($cmd -and -not (Test-Path -LiteralPath $cmd -PathType Leaf)) { $w = Get-Command $cmd -ErrorAction SilentlyContinue; $cmd = if ($w) { $w.Source } else { '' } };" ^
   "if (-not $cmd) { $w = Get-Command acemusic -ErrorAction SilentlyContinue; if ($w) { $cmd = $w.Source } };" ^
   "if (-not $cmd) { $p = Join-Path $env:USERPROFILE '.local\bin\acemusic.exe'; if (Test-Path $p) { $cmd = $p } };" ^
   "$url = if ($env:MUSICA1_ACE_MUSIC_URL) { $env:MUSICA1_ACE_MUSIC_URL } elseif ($c.ace_music_url) { $c.ace_music_url } else { '' };" ^
