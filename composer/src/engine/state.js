@@ -18,6 +18,7 @@ export const S = {
   dragState: null,
   selectRegion: null, // { start, end }
   selectedAutomationPoint: null, // { trackId, pointIndex } or null
+  takeSelection: null, // { trackId, takeId, clipId }: the take clip last clicked in a take lane
   hoveredAutomationPoint: null, // { trackId, pointIndex } or null
   hoveredEdge: null, // { clipId, edge: 'start' | 'end' } under the pointer (Move mode)
   hoveredClipId: null, // clip under the pointer in Move mode (shows its fade handles)

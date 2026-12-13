@@ -16,11 +16,14 @@ import { serializeProject, deserializeProject, TRACK_COLORS, FALLBACK_CLIP_BARS 
 import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
 import { clipEnd, contentEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
-import { splitClipFields } from './model/clipedit.js';
+import { splitClipFields, trimStartFields } from './model/clipedit.js';
 import { AI_SEAM_FADE, seamEdges, declickOptions, plainFadeProgress } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
+import { sanitizeClipGain } from './model/mix.js';
+import { planComp } from './model/comp.js';
 import {
   planDuplicateSection, duplicateSectionAutomation, shiftLoopRegion, sortMarkers, MARKER_COLORS, MAX_MARKER_NAME,
+  MAX_SECTION_PROMPT,
 } from './model/markers.js';
 import { newId } from './model/ids.js';
 import { clampTrackHeight } from './model/trackheader.js';
@@ -64,10 +67,15 @@ function emit(event, arg) {
   }
 }
 
+/** Every clip of a track: the main lane and its take lanes (takes are never played). */
+export function allClipsOf(track) {
+  return (track.takes || []).length ? [...track.clips, ...track.takes.flatMap(k => k.clips)] : track.clips;
+}
+
 let pinnedKey = '';
 function pinTimelineFiles() {
   const files = new Set();
-  for (const t of doc.tracks) for (const c of t.clips) files.add(c.filename);
+  for (const t of doc.tracks) for (const c of allClipsOf(t)) files.add(c.filename);
   const key = [...files].sort().join('\n');
   if (key === pinnedKey) return;
   pinnedKey = key;
@@ -224,7 +232,7 @@ export function filesAvailable(filenames) {
   for (const f of present) missingFiles.delete(f);
   let retried = 0;
   for (const t of doc.tracks) {
-    for (const c of t.clips) {
+    for (const c of allClipsOf(t)) {
       if (c.missing && present.has(c.filename)) {
         attachAudio(c);
         retried += 1;
@@ -239,9 +247,10 @@ export function filesAvailable(filenames) {
 function applySnapshot(snap) {
   const model = deserializeProject(snap);
   const prevVisible = new Map(doc.tracks.map(t => [t.id, t.automationVisible]));
+  const prevTakes = new Map(doc.tracks.map(t => [t.id, t.takesVisible]));
   // The clips being replaced already hold their audio: reuse it, never decode again.
   const reuse = new Map();
-  for (const t of doc.tracks) for (const c of t.clips) if (c.buffer) reuse.set(c.filename, c.buffer);
+  for (const t of doc.tracks) for (const c of allClipsOf(t)) if (c.buffer) reuse.set(c.filename, c.buffer);
   doc.bpm = model.bpm;
   doc.timeSignature = model.timeSignature;
   doc.masterVolume = model.masterVolume;
@@ -249,7 +258,8 @@ function applySnapshot(snap) {
   doc.markers = model.markers || [];
   doc.tracks = model.tracks.map(t => {
     t.automationVisible = prevVisible.get(t.id) ?? false;
-    for (const c of t.clips) {
+    t.takesVisible = (prevTakes.get(t.id) ?? false) && (t.takes || []).length > 0;
+    for (const c of allClipsOf(t)) {
       c.trackId = t.id;
       attachAudio(c, reuse);
     }
@@ -280,8 +290,12 @@ export async function loadDocument(model) {
       clips: (t.clips || []).map(c => ({
         ...c, meta: { ...(c.meta || {}) }, extra: { ...(c.extra || {}) }, trackId: t.id,
       })),
+      takes: (t.takes || []).map(k => ({
+        ...k,
+        clips: (k.clips || []).map(c => ({ ...c, meta: { ...(c.meta || {}) }, extra: { ...(c.extra || {}) }, trackId: t.id })),
+      })),
     }));
-    const files = [...new Set(tracks.flatMap(t => t.clips.map(c => c.filename)))];
+    const files = [...new Set(tracks.flatMap(t => allClipsOf(t).map(c => c.filename)))];
     const results = await Promise.allSettled(files.map(f => loadAudioBuffer(f)));
     if (myLoad !== generation) return { missing: [], stale: true };
     const buffers = new Map();
@@ -299,7 +313,7 @@ export async function loadDocument(model) {
     doc.markers = (model.markers || []).map(m => ({ ...m }));
 
     for (const t of tracks) {
-      for (const c of t.clips) {
+      for (const c of allClipsOf(t)) {
         const buffer = buffers.get(c.filename);
         if (buffer) {
           const available = Math.max(0, buffer.duration - (c.offset || 0));
@@ -354,6 +368,8 @@ function makeTrack(name) {
     automationVisible: false,
     extra: {},
     clips: [],
+    takes: [],
+    takesVisible: false,
   };
 }
 
@@ -465,6 +481,45 @@ export async function placeGeneratedClip({
   return { track, clip };
 }
 
+/**
+ * Place a bounced file (POST /api/bounce) on a new track right below `afterTrackId` (else
+ * at the end), at `startTime`, the whole file, no fades (it sounds exactly like what it
+ * replaces). `muteTrackId` / `muteClipIds` are muted in the same step. One undo entry.
+ * Throws a StaleDocumentError when another project was opened since `expectGeneration`.
+ */
+export async function placeBounced({
+  filename, startTime, trackName, afterTrackId = null, muteTrackId = null, muteClipIds = [],
+  meta = {}, label = 'Bounce', expectGeneration = null, synth = null,
+}) {
+  const checkStale = () => {
+    if (activeLoad) throw new StaleDocumentError('A project is loading');
+    if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while bouncing');
+  };
+  checkStale();
+  const buffer = await loadAudioBuffer(filename);
+  missingFiles.delete(filename);
+  checkStale();
+  finishGesture();
+  const track = makeTrack(trackName);
+  const after = afterTrackId ? doc.tracks.findIndex(t => t.id === afterTrackId) : -1;
+  if (after >= 0) doc.tracks.splice(after + 1, 0, track);
+  else doc.tracks.push(track);
+  const clip = {
+    id: newId(), trackId: track.id, filename, startTime: Math.max(0, startTime), offset: 0,
+    duration: buffer.duration, loopCount: 1, meta: { ...meta }, extra: {}, buffer, missing: false,
+    ...(synth ? { synth } : {}),
+  };
+  track.clips.push(clip);
+  const mutedTrack = muteTrackId ? findTrack(muteTrackId) : null;
+  if (mutedTrack && mutedTrack !== track) mutedTrack.mute = true;
+  for (const id of muteClipIds) {
+    const c = findClip(id);
+    if (c && c !== clip) c.mute = true;
+  }
+  commit(label);
+  return { track, clip };
+}
+
 export function removeClip(clipId) {
   for (const track of doc.tracks) {
     const idx = track.clips.findIndex(c => c.id === clipId);
@@ -544,6 +599,40 @@ export function setClipsMute(clipIds, mute) {
   if (!clips.length) return;
   for (const c of clips) c.mute = !!mute;
   commit(`${mute ? 'Mute' : 'Unmute'} ${plural(clips.length, 'clip')}`);
+}
+
+/**
+ * Set clip gains (dB, contract 2) from a Map or object of clip id -> dB. One undo entry.
+ * Values are sanitised (finite, -48..+24); unknown ids are skipped. Returns how many changed.
+ */
+export function setClipGains(gains, label = 'Clip gain') {
+  const entries = gains instanceof Map ? [...gains] : Object.entries(gains);
+  let changed = 0;
+  for (const [id, db] of entries) {
+    const clip = findClip(id);
+    if (!clip) continue;
+    const v = sanitizeClipGain(db);
+    if ((clip.gain || 0) === v) continue;
+    clip.gain = v;
+    changed += 1;
+  }
+  if (changed) commit(label);
+  return changed;
+}
+
+/**
+ * A MIDI clip's new notes or instrument, with the render that plays them (POST /api/midi/render).
+ * Loads the render first; one undo entry. Throws a StaleDocumentError when the clip is gone.
+ */
+export async function setClipSynth(clipId, synth, filename, label = 'Edit notes') {
+  const buffer = await loadAudioBuffer(filename);
+  const clip = findClip(clipId);
+  if (!clip) throw new StaleDocumentError('The clip was deleted');
+  finishGesture();
+  Object.assign(clip, { synth, filename, buffer, missing: false });
+  missingFiles.delete(filename);
+  commit(label);
+  return clip;
 }
 
 /** Set the loop count of several clips. One undo entry. */
@@ -641,6 +730,67 @@ export function loopClipUntil(clipId, end) {
   const clip = findClip(clipId);
   if (!clip) return;
   setClipLoopCount(clipId, loopCountForLength(end - clip.startTime, clip.duration), 'Loop to fill');
+}
+
+// ── Keyboard edits (engine/keyboard.js): one undo step per key burst (coalesceKey) ─────
+
+/** Move clips by `dt` seconds (never before 0, the group keeps its spacing). */
+export function nudgeClips(clipIds, dt, { coalesceKey = null } = {}) {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  if (!clips.length || !dt) return false;
+  const shift = Math.max(dt, -Math.min(...clips.map(c => c.startTime)));
+  if (Math.abs(shift) < 1e-9) return false;
+  for (const c of clips) c.startTime += shift;
+  commit(`Nudge ${plural(clips.length, 'clip')}`, { coalesceKey });
+  return true;
+}
+
+/** Move clips `delta` tracks up (−) or down (+); nothing when any would leave the tracks. */
+export function moveClipsByTracks(clipIds, delta) {
+  const moves = clipIds.map(id => {
+    const from = doc.tracks.indexOf(trackOfClip(id));
+    return { id, from, to: from + delta };
+  }).filter(m => m.from >= 0);
+  if (!moves.length || moves.some(m => m.to < 0 || m.to >= doc.tracks.length)) return false;
+  for (const m of moves) {
+    const src = doc.tracks[m.from];
+    const i = src.clips.findIndex(c => c.id === m.id);
+    const [clip] = src.clips.splice(i, 1);
+    clip.trackId = doc.tracks[m.to].id;
+    doc.tracks[m.to].clips.push(clip);
+  }
+  commit(`Move ${plural(moves.length, 'clip')} to another track`);
+  return true;
+}
+
+/**
+ * Trim a clip's start (`which` 'start': left trim, as the left-edge drag) or end ('end':
+ * shorten, or loop on past the file, as the right-edge drag) by `dt` seconds.
+ */
+export function trimClipBy(clipId, which, dt, { coalesceKey = null } = {}) {
+  const clip = findClip(clipId);
+  if (!clip || !dt) return false;
+  if (which === 'start') {
+    Object.assign(clip, trimStartFields(clip, clip.startTime + dt));
+  } else {
+    clip.loopCount = loopCountForLength(clipEnd(clip) + dt - clip.startTime, clip.duration);
+  }
+  commit(which === 'start' ? 'Trim clip start' : 'Trim clip end', { coalesceKey });
+  return true;
+}
+
+/** Lengthen (+) or shorten (−) the fade in or out of clips by `dt` seconds (a plain fade again). */
+export function adjustFades(clipIds, which, dt, { coalesceKey = null } = {}) {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  if (!clips.length) return false;
+  for (const c of clips) {
+    const len = clipEnd(c) - c.startTime;
+    const key = which === 'in' ? 'fadeIn' : 'fadeOut';
+    c[key] = Math.max(0, Math.min(len, (c[key] || 0) + dt));
+    Object.assign(c, plainFadeProgress(which));
+  }
+  commit(which === 'in' ? 'Clip fade in' : 'Clip fade out', { coalesceKey });
+  return true;
 }
 
 export function removeTrack(trackId) {
@@ -767,6 +917,155 @@ export function toggleAutomationLane(trackId) {
   emit('change', { view: true });
 }
 
+// ── Take lanes (model/comp.js) ───────────────────────────────────────────────
+
+/** Show or hide a track's take lanes (view state, not an undo step). */
+export function setTakesVisible(trackId, on) {
+  const t = findTrack(trackId);
+  if (!t) return;
+  t.takesVisible = !!on && (t.takes || []).length > 0;
+  emit('change', { view: true });
+}
+
+export function findTake(trackId, takeId) {
+  return findTrack(trackId)?.takes?.find(k => k.id === takeId) || null;
+}
+
+/**
+ * Move clips off the main lane into a new take lane of their track (one lane per track
+ * involved). The lanes show. One undo entry. Returns how many clips moved.
+ */
+export function moveClipsToTakeLane(clipIds) {
+  const want = new Set(clipIds);
+  let moved = 0;
+  for (const t of doc.tracks) {
+    const clips = t.clips.filter(c => want.has(c.id));
+    if (!clips.length) continue;
+    t.clips = t.clips.filter(c => !want.has(c.id));
+    t.takes = t.takes || [];
+    t.takes.push({ id: newId(), name: `Take ${t.takes.length + 1}`, clips: clips.map(c => ({ ...c, mute: false })) });
+    t.takesVisible = true;
+    moved += clips.length;
+  }
+  if (moved) commit(moved === 1 ? 'Move clip to a take lane' : `Move ${moved} clips to take lanes`);
+  return moved;
+}
+
+/**
+ * Add take lanes to a track from files: [{name, filename, startTime, duration, offset?, meta?}]
+ * (e.g. variations generated into the loop region). Loads the audio first; the first take
+ * can also be comped in over [start, end) in the same step. One undo entry.
+ * Throws a StaleDocumentError after New/Load (`expectGeneration`) or when the track is gone.
+ */
+export async function addTakeLanes({ trackId, newTrackName = null, takes, compFirst = null, label = 'Add takes', expectGeneration = null }) {
+  const checkStale = () => {
+    if (activeLoad) throw new StaleDocumentError('A project is loading');
+    if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while generating');
+    if (trackId && !findTrack(trackId)) throw new StaleDocumentError('The target track was deleted');
+  };
+  checkStale();
+  const buffers = await Promise.all(takes.map(k => loadAudioBuffer(k.filename)));
+  for (const k of takes) missingFiles.delete(k.filename);
+  checkStale();
+  finishGesture();
+  const track = (trackId && findTrack(trackId)) || createTrack(newTrackName);
+  track.takes = track.takes || [];
+  const added = takes.map((k, i) => {
+    const offset = Math.max(0, k.offset || 0);
+    const available = Math.max(0.05, buffers[i].duration - offset);
+    const clip = {
+      id: newId(), trackId: track.id, filename: k.filename, startTime: Math.max(0, k.startTime), offset,
+      duration: k.duration > 0 ? Math.min(k.duration, available) : available, loopCount: 1,
+      meta: { ...(k.meta || {}) }, extra: {}, buffer: buffers[i], missing: false,
+    };
+    const take = { id: newId(), name: k.name || `Take ${track.takes.length + 1}`, clips: [clip] };
+    track.takes.push(take);
+    return take;
+  });
+  track.takesVisible = true;
+  if (compFirst && added.length) applyComp(track, added[0].clips[0], compFirst.start, compFirst.end);
+  commit(label);
+  return { track, takes: added };
+}
+
+/**
+ * Place a recording (an imported file) at `startTime`, `offset` seconds into the file: on the
+ * track `trackId` (else a new track "Recording"), or as a new take lane of that track when
+ * clips already play there. One undo entry. Returns {track, clip, take}.
+ */
+export async function placeRecording({ trackId = null, filename, startTime, offset = 0, duration, expectGeneration = null }) {
+  if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while recording');
+  const buffer = await loadAudioBuffer(filename);
+  missingFiles.delete(filename);
+  if (expectGeneration !== null && expectGeneration !== generation) throw new StaleDocumentError('The project changed while recording');
+  finishGesture();
+  const track = (trackId && findTrack(trackId)) || createTrack('Recording');
+  const end = startTime + duration;
+  const clip = {
+    id: newId(), trackId: track.id, filename, startTime, offset, duration: Math.min(duration, buffer.duration - offset),
+    loopCount: 1, meta: { recorded: true }, extra: {}, buffer, missing: false,
+  };
+  const busy = track.clips.some(c => c.startTime < end && clipEnd(c) > startTime);
+  let take = null;
+  if (busy) {
+    track.takes = track.takes || [];
+    take = { id: newId(), name: `Take ${track.takes.length + 1}`, clips: [clip] };
+    track.takes.push(take);
+    track.takesVisible = true;
+  } else {
+    track.clips.push(clip);
+  }
+  commit(busy ? 'Record a take' : 'Record');
+  return { track, clip, take };
+}
+
+/** Apply a comp plan to `track` (no commit). Returns the new main-lane clip or null. */
+function applyComp(track, takeClip, start, end) {
+  const plan = planComp(track.clips, takeClip, start, end);
+  if (!plan) return null;
+  const byId = new Map(track.clips.map(c => [c.id, c]));
+  track.clips = track.clips.filter(c => !plan.remove.includes(c.id));
+  for (const { id, fields } of plan.update) Object.assign(byId.get(id), fields);
+  let placed = null;
+  for (const { from, comp, ...fields } of plan.add) {
+    const src = from === takeClip.id ? takeClip : byId.get(from);
+    const clip = {
+      ...fields, id: newId(), trackId: track.id, meta: structuredClone(src?.meta || {}), extra: structuredClone(src?.extra || {}),
+      buffer: src?.buffer || null, missing: !!src?.missing, mute: false,
+    };
+    track.clips.push(clip);
+    if (comp) placed = clip;
+  }
+  return placed;
+}
+
+/**
+ * Comp: use the take clip over [start, end) (default: the whole take clip) on its track's
+ * main lane, crossfaded in. One undo entry. Returns the placed clip or null.
+ */
+export function compTake(trackId, takeId, clipId, start = null, end = null) {
+  const track = findTrack(trackId);
+  const take = track && findTake(trackId, takeId);
+  const clip = take?.clips.find(c => c.id === clipId);
+  if (!clip) return null;
+  finishGesture();
+  const placed = applyComp(track, clip, start ?? clip.startTime, end ?? clipEnd(clip));
+  if (placed) commit(`Comp ${take.name}`);
+  return placed;
+}
+
+/** Delete a take lane. One undo entry. */
+export function deleteTake(trackId, takeId) {
+  const track = findTrack(trackId);
+  if (!track?.takes) return false;
+  const i = track.takes.findIndex(k => k.id === takeId);
+  if (i < 0) return false;
+  const [take] = track.takes.splice(i, 1);
+  if (!track.takes.length) track.takesVisible = false;
+  commit(`Delete ${take.name}`);
+  return true;
+}
+
 // ── Section markers ──────────────────────────────────────────────────────────
 export function findMarker(id) { return doc.markers.find(m => m.id === id) || null; }
 
@@ -802,6 +1101,16 @@ export function setMarkerColor(id, color) {
   if (!m || !/^#[0-9a-f]{6}$/i.test(color)) return;
   m.color = color;
   commit('Marker color');
+}
+
+/** Set or clear a section's prompt (Generate Section Takes). One undo entry. */
+export function setMarkerPrompt(id, prompt) {
+  const m = findMarker(id);
+  if (!m) return;
+  const text = String(prompt || '').trim().slice(0, MAX_SECTION_PROMPT);
+  if ((m.prompt || '') === text) return;
+  if (text) m.prompt = text; else delete m.prompt;
+  commit(text ? 'Section prompt' : 'Clear section prompt');
 }
 
 export function deleteMarker(id) {

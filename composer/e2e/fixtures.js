@@ -95,6 +95,7 @@ export async function mockApi(page, { clips = ['Loops/beat.wav', 'pad.wav'], pro
       if (api.projects[name]) return route.fulfill({ json: api.projects[name] });
       return route.fulfill({ status: 404, json: { detail: 'Project not found' } });
     }
+    if (path === '/api/effects/reverb-ir') return route.fulfill({ body: wav, contentType: 'audio/wav' });
     if (path === '/api/health') return route.fulfill({ json: sameShape('health', { status: 'ok', version: PKG_VERSION, build: 'e2e' }) });
     if (path === '/api/events') {
       // SSE channel (Session 1): an empty stream; EventSource will just reconnect.

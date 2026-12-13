@@ -6,7 +6,7 @@
 import {
   addAutomationPoint, deleteAutomationPoint, doc, removeTrack, renameTrack, setClipFades,
   setGestureFinisher, setLoopRegion, setTrackHeight, setTrackMute, setTrackPan, setTrackSolo,
-  setTrackVolume, toggleAutomationLane, touch, trackOfClip,
+  setTrackVolume, toggleAutomationLane, touch, trackOfClip, compTake,
 } from '../store.js';
 import { dialogPrompt, showDialog } from '../toast.js';
 import { HEADER_TITLES, MARKER_LANE_H, RULER_HEIGHT, TRACK_HEADER_WIDTH, VSCROLL_WIDTH } from './constants.js';
@@ -14,7 +14,7 @@ import { DRAGS } from './drags.js';
 import {
   automationPointAtPos, automationValueAtY, baseHeight, clampScrollY, clipAtPos, clipEdgeAt,
   clipPlacement, fadeHandleAt, getCanvasPos, headerControlAt, headerVolumeAt, loopEdgeAt, markerAt,
-  maxScrollY, snap, timeToX, trackAtY, tracks, vScrollThumb, viewHeight, xToTime,
+  maxScrollY, snap, takeAtPos, timeToX, trackAtY, tracks, vScrollThumb, viewHeight, xToTime,
 } from './geometry.js';
 import { onDrop } from './placement.js';
 import { requestDraw } from './render.js';
@@ -197,6 +197,17 @@ export function onMouseDown(e) {
     const { inAutomationLane } = trackAtY(pos.y);
     if (!inAutomationLane) S.selectedAutomationPoint = null;
   }
+
+  // Take lanes: a click picks the take clip (for the take menu / comping); Cursor mode also seeks.
+  const takeHit = takeAtPos(pos.x, pos.y);
+  if (takeHit) {
+    S.takeSelection = takeHit.clip ? { trackId: takeHit.track.id, takeId: takeHit.take.id, clipId: takeHit.clip.id } : null;
+    S.selectedTrack = takeHit.track;
+    if (left && S.mode === 'cursor') seek(xToTime(pos.x));
+    requestDraw();
+    return;
+  }
+  if (S.takeSelection) S.takeSelection = null;
 
   const clip = clipAtPos(pos.x, pos.y);
   const { track } = trackAtY(pos.y);
@@ -384,6 +395,16 @@ export function onMouseUp(e) {
 
 export function onDblClick(e) {
   const pos = getCanvasPos(e);
+  // Double-click a take clip: comp it in (over the loop region where they overlap, else all of it).
+  if (pos.x >= TRACK_HEADER_WIDTH && pos.y >= RULER_HEIGHT) {
+    const hit = takeAtPos(pos.x, pos.y);
+    if (hit?.clip) {
+      const r = doc.loopRegion;
+      const over = r && r.end > hit.clip.startTime && r.start < hit.clip.startTime + hit.clip.duration * hit.clip.loopCount;
+      compTake(hit.track.id, hit.take.id, hit.clip.id, over ? r.start : null, over ? r.end : null);
+      return;
+    }
+  }
   // Double-click a fade handle (Move mode): remove that fade.
   if (S.mode === 'move' && pos.x >= TRACK_HEADER_WIDTH && pos.y >= RULER_HEIGHT) {
     const fade = fadeHandleAt(pos.x, pos.y);

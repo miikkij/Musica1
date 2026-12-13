@@ -25,7 +25,7 @@ from composer.server.services.paths import rel_posix
 
 log = logging.getLogger(__name__)
 
-DERIVED_DIRS = ("Stretched", "Stems")
+DERIVED_DIRS = ("Stretched", "Stems", "MIDI")
 CACHE_MAX_BYTES = 512 * 1024 * 1024
 CACHE_MAX_AGE_DAYS = 180
 _HASHED = re.compile(r"^[0-9a-f]{40}\.[A-Za-z0-9]+$")
@@ -82,7 +82,11 @@ def files_in_projects(projects_dir: Path) -> set[str]:
         except (OSError, ValueError):
             continue
         for track in (project.get("tracks") if isinstance(project, dict) else None) or []:
-            for clip in (track.get("clips") if isinstance(track, dict) else None) or []:
+            if not isinstance(track, dict):
+                continue
+            # The main lane and the take lanes (track.takes) both keep their files.
+            lanes = [track.get("clips") or []] + [t.get("clips") or [] for t in (track.get("takes") or []) if isinstance(t, dict)]
+            for clip in (c for lane in lanes if isinstance(lane, list) for c in lane):
                 if not isinstance(clip, dict):
                     continue
                 for name in (clip.get("filename"), clip.get("file")):

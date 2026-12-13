@@ -674,3 +674,27 @@ button.dialog-list-item:focus-visible {
   font-size: 11px;
   user-select: text;
 }
+
+/* Track Effects dialog (features/track-effects.js). */
+.fx-grid { display: grid; gap: 8px; min-width: 360px; }
+.fx-row { display: grid; grid-template-columns: 150px 1fr 70px; align-items: center; gap: 10px; font-size: 12px; }
+.fx-label { color: var(--text-muted); }
+.fx-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.fx-note { color: var(--text-muted); font-size: 11px; margin: 6px 0 0; }
+
+/* Screen-reader only text (the timeline's live region). */
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+/* The focusable timeline (engine/keyboard.js): a ring only for keyboard focus. */
+#playlist-container:focus { outline: none; }
+#playlist-container:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* Piano-roll editor (features/piano-roll.js). */
+.piano-roll-bar { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; font-size: 12px; }
+.piano-roll-canvas { cursor: crosshair; }
+.piano-roll-canvas:focus-visible { outline: 2px solid var(--focus); }
+
+/* Recording (features/recording.js). */
+#btn-rec.recording { background: #a4161a; border-color: #ff4d4d; color: #fff; }

@@ -8,6 +8,8 @@
  *   run(), enabled?: () => true | false | 'reason', keywords?: 'extra search words',
  *   dispatch?: false   (the key is handled elsewhere, e.g. Ctrl+B by the sidebar; hint only)
  *   preventDefault?: false, palette?: false (hidden from the palette)
+ *   scope?: 'timeline' (the key works only while the timeline has focus; elsewhere it keeps
+ *           its normal meaning, e.g. arrows in a list)
  * }
  */
 import { eventToKey, normalizeKey, formatKey } from './model/keys.js';

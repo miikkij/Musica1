@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   panelModes, generatorOptions, fieldsFor, usesOptionsDialog, coerce, projectValue, buildRequest, jobLabel,
-  attributionsFor, serviceControl, pickGenerator, defaultMode, promptPlaceholder, DEFAULT_PROMPT_PLACEHOLDER,
+  attributionsFor, serviceControl, pickGenerator, defaultMode, promptPlaceholder, DEFAULT_PROMPT_PLACEHOLDER, regionRequest,
 } from '../src/model/genform.js';
 import {
   addEntry, updateEntry, applyResult, variationGroups, metaForFile, parseHistory, pendingEntries, nextTake,
@@ -299,5 +299,24 @@ describe('mode and prompt defaults per generator', () => {
     expect(promptPlaceholder(gen)).toBe("Enter prompt... (e.g. 'synth pop, bright vocal')");
     expect(promptPlaceholder({ params_schema: { properties: { prompt: { 'x-widget': 'prompt' } } } })).toBe(DEFAULT_PROMPT_PLACEHOLDER);
     expect(promptPlaceholder(null)).toBe(DEFAULT_PROMPT_PLACEHOLDER);
+  });
+});
+
+describe('regionRequest (generate into the loop region)', () => {
+  const rc = { id: 'rc', name: 'RC', capabilities: ['loop', 'variations'], params_schema: { properties: {
+    bars: { type: 'integer', enum: [4, 8] }, count: { type: 'integer', minimum: 2, maximum: 8 } } } };
+  const ace = { id: 'ace', name: 'ACE Music', capabilities: ['song', 'variations'], params_schema: { properties: {
+    duration: { type: 'number', minimum: 10, maximum: 600 }, count: { type: 'integer', minimum: 2, maximum: 4 } } } };
+
+  it('picks bars that cover the region, a duration, and clamps the takes', () => {
+    expect(regionRequest(rc, 6, 2, 4)).toEqual({ mode: 'variations', values: { count: 4, bars: 4 } });   // 3 bars -> 4
+    expect(regionRequest(rc, 12, 2, 9)).toEqual({ mode: 'variations', values: { count: 8, bars: 8 } });  // 6 bars -> 8
+    expect(regionRequest(rc, 40, 2, 3).values.bars).toBe(8);                                           // 20 bars: the most there is
+    expect(regionRequest(ace, 4.2, 2, 6)).toEqual({ mode: 'variations', values: { count: 4, duration: 10 } });
+    expect(regionRequest(ace, 30.5, 2, 2).values.duration).toBe(31);
+  });
+
+  it('needs a generator with variations', () => {
+    expect(regionRequest({ name: 'ACE-Step', capabilities: ['song'] }, 8, 2, 4).error).toMatch(/can't make variations/);
   });
 });

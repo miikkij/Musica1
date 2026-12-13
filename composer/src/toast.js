@@ -107,6 +107,7 @@ export function toast(message, type = 'info', durationMs = 4000, { action = null
     el.classList.add('toast-fade');
     setTimeout(() => el.remove(), 300);
   }, toastDuration(type, durationMs));
+  return el;
 }
 
 /**

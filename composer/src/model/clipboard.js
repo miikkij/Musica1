@@ -8,7 +8,7 @@
 import { FADE_PROGRESS_KEYS } from './fades.js';
 
 /** Document fields a pasted clip gets (ids and runtime fields are left out). */
-const COPY_KEYS = ['filename', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', ...FADE_PROGRESS_KEYS, 'mute'];
+const COPY_KEYS = ['filename', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut', ...FADE_PROGRESS_KEYS, 'gain', 'synth', 'mute'];
 
 /**
  * Copy the clips with these ids.

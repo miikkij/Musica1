@@ -443,3 +443,26 @@ def test_wav_sample_format_and_the_default(client, setup_export_clips):
     assert sf.info(io.BytesIO(client.post("/api/export", json=make_project()).content)).subtype == "PCM_16"
     assert sf.info(io.BytesIO(client.post("/api/export?subtype=PCM_24", json=make_project()).content)).subtype == "PCM_24"
     assert client.post("/api/export?subtype=PCM_8", json=make_project()).status_code == 422
+
+
+# ── Clip gain (contract 2) ──────────────────────────────────────────────────
+
+def test_clip_gain_multiplies_the_clip(tmp_generations):
+    from composer.server.services.audio import clip_gain_db
+    write_wav(tmp_generations / "dc.wav", dc(1.0, 0.25, channels=2))
+    project = {"tracks": [track([{"filename": "dc.wav", "startTime": 0, "gain": 6.0}]),
+                          track([{"filename": "dc.wav", "startTime": 0, "gain": -60}], id="t2")]}
+    mix = mix_down(project, tmp_generations, limit=False).audio
+    # +6 dB doubles (10^(6/20) = 1.995); -60 is clamped to -48 dB (0.00398)
+    assert mix[SR // 2, 0] == pytest.approx(0.25 * 10 ** (6 / 20) + 0.25 * 10 ** (-48 / 20), abs=1e-5)
+    assert clip_gain_db({"gain": "6"}) == 0.0 and clip_gain_db({"gain": float("nan")}) == 0.0
+    assert clip_gain_db({"gain": True}) == 0.0 and clip_gain_db({"gain": 30}) == 24.0
+
+
+def test_a_seam_between_different_gains_is_not_seamless():
+    from composer.server.services.audio import is_seamless
+    left = {"filename": "a.wav", "startTime": 0, "offset": 0, "duration": 1, "loopCount": 1}
+    right = {"filename": "a.wav", "startTime": 1, "offset": 1, "duration": 1, "loopCount": 1}
+    assert is_seamless(left, right)
+    assert not is_seamless(left, {**right, "gain": 3})
+    assert is_seamless({**left, "gain": 3}, {**right, "gain": 3.0})

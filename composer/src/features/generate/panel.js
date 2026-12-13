@@ -14,6 +14,7 @@ import { doc } from '../../store.js';
 import { getSelectedClip } from '../../engine.js';
 import {
   panelModes, generatorOptions, pickGenerator, fieldsFor, usesOptionsDialog, defaultValue, buildRequest, jobLabel, MODE_LABELS,
+  regionRequest,
   fieldsKey, tempoMismatch, attributionsFor, serviceControl, defaultMode, promptPlaceholder,
 } from '../../model/genform.js';
 import { pendingEntries } from '../../model/genhistory.js';
@@ -383,14 +384,19 @@ async function follow(job, label, matchTempo = null) {
   }
 }
 
-async function generate() {
+/**
+ * The request the panel would send now (generator, prompt, form values, project facts),
+ * optionally in another mode and with some values replaced. Asks about an unsupported
+ * tempo like Generate does. Null when cancelled or invalid (the status line says why).
+ */
+async function prepareRequest({ mode = prefs.mode, values: override = {} } = {}) {
   const gen = current();
-  if (!gen || starting) return;
-  const prompt = els.prompt.value.trim();
-  const values = { ...valuesFor(gen.id), prompt };
+  if (!gen) return null;
+  const prompt = String(override.prompt ?? els.prompt.value).trim();
+  const values = { ...valuesFor(gen.id), ...override, prompt };
   let project = projectInfo();
   let matchTempo = null;
-  const mismatch = tempoMismatch(gen, prefs.mode, project);
+  const mismatch = tempoMismatch(gen, mode, project);
   if (mismatch) {
     const { requested, nearest, allowed } = mismatch;
     const notSupported = `${requested} BPM isn't supported by ${gen.name}; allowed: ${allowed.join(', ')}`;
@@ -398,17 +404,42 @@ async function generate() {
     const choice = await dialogSelect(`${notSupported}.`, [go, 'Cancel']);
     if (choice !== go) {
       setStatus(notSupported, 'error');
-      return;
+      return null;
     }
     project = { ...project, bpm: nearest };
     matchTempo = { from: nearest, to: requested };
   }
-  const { body, errors } = buildRequest(gen, prefs.mode, values, project, getOptions());
+  const { body, errors } = buildRequest(gen, mode, values, project, getOptions());
   if (errors.length) {
     setStatus(errors.join('. '), 'error');
-    return;
+    return null;
   }
-  await submit(body, { label: jobLabel(gen, prefs.mode, prompt), prompt, matchTempo });
+  return { gen, body, prompt, matchTempo, label: jobLabel(gen, mode, prompt) };
+}
+
+async function generate() {
+  if (!current() || starting) return;
+  const req = await prepareRequest();
+  if (req) await submit(req.body, { label: req.label, prompt: req.prompt, matchTempo: req.matchTempo });
+}
+
+/**
+ * Generate N takes with the panel's generator and prompt, sized for `seconds` (model/genform.js
+ * regionRequest), and resolve with the job result (null when it failed or was cancelled).
+ * Throws with a message when the generator can't do it.
+ */
+export async function generateTakes({ seconds, barSeconds, count, prompt = null }) {
+  const gen = current();
+  if (!gen) throw new Error('Pick a generator in the Generate panel first');
+  if (!gen.available) throw new Error(`${gen.name} is not available${gen.reason ? `: ${gen.reason}` : ''}`);
+  const text = (prompt ?? els.prompt.value).trim();
+  if (!text) throw new Error('Write a prompt in the Generate panel first');
+  const plan = regionRequest(gen, seconds, barSeconds, count);
+  if (plan.error) throw new Error(plan.error);
+  const req = await prepareRequest({ ...plan, values: { ...plan.values, prompt: text } });
+  if (!req) return null;
+  const result = await submit(req.body, { label: `${req.label} (loop region)`, prompt: req.prompt, matchTempo: req.matchTempo });
+  return result ? { result, generator: gen, prompt: req.prompt } : null;
 }
 
 /**
@@ -436,7 +467,7 @@ async function submit(body, { label, prompt, matchTempo = null }) {
   recordJob({
     id: job.id, generator: body.generator, mode: body.mode, label, prompt, state: job.state, matchTempo, request: body,
   });
-  await follow(job, label, matchTempo);
+  return follow(job, label, matchTempo);
 }
 
 /** "Again (same seed)" / "New seed" on a result: the same request with another seed. */

@@ -12,6 +12,7 @@ import { Mixer } from './mixer.js';
 import { doc, subscribe } from '../store.js';
 import { contentEnd, passesInWindow } from '../model/loop.js';
 import { automationEvents } from '../model/automation.js';
+import { clipGainLinear } from '../model/mix.js';
 import { envelopeEvents, makeEdgeMemo, passEnvelopeOptions } from '../model/fades.js';
 import { scheduleEnvelope } from './envelope.js';
 import { PlaybackClock, activeLoop, resolveStart, clickTimes, countInClicks,
@@ -57,6 +58,27 @@ export function setMetronome(on) {
   if (playing) reschedule();
 }
 export function setCountIn(on) { countInOn = !!on; }
+
+// A/B against reference tracks: view state (never in the document or an export).
+let ab = { reference: false, referenceGain: 1 };
+export function getReferenceMode() { return { ...ab }; }
+
+// While recording, playback runs on past the end of the content (an empty project too).
+let holdOpen = false;
+export function setHoldOpen(on) { holdOpen = !!on; }
+
+/** The context time at which the timeline position `start` of this playback is heard (null when stopped). */
+export function playbackOrigin() {
+  return playing && clock ? { ctx: clock.startCtx, timeline: playStartTime } : null;
+}
+/** Hear the reference tracks (at `referenceGain`, the level match) instead of the mix. */
+export function setReferenceMode(on, referenceGain = 1) {
+  ab = { reference: !!on, referenceGain: Number.isFinite(referenceGain) ? referenceGain : 1 };
+  if (mixer) {
+    mixer.ab = { ...ab };
+    mixer.sync(doc, { immediate: true });
+  }
+}
 
 function notify() { if (onTick) onTick(); }
 
@@ -149,7 +171,16 @@ function scheduleWindow(w) {
         const clipGain = audioCtx.createGain();
         scheduleEnvelope(clipGain.gain, envelopeEvents(clip, pass.time, pass.time + pass.length, passEnvelopeOptions(seams, clip, pass, xfades)), ctxOf, now);
         src.connect(clipGain);
-        clipGain.connect(input);
+        // Clip gain (contract 2): a static factor after the envelope, as export multiplies it.
+        const level = clipGainLinear(clip);
+        if (level !== 1) {
+          const levelNode = audioCtx.createGain();
+          levelNode.gain.value = level;
+          clipGain.connect(levelNode);
+          levelNode.connect(input);
+        } else {
+          clipGain.connect(input);
+        }
         src.start(ctxOf(pass.time) + late, pass.bufferOffset + late, pass.length - late);
         trackNode(src);
       }
@@ -198,6 +229,7 @@ export function play(fromTime) {
   const start = resolveStart(fromTime ?? playheadTime, { loop, contentEnd: contentEnd(doc.tracks) });
 
   mixer = new Mixer(audioCtx);
+  mixer.ab = { ...ab };
   clickBus = audioCtx.createGain();
   clickBus.gain.value = 0.8;
   clickBus.connect(audioCtx.destination);
@@ -226,7 +258,7 @@ function tick() {
 
   // Auto-stop at the end of the content when not looping (metronome-only play keeps going).
   const end = contentEnd(doc.tracks);
-  if (!clock.loop && (end > 0 || !metronomeOn) && playheadTime >= end && audioCtx.currentTime >= clock.startCtx) {
+  if (!clock.loop && !holdOpen && (end > 0 || !metronomeOn) && playheadTime >= end && audioCtx.currentTime >= clock.startCtx) {
     stop();
     playheadTime = playStartTime;
     notify();

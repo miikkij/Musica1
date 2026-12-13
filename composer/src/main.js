@@ -25,6 +25,15 @@ import {
   initRegionAI, refreshRegionMenu, refreshRegionClipMenu, isRegionAction, runRegionAction, regionActionCommands,
 } from './features/region-ai.js';
 import { initAudioTools, refreshClipBadges, audioToolCommands } from './features/audio-tools.js';
+import { initClipGain, clipGainCommands } from './features/clip-gain.js';
+import { initBounce, bounceCommands, bounceTrack } from './features/bounce.js';
+import { initReference, referenceCommands, toggleReference, referenceMenuLabel } from './features/reference.js';
+import { initTakeLanes, takeLaneCommands, toggleTakeLanes, takeLanesMenuState, refreshTakeMenu } from './features/take-lanes.js';
+import { initGenerateRegion, generateRegionCommands } from './features/generate-region.js';
+import { openTrackEffects } from './features/track-effects.js';
+import { initSections, sectionCommands, setSectionMenuMarker } from './features/sections.js';
+import { initMidiTracks, midiTrackCommands, refreshMidiClipMenu } from './features/midi-tracks.js';
+import { initRecording, recordingCommands } from './features/recording.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -85,6 +94,7 @@ import {
   zoomToFit,
   setFollowPlayhead,
   getFollowPlayhead,
+  timelineFocused, walk, nudge, moveTrack as moveClipsTrack, trim, fade, seekToClip,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory, currentSnapshotJson,
@@ -198,12 +208,9 @@ lengthInput.addEventListener('change', () => {
     return;
   }
   const parts = val.split(':');
-  let seconds = 0;
-  if (parts.length === 2) {
-    seconds = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-  } else {
-    seconds = parseInt(parts[0], 10);
-  }
+  const seconds = parts.length === 2
+    ? parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10)
+    : parseInt(parts[0], 10);
   if (!isNaN(seconds) && seconds > 0) {
     projectState.targetLength = seconds;
     markExtraDirty();
@@ -277,6 +284,14 @@ checkServerVersion();
 initJobs();
 initServerPeaks();
 initAudioTools({ getProjectKey: () => projectKey(projectState.keyNote, projectState.keyScale) });
+initClipGain();
+initBounce();
+initReference();
+initTakeLanes();
+initGenerateRegion();
+initSections();
+initMidiTracks();
+initRecording();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -416,6 +431,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
   if (hit.area === 'ruler') {
     if (hit.marker) {
       menuMarkerId = hit.marker.id;
+      setSectionMenuMarker(hit.marker.id);
       const title = document.getElementById('ctx-marker-title');
       title.textContent = hit.marker.name; // text, never HTML
       showContextMenu(e.clientX, e.clientY, 'marker');
@@ -424,8 +440,18 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     }
   } else if (hit.area === null) {
     // Outside the timeline (e.g. the ruler corner): no menu.
+  } else if (hit.area === 'take') {
+    // A take lane: the take menu acts on the take clip the right mousedown picked.
+    if (hit.clip) {
+      refreshTakeMenu();
+      showContextMenu(e.clientX, e.clientY, 'take');
+    }
   } else if (hit.area === 'header') {
     menuTrackId = hit.track.id;
+    setItemText('track-reference', referenceMenuLabel(hit.track));
+    const lanes = takeLanesMenuState(hit.track);
+    setItemText('track-takes', lanes.text);
+    setItemState('track-takes', { disabled: lanes.disabled, title: lanes.title });
     showContextMenu(e.clientX, e.clientY, 'track');
   } else if (getSelectedClip()) {
     // The right mousedown already made the clicked clip part of the selection (engine.js).
@@ -433,6 +459,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     menuClipId = (hit.clip || getSelectedClip()).id;
     menuClipIds = clips.map(c => c.id);
     refreshRegionClipMenu(findClip(menuClipId));
+    refreshMidiClipMenu(findClip(menuClipId));
     const n = clips.length;
     const many = (one, verb) => (n > 1 ? `${verb} ${n} Clips` : one);
     setItemText('clip-mute', clips.every(c => c.mute) ? many('Unmute Clip', 'Unmute') : many('Mute Clip', 'Mute'));
@@ -509,6 +536,18 @@ initContextMenu(async (action) => {
       break;
     case 'track-delete':
       if (menuTrack) confirmDeleteTrack(menuTrack);
+      break;
+    case 'track-bounce':
+      if (menuTrack) bounceTrack(menuTrack.id);
+      break;
+    case 'track-reference':
+      if (menuTrack) toggleReference(menuTrack.id);
+      break;
+    case 'track-takes':
+      if (menuTrack) toggleTakeLanes(menuTrack.id);
+      break;
+    case 'track-effects':
+      if (menuTrack) openTrackEffects(menuTrack.id);
       break;
 
     case 'delete':
@@ -697,8 +736,17 @@ registerActions([
 
   // Tempo & key, stems and the AI menu actions (palette entries for the clip-menu items)
   ...audioToolCommands(),
+  ...clipGainCommands(),
+  ...bounceCommands(),
+  ...referenceCommands(),
+  ...takeLaneCommands(),
+  ...generateRegionCommands(),
+  ...sectionCommands(),
+  ...midiTrackCommands(),
+  ...recordingCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
+  ...timelineKeyCommands(),
 ]);
 
 // Menu items that mirror an action show its shortcut (Split Here ~ S, Delete ~ Del, ...).
@@ -722,9 +770,35 @@ document.addEventListener('keydown', (e) => {
   if (isTrackColorPopoverOpen() || isContextMenuOpen()) return; // they handle their own keys
   const action = actionForEvent(e);
   if (!action) return;
+  if (action.scope === 'timeline' && !timelineFocused()) return; // e.g. arrows in a list keep their meaning
   if (action.preventDefault) e.preventDefault();
   action.run(); // keys run even when "disabled" in the palette: the action explains itself
 });
+
+/** Keyboard-only timeline (engine/keyboard.js): these keys work while the timeline has focus. */
+function timelineKeyCommands() {
+  const group = 'Timeline (keyboard)';
+  const k = (id, keys, label, run) => ({ id, keys, label, run, group, scope: 'timeline', palette: false });
+  return [
+    k('tl-prev', ['ArrowLeft'], 'Select the previous clip on the track', () => walk('left')),
+    k('tl-next', ['ArrowRight'], 'Select the next clip on the track', () => walk('right')),
+    k('tl-up', ['ArrowUp'], 'Select a clip on the track above', () => walk('up')),
+    k('tl-down', ['ArrowDown'], 'Select a clip on the track below', () => walk('down')),
+    k('tl-nudge-left', ['Alt+ArrowLeft'], 'Move the selected clips one grid step earlier', () => nudge(-1)),
+    k('tl-nudge-right', ['Alt+ArrowRight'], 'Move the selected clips one grid step later', () => nudge(1)),
+    k('tl-track-up', ['Alt+ArrowUp'], 'Move the selected clips to the track above', () => moveClipsTrack(-1)),
+    k('tl-track-down', ['Alt+ArrowDown'], 'Move the selected clips to the track below', () => moveClipsTrack(1)),
+    k('tl-end-shorter', ['Shift+ArrowLeft'], 'Trim the clip end one grid step earlier', () => trim('end', -1)),
+    k('tl-end-longer', ['Shift+ArrowRight'], 'Extend the clip end one grid step (loops on)', () => trim('end', 1)),
+    k('tl-start-earlier', ['Ctrl+Shift+ArrowLeft'], 'Extend the clip start one grid step earlier', () => trim('start', -1)),
+    k('tl-start-later', ['Ctrl+Shift+ArrowRight'], 'Trim the clip start one grid step later', () => trim('start', 1)),
+    k('tl-fade-in-more', ['I'], 'Lengthen the fade in by 50 ms', () => fade('in', 1)),
+    k('tl-fade-in-less', ['Alt+I'], 'Shorten the fade in by 50 ms', () => fade('in', -1)),
+    k('tl-fade-out-more', ['O'], 'Lengthen the fade out by 50 ms', () => fade('out', 1)),
+    k('tl-fade-out-less', ['Alt+O'], 'Shorten the fade out by 50 ms', () => fade('out', -1)),
+    k('tl-seek-clip', ['Enter'], 'Put the playhead at the selected clip', () => seekToClip()),
+  ];
+}
 
 /** Split the selected clip(s) under the playhead (one undo step). */
 function splitAtPlayhead() {
@@ -754,6 +828,7 @@ if (import.meta.env.DEV) {
       playhead: player.getPlayhead(),
       loop: player.isLoopEnabled(),
       metronome: player.isMetronomeOn(),
+      ab: player.getReferenceMode(),
     }),
   };
 }

@@ -109,3 +109,34 @@ test('import an audio file from the computer: stored under Imported/ and listed'
   expect(listed).toContain('Imported/my take.wav');
   expect(pageErrors).toEqual([]);
 });
+
+test('bounce a track: a real float WAV under Bounced/, listed in the library', async ({ page, request, pageErrors }) => {
+  await page.goto('/');
+  await expect(row(page, PAD)).toBeVisible();
+  await dragClipToTimeline(page, PAD, timeX(0.5), trackY(0));
+  await expect(page.locator('#project-dirty')).toBeVisible();
+  const box = await page.locator('#timeline-canvas').boundingBox();
+  await page.mouse.click(box.x + 60, box.y + trackY(0) - 30, { button: 'right' });
+  await page.click('#context-menu .ctx-item[data-action="track-bounce"]');
+  await expect(page.locator('.toast', { hasText: /Bounce track: Bounced\// })).toBeVisible();
+  const listed = (await (await request.get('/api/clips')).json()).filter((c) => c.folder === 'Bounced');
+  expect(listed).toHaveLength(1);
+  expect(listed[0].duration).toBeCloseTo(2, 2);
+  await expect(row(page, listed[0].filename)).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('record from the (fake) microphone: the built page imports a real WAV and places it', async ({ page, context, request, pageErrors }) => {
+  await context.grantPermissions(['microphone']);
+  await page.goto('/');
+  await expect(row(page, PAD)).toBeVisible();
+  await page.click('#btn-rec');
+  await expect(page.locator('#btn-rec')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1500);
+  await page.click('#btn-rec');
+  await expect(page.locator('.toast', { hasText: /Recorded \d+\.\d s/ })).toBeVisible();
+  const recs = (await (await request.get('/api/clips')).json()).filter((c) => /^Imported\/Recording \d{14}\.wav$/.test(c.filename));
+  expect(recs).toHaveLength(1);
+  expect(recs[0].duration).toBeGreaterThan(1);
+  expect(pageErrors).toEqual([]);
+});

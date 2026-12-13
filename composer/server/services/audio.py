@@ -273,12 +273,31 @@ def envelope_gain(tau: np.ndarray, env: dict) -> np.ndarray:
     return g
 
 
+CLIP_GAIN_MIN, CLIP_GAIN_MAX = -48.0, 24.0
+
+
+def clip_gain_db(clip: dict) -> float:
+    """A clip's gain in dB (contract 2 ``clip.gain``; model/mix.js ``sanitizeClipGain``):
+    finite, clamped to -48..+24, rounded to 0.01; 0 when absent or invalid."""
+    v = clip.get("gain")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v):
+        return 0.0
+    return round(min(CLIP_GAIN_MAX, max(CLIP_GAIN_MIN, float(v))), 2)
+
+
+def clip_gain_linear(clip: dict) -> float:
+    db = clip_gain_db(clip)
+    return 1.0 if db == 0 else float(10 ** (db / 20))
+
+
 def is_seamless(left: dict, right: dict) -> bool:
     """Whether ``right`` seamlessly continues ``left`` on one track (model/fades.js ``isSeamless``):
     both audible, same file, contiguous in time, and contiguous in the source (file or loop)."""
     if left is right or not left.get("filename") or left.get("filename") != right.get("filename"):
         return False
     if left.get("mute") is True or right.get("mute") is True:
+        return False
+    if clip_gain_db(left) != clip_gain_db(right):  # a level step would click
         return False
     dl, dr = _num(left.get("duration"), 0.0), _num(right.get("duration"), 0.0)
     ll, lr = _num(left.get("loopCount"), 1.0), _num(right.get("loopCount"), 1.0)
@@ -419,6 +438,9 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
         if r_hi > r_lo:
             tau = np.arange(r_lo, r_hi, dtype=np.float64) / sr
             out[r_lo - lo:r_hi - lo] *= envelope_gain(tau, env).astype(np.float32)[:, None]
+    g = clip_gain_linear(clip)
+    if g != 1.0:
+        out *= np.float32(g)
     return out
 
 
@@ -478,7 +500,8 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
 
     gain(t) = masterVolume × track.volume × automation(t), with automation
     linearly interpolated, held flat outside its points, and 1 when there
-    are none. Mute/solo follow engine semantics. Pan uses the equal-power
+    are none. Mute/solo follow engine semantics;
+    reference tracks (``reference: true``) are left out. Pan uses the equal-power
     StereoPannerNode law. A track whose clips are all mono pans as mono, as a
     Web Audio graph does. Peak normalisation to -1 dBFS only happens when
     ``normalize``; otherwise anything over 0 dBFS is limited and reported.
@@ -497,7 +520,8 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     RenderTooLongError past MAX_RENDER_SECONDS.
     """
     sr = MIX_SAMPLE_RATE
-    tracks = [t for t in (project.get("tracks") or []) if isinstance(t, dict)]
+    # Reference tracks (track.reference, for A/B listening) are never part of a render.
+    tracks = [t for t in (project.get("tracks") or []) if isinstance(t, dict) and t.get("reference") is not True]
     any_solo = any(t.get("solo") for t in tracks)
     active = [t for t in tracks if not _is_muted(t) and (not any_solo or t.get("solo"))]
     if end is not None and end > MAX_RENDER_SECONDS:
@@ -540,6 +564,15 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
     if start is None and end is None and content_end == 0:
         return MixResult(np.zeros((sr, 2), dtype=np.float32), sr, float("-inf"), False, False)
 
+    # Track effects (services/effects.py): a reverb tail or an EQ's settling reaches into the
+    # window from before it, so a window is rendered with that much pre-roll and cropped.
+    from composer.server.services import effects
+    sends = {id(t): effects.sanitize_send(t.get("reverb")) for t, _ in plan}
+    pre = effects.IR_SECONDS if any(sends.values()) else (
+        effects.EQ_PREROLL if any(effects.sanitize_eq(t.get("eq")) for t, _ in plan) else 0.0)
+    w0_out, w0 = w0, max(0, w0 - int(round(pre * sr)))
+    send_bus = np.zeros((w1 - w0, 2), dtype=np.float32) if any(sends.values()) else None
+
     # Pass 2: render each track's clips inside the window, gain and pan it into the mix.
     mix = np.zeros((w1 - w0, 2), dtype=np.float32)
     for track, placed in plan:
@@ -572,6 +605,9 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
             else:
                 buf[a:b, 2] += part[:, 0]
             del part
+        # The EQ comes first in the track's chain (model/effects.js), before automation and volume.
+        buf = effects.apply_eq(buf, track.get("eq"), sr)
+        send = sends.get(id(track), 0.0)
 
         gain = master * _num(track.get("volume"), 1.0)
         points = _automation_points(track)
@@ -589,7 +625,9 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
                 blk *= np.interp(frames, xp, fp).astype(np.float32)[:, None]
             elif gain != 1.0:
                 blk *= np.float32(gain)
-            dest = mix[t_start - w0 + b0:t_start - w0 + b1]
+            out = mix[t_start - w0 + b0:t_start - w0 + b1]
+            # With a reverb send the track is panned into its own block first: the send taps it.
+            dest = np.zeros_like(out) if send else out
             if stereo_active is None:
                 _pan_into(dest, blk, pan)
             else:
@@ -597,7 +635,16 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
                 mono_col = blk[:, 2]
                 _pan_into(dest, blk[:, :2] + np.where(act, mono_col, 0)[:, None], pan)
                 _pan_into(dest, np.where(act, 0, mono_col)[:, None], pan)
+            if send:
+                out += dest
+                send_bus[t_start - w0 + b0:t_start - w0 + b1] += dest * np.float32(send)
         del buf
+
+    if send_bus is not None:
+        mix += effects.apply_reverb(send_bus, sr)
+        del send_bus
+    if w0 != w0_out:
+        mix = mix[w0_out - w0:]
 
     peak = float(max(mix.max(), -mix.min())) if len(mix) else 0.0
     peak_dbfs = 20 * np.log10(peak) if peak > 0 else float("-inf")

@@ -1,6 +1,11 @@
 # Known limitations and what exists
 
 ## Known limitations
+
+- Track effects are an EQ and a reverb send only: no compressor (Web Audio's DynamicsCompressorNode isn't specified precisely enough for export to match it) and no separate mixer view (Track Effects is a per-track dialog). The browser plays the reverb's impulse response resampled to its own rate (usually 48 kHz), export at 44.1 kHz, so the tails are alike but not sample-identical. Effects are heard only while the transport plays (library previews are dry).
+- Recording latency compensation uses what the browser reports (input + output latency); interfaces that report nothing need the manual offset (palette). Recording always plays one straight pass (loop off).
+- MIDI clips play six built-in instruments (an additive synth on the server); no SoundFonts, velocity editing or MIDI input yet.
+- Take lanes: takes can't be dragged between lanes or in time (comp them, or move a clip to a new lane); comping uses the loop region or the whole take clip.
 - Select mode only sets the loop region (multi-clip selection is Move mode's rubber band, or Shift/Ctrl-click)
 - The clip clipboard lives in the page: it doesn't survive a reload and can't paste into another browser tab
 - A split is transparent (its halves meet at a seamless seam); a left-edge trim still adds the 5 ms de-click ramp at the new edge. Export positions each clip by rounding its own start and length to samples, so a split at a time that isn't on the 44.1 kHz export sample grid can repeat or skip one sample at the seam

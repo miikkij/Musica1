@@ -17,6 +17,9 @@ import { barDuration, DEFAULT_TIME_SIGNATURE } from './timebase.js';
 import { cleanMarkers } from './markers.js';
 import { clampTrackHeight } from './trackheader.js';
 import { fadeProgressFields, FADE_PROGRESS_KEYS } from './fades.js';
+import { sanitizeClipGain } from './mix.js';
+import { sanitizeEq, sanitizeSend } from './effects.js';
+import { sanitizeSynth } from './midiclip.js';
 
 export const PROJECT_VERSION = 2;
 export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
@@ -24,12 +27,12 @@ export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc0
 export const FALLBACK_CLIP_BARS = 4;
 
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
-const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'height', 'automation', 'clips'];
+const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'eq', 'reverb', 'height', 'automation', 'clips', 'takes'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut',
-  ...FADE_PROGRESS_KEYS, 'meta', 'mute'];
+  ...FADE_PROGRESS_KEYS, 'gain', 'synth', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
 const LEGACY_PROJECT_KEYS = ['engine', 'nextTrackId', 'nextClipId', 'pixelsPerSecond'];
-const LEGACY_TRACK_KEYS = ['muted', 'automationVisible'];
+const LEGACY_TRACK_KEYS = ['muted', 'automationVisible', 'takesVisible'];
 const LEGACY_CLIP_KEYS = ['file', 'startBar', 'trackId', 'originalDuration', 'buffer', 'peaks', 'peakLevels', 'missing'];
 
 const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -104,6 +107,9 @@ function migrateClip(c, ctx) {
     fadeOut: Math.max(0, num(c.fadeOut, 0)),
     // Partial fades (model/fades.js): sanitised; absent = a plain fade.
     ...fadeProgressFields({ ...c, fadeIn: num(c.fadeIn, 0), fadeOut: num(c.fadeOut, 0) }),
+    gain: sanitizeClipGain(c.gain),
+    // MIDI clip (model/midiclip.js): the notes and instrument its audio was rendered from.
+    ...(sanitizeSynth(c.synth) ? { synth: sanitizeSynth(c.synth) } : {}),
     meta: isObj(c.meta) ? { ...c.meta } : {},
     mute: c.mute === true,
     extra: pickExtra(c, CLIP_KEYS, LEGACY_CLIP_KEYS),
@@ -130,6 +136,11 @@ function migrateTrack(t, index, ctx) {
     pan: clamp(num(t.pan, 0), -1, 1),
     mute: !!(t.mute ?? t.muted),
     solo: !!t.solo,
+    // A/B reference track: never rendered or exported; omitted when false.
+    ...(t.reference === true ? { reference: true } : {}),
+    // Track effects (model/effects.js): EQ and reverb send; omitted when they do nothing.
+    ...(sanitizeEq(t.eq) ? { eq: sanitizeEq(t.eq) } : {}),
+    ...(sanitizeSend(t.reverb) ? { reverb: sanitizeSend(t.reverb) } : {}),
     // Optional track height in px (header bottom-edge drag); absent = default.
     ...(typeof t.height === 'number' && Number.isFinite(t.height) ? { height: clampTrackHeight(t.height) } : {}),
     automation,
@@ -139,7 +150,19 @@ function migrateTrack(t, index, ctx) {
       .filter(isObj)
       .map(c => migrateClip(c, ctx))
       .filter(Boolean),
+    // Take lanes (model/comp.js): [{id, name, clips}], never played; empty lanes are dropped.
+    takes: migrateTakes(t.takes, ctx),
+    takesVisible: t.takesVisible === true,
   };
+}
+
+function migrateTakes(takes, ctx) {
+  if (!Array.isArray(takes)) return [];
+  return takes.filter(isObj).map((take, i) => ({
+    id: uniqueId(take.id, ctx.seenIds),
+    name: typeof take.name === 'string' && take.name ? take.name.slice(0, 60) : `Take ${i + 1}`,
+    clips: (Array.isArray(take.clips) ? take.clips : []).filter(isObj).map(c => migrateClip(c, ctx)).filter(Boolean),
+  })).filter((take) => take.clips.length);
 }
 
 /**
@@ -195,6 +218,9 @@ function serializeClip(c) {
     ...(c.fadeOut > 0 ? { fadeOut: c.fadeOut } : {}),
     // Partial fades (split inside a fade): only the non-default progress values.
     ...fadeProgressFields(c),
+    // Clip gain in dB (contract 2, multiplies the fade envelope); omitted at unity.
+    ...(sanitizeClipGain(c.gain) !== 0 ? { gain: sanitizeClipGain(c.gain) } : {}),
+    ...(c.synth ? { synth: { instrument: c.synth.instrument, notes: c.synth.notes.map(n => ({ ...n })) } } : {}),
     meta: { ...(c.meta || {}) },
     // Per-clip mute (e.g. the original under a regenerated region); omitted when off.
     ...(c.mute ? { mute: true } : {}),
@@ -217,11 +243,18 @@ export function serializeProject(state, { history = false } = {}) {
       pan: t.pan || 0,
       mute: !!t.mute,
       solo: !!t.solo,
+      ...(t.reference ? { reference: true } : {}),
+      ...(sanitizeEq(t.eq) ? { eq: sanitizeEq(t.eq) } : {}),
+      ...(sanitizeSend(t.reverb) ? { reverb: sanitizeSend(t.reverb) } : {}),
       ...(t.height ? { height: t.height } : {}),
       automation: (t.automation || []).map(p => ({ time: p.time, value: p.value })),
       clips: (t.clips || []).map(serializeClip),
+      ...((t.takes || []).length ? {
+        takes: t.takes.map(k => ({ id: k.id, name: k.name, clips: (k.clips || []).map(serializeClip) })),
+      } : {}),
     };
     if (!history && t.automationVisible) out.automationVisible = true;
+    if (!history && t.takesVisible && (t.takes || []).length) out.takesVisible = true;
     return out;
   });
 
@@ -234,7 +267,7 @@ export function serializeProject(state, { history = false } = {}) {
     // Section markers, sorted by time; omitted when there are none.
     ...(state.markers?.length ? {
       markers: [...state.markers].sort((a, b) => a.time - b.time)
-        .map(m => ({ ...(m.extra || {}), id: m.id, time: m.time, name: m.name, color: m.color })),
+        .map(m => ({ ...(m.extra || {}), id: m.id, time: m.time, name: m.name, color: m.color, ...(m.prompt ? { prompt: m.prompt } : {}) })),
     } : {}),
     tracks,
   };

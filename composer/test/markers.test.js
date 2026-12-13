@@ -165,3 +165,18 @@ describe('presets', () => {
     for (const c of MARKER_COLORS) expect(c).toMatch(/^#[0-9a-f]{6}$/i);
   });
 });
+
+describe('section prompts', () => {
+  it('are kept (trimmed, capped), saved, and copied by Duplicate Section', async () => {
+    const { cleanMarkers: clean, planDuplicateSection: plan, MAX_SECTION_PROMPT } = await import('../src/model/markers.js');
+    const { serializeProject, deserializeProject } = await import('../src/model/project.js');
+    const ms = clean([{ id: 'v', time: 0, name: 'Verse', prompt: '  Rhodes, warm  ' }, { id: 'c', time: 8, name: 'Chorus', prompt: 'x'.repeat(400) }, { id: 'e', time: 16, name: 'End', prompt: 42 }]);
+    expect(ms.map((m) => m.prompt)).toEqual(['Rhodes, warm', 'x'.repeat(MAX_SECTION_PROMPT), undefined]);
+    expect(ms[2].extra).toBeUndefined();
+    const json = serializeProject({ bpm: 120, markers: ms, tracks: [] });
+    expect(json.markers.map((m) => m.prompt)).toEqual(['Rhodes, warm', 'x'.repeat(MAX_SECTION_PROMPT), undefined]);
+    expect(deserializeProject(json).markers[0].prompt).toBe('Rhodes, warm');
+    const tracks = [{ id: 't', clips: [{ id: 'a', filename: 'a.wav', startTime: 0, offset: 0, duration: 4, loopCount: 1 }] }];
+    expect(plan(tracks, ms, 'v', 24).copyMarkers[0].prompt).toBe('Rhodes, warm');
+  });
+});

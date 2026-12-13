@@ -1,9 +1,10 @@
 /** Clip drawing: body, waveform, label, fades and their handles, edge handles, missing-audio placeholder. */
 import { displayName } from '../model/clipname.js';
+import { clipGainLabel, clipGainLinear } from '../model/mix.js';
 import { clipEnvelope, fadeGainAt } from '../model/fades.js';
 import { clipEnd } from '../model/loop.js';
 import { drawClipWaveform } from '../view/waveform.js';
-import { CLIP_PADDING, RESIZE_HANDLE_WIDTH, TRACK_HEADER_WIDTH } from './constants.js';
+import { CLIP_PADDING, RESIZE_HANDLE_WIDTH, TAKE_LANE_HEIGHT, TRACK_HEADER_WIDTH } from './constants.js';
 import { baseHeight, fadeHandleXs, timeToX } from './geometry.js';
 import { S } from './state.js';
 
@@ -47,7 +48,7 @@ export function drawClip(clip, track, trackY, xfades = null) {
   ctx.rect(x1, clipY, clipW, clipH);
   ctx.clip();
   drawClipWaveform(ctx, clip, {
-    x: x1, y: clipY, h: clipH, pps: S.pixelsPerSecond, color: track.color,
+    x: x1, y: clipY, h: clipH, pps: S.pixelsPerSecond, color: track.color, gain: clipGainLinear(clip),
     viewLeft: TRACK_HEADER_WIDTH, viewRight, dpr,
   });
   const passW = clip.duration * S.pixelsPerSecond;
@@ -75,7 +76,8 @@ export function drawClip(clip, track, trackY, xfades = null) {
     ctx.fillStyle = '#e0e0e0';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
-    const name = (clip.mute ? '[muted] ' : '') + displayName(clip.filename, clip.meta);
+    const gain = clipGainLabel(clip.gain);
+    const name = (clip.mute ? '[muted] ' : '') + displayName(clip.filename, clip.meta) + (gain ? ` (${gain})` : '');
     const maxChars = Math.floor((clipW - 10) / 6);
     const shown = name.length > maxChars ? name.slice(0, maxChars - 2) + '..' : name;
     ctx.fillText(shown, x1 + 4, clipY + 12);
@@ -213,4 +215,63 @@ export function drawMissingClip(clip, x1, y, w, h, isSelected) {
   ctx.strokeStyle = isSelected ? '#4dabf7' : '#e94560';
   ctx.lineWidth = isSelected ? 2 : 1;
   ctx.strokeRect(x1, y, w, h);
+}
+
+/**
+ * A track's take lanes (model/comp.js), below its clip row and automation lane: one row
+ * per take with its clips drawn dimmer than the main lane (takes are never played). The
+ * take clip last clicked (S.takeSelection) is outlined.
+ */
+export function drawTakeLanes(track, top, displayW) {
+  const { ctx } = S;
+  const dpr = window.devicePixelRatio || 1;
+  const viewRight = S.canvas.width / dpr;
+  track.takes.forEach((take, i) => {
+    const y = top + i * TAKE_LANE_HEIGHT;
+    ctx.fillStyle = '#0b0b16';
+    ctx.fillRect(0, y, displayW, TAKE_LANE_HEIGHT);
+    ctx.strokeStyle = '#262640';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(displayW, y + 0.5);
+    ctx.stroke();
+    // Header part: the take's name.
+    ctx.fillStyle = '#8b91a3';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`↳ ${take.name}`, 14, y + TAKE_LANE_HEIGHT / 2 + 4);
+    for (const clip of take.clips) {
+      const x1 = Math.max(TRACK_HEADER_WIDTH, timeToX(clip.startTime));
+      const xs = timeToX(clip.startTime);
+      const x2 = timeToX(clipEnd(clip));
+      if (x2 < TRACK_HEADER_WIDTH || xs > viewRight || x2 - xs < 1) continue;
+      const cy = y + 3;
+      const ch = TAKE_LANE_HEIGHT - 6;
+      const selected = S.takeSelection?.clipId === clip.id;
+      ctx.save();
+      ctx.globalAlpha = clip.missing ? 0.4 : 0.75;
+      ctx.fillStyle = selected ? '#1e3a5f' : '#121a2b';
+      ctx.fillRect(x1, cy, x2 - x1, ch);
+      ctx.beginPath();
+      ctx.rect(x1, cy, x2 - x1, ch);
+      ctx.clip();
+      if (!clip.missing) {
+        drawClipWaveform(ctx, clip, {
+          x: xs, y: cy, h: ch, pps: S.pixelsPerSecond, color: track.color, gain: clipGainLinear(clip),
+          viewLeft: TRACK_HEADER_WIDTH, viewRight, dpr,
+        });
+      }
+      ctx.restore();
+      ctx.strokeStyle = selected ? '#4dabf7' : track.color;
+      ctx.lineWidth = selected ? 2 : 1;
+      ctx.strokeRect(x1, cy, x2 - x1, ch);
+      if (x2 - x1 > 50) {
+        ctx.fillStyle = '#c8ccd8';
+        ctx.font = '10px sans-serif';
+        const label = clip.missing ? `MISSING ${clip.filename}` : displayName(clip.filename, clip.meta);
+        ctx.fillText(label.length > 40 ? `${label.slice(0, 39)}…` : label, x1 + 4, cy + 11);
+      }
+    }
+  });
 }

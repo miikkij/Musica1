@@ -29,6 +29,8 @@
         <label title="Loop the region set in Select mode (L)"><input type="checkbox" id="chk-loop"> Loop</label>
         <button id="btn-metronome" class="btn-toggle" title="Metronome (M)">&#9833; Click</button>
         <label title="One bar of clicks before playback starts"><input type="checkbox" id="chk-countin"> Count-in</label>
+        <button id="btn-rec" class="btn-toggle" aria-pressed="false" title="Record the microphone while the project plays (Alt+R)">&#9679; Rec</button>
+        <button id="btn-ab" class="btn-toggle" aria-pressed="false" hidden title="A/B: hear the reference track instead of the mix, level-matched to the mix's loudness (R)">A/B: Mix</button>
       </div>
       <div class="transport-center">
         <label>BPM: <input type="number" id="input-bpm" value="120" min="40" max="300" step="1"></label>
@@ -190,6 +192,10 @@
     <div class="ctx-item" data-kind="track" data-action="track-rename">Rename Track...</div>
     <div class="ctx-item" data-kind="track" data-action="track-up">Move Track Up</div>
     <div class="ctx-item" data-kind="track" data-action="track-down">Move Track Down</div>
+    <div class="ctx-item" data-kind="track" data-action="track-effects">Track Effects (EQ, Reverb)...</div>
+    <div class="ctx-item" data-kind="track" data-action="track-bounce">Bounce Track</div>
+    <div class="ctx-item" data-kind="track" data-action="track-reference">Use as Reference Track</div>
+    <div class="ctx-item" data-kind="track" data-action="track-takes">Show Take Lanes</div>
     <div class="ctx-separator" data-kind="track"></div>
     <div class="ctx-item danger" data-kind="track" data-action="track-delete">Delete Track...</div>
     <div class="ctx-item ctx-ai" data-kind="timeline" data-action="ai-add-part">AI: Add Part Over Region...</div>

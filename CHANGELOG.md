@@ -6,9 +6,21 @@ Changes in this fork, on top of the upstream releases listed further down.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13 — the Composer grows up: generators, ACE Music, take lanes, MIDI, recording
+
 ### Project review and improvement plan (December 2026)
 The plan and the status of each item live in the public AIMEAT organism "Musica1", workspace "Development" (see CLAUDE.md).
 #### Added
+- Recording: ● Rec (Alt+R) records the microphone while playing, latency-compensated, onto the selected track or into a take lane.
+- MIDI tracks: a clip's MIDI becomes a playable MIDI clip (six built-in instruments, rendered by the backend, identical in export) with a piano-roll editor and .mid download.
+- Sections from markers: a marker can carry a prompt; Generate Section Takes (or every section from the palette) makes takes of that section with it.
+- Keyboard-only timeline: Tab to it; arrows select clips, Alt+arrows move them, Shift/Ctrl+Shift+arrows trim, I/O fades, Enter seeks; a live region announces the selection.
+- Track effects: 3-band EQ and a reverb send per track (track menu), identical in playback and export (Web Audio biquad coefficients; one impulse response file for both).
+- Generate Takes into Loop Region: N variations sized for the region arrive as take lanes, the first one comped in.
+- Take lanes and comping: takes stack under a track (never played); a take comps onto the track over the loop region (double-click or the take menu) with 20 ms crossfades.
+- Reference tracks (track menu) with A/B listening (`R`), level-matched to the mix's measured loudness; never exported or rendered.
+- Bounce Track / Bounce Clips / Bounce Loop Region: render into one new clip (`Bounced/`, 32-bit float, not limited) on a new track, originals muted.
+- Clip gain (dB per clip, in playback and export) and Match Loudness for the selected clips (clip menu ▸ Gain, palette).
 - Import your own audio: drop WAV/FLAC/OGG/AIFF/MP3 files on the timeline or use "Import audio files..." (stored as `Imported/<name>.wav`).
 - Insert a library or Generate result clip at the playhead with a double-click or Shift+Enter (no drag needed).
 - Analyze, Match Project Tempo and Transpose work on the whole selection in one undo step; "Match all clips to the project tempo".

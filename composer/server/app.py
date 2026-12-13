@@ -19,6 +19,9 @@ from composer.server.routes.analyze import router as analyze_router  # noqa: E40
 from composer.server.routes.stems import router as stems_router  # noqa: E402
 from composer.server.routes.cleanup import router as cleanup_router  # noqa: E402
 from composer.server.routes.diagnostics import router as diagnostics_router  # noqa: E402
+from composer.server.routes.bounce import router as bounce_router  # noqa: E402
+from composer.server.routes.effects import router as effects_router  # noqa: E402
+from composer.server.routes.midi import router as midi_router  # noqa: E402
 app.include_router(peaks_router)  # before clips: /api/clips/{path:path} would match .../peaks
 app.include_router(clips_router)
 app.include_router(project_router)
@@ -30,6 +33,9 @@ app.include_router(jobs_router)
 app.include_router(analyze_router)
 app.include_router(stems_router)
 app.include_router(diagnostics_router)
+app.include_router(bounce_router)
+app.include_router(effects_router)
+app.include_router(midi_router)
 app.include_router(cleanup_router)
 
 # Analyse clips announced via events (clip_added / clips_changed) in the background.

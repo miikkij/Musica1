@@ -58,7 +58,7 @@ function tileBitmap(levels, filename, pps, k, h, color, dpr) {
  * clip stays dimmed).
  * @returns {boolean} false when peaks aren't available yet
  */
-export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, viewRight, dpr = 1 }) {
+export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, viewRight, dpr = 1, gain = 1 }) {
   const levels = peaksForClip(clip);
   if (!levels || !(clip.duration > 0) || !(pps > 0)) return false;
   const passW = clip.duration * pps;
@@ -84,9 +84,12 @@ export function drawClipWaveform(ctx, clip, { x, y, h, pps, color, viewLeft, vie
     ctx.globalAlpha = baseAlpha * (i === 0 ? 0.8 : 0.5);
     // File time 0 snapped to a device pixel, so tile edges meet without a seam.
     const fileX0 = Math.round((passX - offset * pps) * dpr) / dpr;
+    // Clip gain scales the drawn height around the centre (the clip's clip-rect cuts overs).
+    const gh = h * Math.min(4, Math.max(0.05, gain));
+    const gy = y + (h - gh) / 2;
     for (const t of tileSpans(fileX0, 0, pps, s, e)) {
       const bmp = tileBitmap(levels, clip.filename, pps, t.k, h, color, dpr);
-      ctx.drawImage(bmp, t.sx * dpr, 0, t.w * dpr, bmp.height, t.x, y, t.w, h);
+      ctx.drawImage(bmp, t.sx * dpr, 0, t.w * dpr, bmp.height, t.x, gy, t.w, gh);
     }
   }
   ctx.restore();

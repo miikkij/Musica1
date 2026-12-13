@@ -18,6 +18,7 @@ export default [
     rules: {
       'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', varsIgnorePattern: '^_' }],
       eqeqeq: ['error', 'smart'],
+      'no-useless-assignment': 'error', // in ESLint 10's recommended set; on here already
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
   },

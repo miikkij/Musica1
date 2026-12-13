@@ -98,6 +98,15 @@ Then open:
 - **Trim, split, fades**: drag a clip's left edge to trim its start (also on loops), `S` or Split Here to cut it, drag the top corners for equal-power fades. Every clip edge gets a 5 ms de-click ramp; export renders exactly the same fades
 - **Multi-clip editing**: Shift/Ctrl-click or rubber-band (Move mode) to select several clips, then move them as a group, duplicate, delete, or copy/cut/paste them at the playhead
 - **Undo/redo**: every document edit, up to 200 steps
+- **Track EQ and reverb** (track menu ▸ Track Effects): a 3-band EQ (low shelf, sweepable mid, high shelf) and a send to one shared reverb, live while playing and rendered the same way in exports
+- **Recording**: ● Rec (Alt+R) records your microphone while the project plays, latency-compensated, onto the selected track or into a take lane; hum an idea and use it for style transfer (Generate panel ▸ use selected clip)
+- **MIDI tracks**: play a clip's MIDI (RC Gradio loops, ACE Music scores) with an instrument on its own track (clip menu ▸ MIDI), edit the notes in a piano roll, change the instrument, download the .mid; renders the same in export
+- **Song sections with their own prompts**: give a marker a prompt (marker menu ▸ Section Prompt), then Generate Section Takes, or generate every section with a prompt in one go from the palette
+- **Generate into the loop region** (timeline menu): N variations from the Generate panel's generator and prompt, sized for the region, land as take lanes with the first one on the track
+- **Take lanes and comping**: stack takes under a track (clip menu ▸ Move to a Take Lane, or Generate into Loop Region), then pick the best take for each part: draw a loop region and double-click a take (or its menu ▸ Use This Take for the Loop Region); the piece goes onto the track with crossfades, one undo step
+- **Reference track A/B**: mark an imported song as a reference (track menu); it never goes into the mix or exports, and **A/B** (`R`) switches between your mix and the reference, level-matched to your mix's loudness
+- **Bounce**: render a track (as heard), the selected clips or the loop region into one new clip under `Bounced/` on a new track, the originals muted (track and clips); one undo step
+- **Clip gain and Match Loudness** (clip menu ▸ Gain): set a clip's level in dB, or bring the selected clips to the loudness of the one you right-clicked (from each file's measured LUFS); AI takes from different generators sit together without riding track faders
 - **Per-clip mute**: muted clips (and their waveforms) are dimmed and skipped in playback and export
 - **Crossfades**: overlap two clips on the same track and they crossfade (equal-power, drawn in blue), in playback and export; a split is seamless
 - **Volume automation**: per-track lanes with draggable points
@@ -136,6 +145,7 @@ Then open:
 - **Save/Load** as JSON (format v2; older files are migrated), with dates in the list, Delete a saved project..., browser autosave, New Project
 - **Project name and save state** in the header: click the name to rename, a dot while there are unsaved changes, "Saved 12:04" after a save; New/Load warn only when something would be lost
 - **Command palette** (`Ctrl+K`): search and run every command, with its shortcut
+- **Keyboard-only timeline**: Tab to the timeline, then arrows select clips, Alt+arrows move them (snap grid or track), Shift/Ctrl+Shift+arrows trim, I/O set fades; a screen reader hears the selected clip
 - **Keyboard and screen readers**: the context menu, palette and dialogs work from the keyboard, dialogs keep focus inside, text is at least 11 px, reduced motion is respected
 
 ### Keyboard shortcuts

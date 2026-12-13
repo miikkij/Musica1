@@ -13,6 +13,7 @@ export const LOOP_BAND_HEIGHT = 6;
 export const VSCROLL_WIDTH = 6;
 export const LOOP_EDGE_GRAB = 5;
 export const AUTOMATION_LANE_HEIGHT = 40;
+export const TAKE_LANE_HEIGHT = 44; // one take lane (model/comp.js) under a track
 export const FADE_HANDLE_GRAB = 6; // px around a fade handle
 export const FADE_HANDLE_BAND = 12; // px from the clip top where fade handles are grabbed
 export const MARKER_FONT = 'bold 11px sans-serif';

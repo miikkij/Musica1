@@ -3,6 +3,7 @@
  * in engine/*.js). The document lives in store.js (every edit commits there); playback in
  * audio/player.js. View state is shared through engine/state.js (S).
  */
+import { initTimelineKeyboard } from './engine/keyboard.js';
 import { setOnPeaksReady } from './audio/peaks-source.js';
 import * as player from './audio/player.js';
 import { invalidateLayout } from './engine/geometry.js';
@@ -21,7 +22,7 @@ export {
 } from './engine/view.js';
 export {
   clearAutomationSelection, clearSelection, copySelection, cutSelection, deleteSelectedAutomationPoint,
-  deleteSelection, duplicateSelection, getSelectedClip, getSelectedClips, getSelectedTrack,
+  deleteSelection, duplicateSelection, getSelectedClip, getSelectedClips, getSelectedTrack, getTakeSelection,
   hasClipboard, pasteClipboard, selectAllClips, selectClips,
 } from './engine/selection.js';
 export {
@@ -36,6 +37,9 @@ export {
 export {
   insertClipAtPlayhead, placeClipAt, setFileDropHandler,
 } from './engine/placement.js';
+export {
+  announce, fade, moveTrack, nudge, seekToClip, timelineFocused, trim, walk,
+} from './engine/keyboard.js';
 
 // Store events: redraw on change; re-resolve selection when the document is replaced.
 subscribe('change', () => {
@@ -49,6 +53,7 @@ subscribe('applied', ({ reason }) => {
   S.dragState = null;
   S.selectedAutomationPoint = null;
   S.hoveredAutomationPoint = null;
+  S.takeSelection = null;
   if (reason === 'history') {
     pruneSelection();
     S.selectedTrack = S.selectedTrack ? findTrack(S.selectedTrack.id) : null;
@@ -89,6 +94,7 @@ export function initEngine(containerEl) {
 
   new ResizeObserver(resize).observe(S.container);
   resize();
+  initTimelineKeyboard();
 
   // During playback only the playhead layer repaints.
   player.setOnTick(requestOverlay);

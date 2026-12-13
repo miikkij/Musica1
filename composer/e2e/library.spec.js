@@ -202,7 +202,7 @@ test('sidebar: drag to resize, double-click resets, Ctrl+B collapses; persisted;
   await expect.poll(canvasWidth).toBe(canvas0);
 
   // Ctrl+B collapses (the timeline takes the space), the slim tab re-opens.
-  await page.locator('body').click({ position: { x: 700, y: 10 } });
+  await page.locator('#playlist-container').focus(); // not a text field: Ctrl+B is the sidebar's
   await page.keyboard.press('Control+b');
   await expect(sidebar).toBeHidden();
   await expect(page.locator('#btn-sidebar-open')).toBeVisible();

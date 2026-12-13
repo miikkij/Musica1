@@ -20,12 +20,14 @@ let shortcutResolver = null;
 let restoreFocus = null;
 const featureHandlers = new WeakMap();
 
-export const GROUP_LABELS = { ai: 'AI', tempo: 'Tempo & Key', loop: 'Loop' };
+export const GROUP_LABELS = { ai: 'AI', tempo: 'Tempo & Key', loop: 'Loop', gain: 'Gain', midi: 'MIDI' };
 /** Default submenu of clip items registered by features without an explicit group. */
 const ACTION_GROUPS = {
   'ai-repaint': 'ai', 'ai-extend': 'ai', 'ai-retake': 'ai', 'ai-cover': 'ai', 'ai-add-part': 'ai', 'ai-extract': 'ai', stems: 'ai',
   analyze: 'tempo', 'set-key': 'tempo', 'match-tempo': 'tempo', transpose: 'tempo',
   loop2: 'loop', loop4: 'loop', loopfill: 'loop',
+  'clip-gain': 'gain', 'match-loudness': 'gain', 'reset-gain': 'gain',
+  'midi-play': 'midi', 'midi-edit': 'midi', 'midi-instrument': 'midi',
 };
 
 // ── Structure ────────────────────────────────────────────────────────────────

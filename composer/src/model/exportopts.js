@@ -76,7 +76,7 @@ export function exportParams({ format, targetLufs = null, start = null, end = nu
  * @returns {{trackName: string, fileName: string, project: object}[]}
  */
 export function trackStemExports(project, baseName, format) {
-  const tracks = (project.tracks || []).filter((t) => (t.clips || []).some((c) => !c.mute));
+  const tracks = (project.tracks || []).filter((t) => !t.reference && (t.clips || []).some((c) => !c.mute));
   const anySolo = tracks.some((t) => t.solo);
   const heard = tracks.filter((t) => !t.mute && (!anySolo || t.solo));
   const used = new Map();

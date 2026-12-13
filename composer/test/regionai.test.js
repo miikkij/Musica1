@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   clipSource, mixSource, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams, actionStates,
-  retakePlan, coverPlan,
+  retakePlan, coverPlan, trackSource, clipsSource, bounceName,
 } from '../src/model/regionai.js';
 
 const clip = { id: 'c', filename: 'Loops/a.wav', startTime: 8, offset: 1, duration: 4, loopCount: 2, meta: {}, buffer: {} };
@@ -111,5 +111,33 @@ describe('cover a Flash song in another style', () => {
 
   it('explains that other clips have no score', () => {
     expect(coverPlan({ filename: 'Loops/a.wav', meta: { prompt: 'x' } }).error).toMatch(/only Flash songs/);
+  });
+});
+
+describe('bounce sources', () => {
+  const mk = (o) => ({ id: o.id, trackId: o.trackId || 't', filename: 'a.wav', startTime: 0, offset: 0, duration: 2, loopCount: 1, meta: {}, ...o });
+
+  it('a track as heard, from its first clip to its last, without muted or missing clips', () => {
+    const track = {
+      volume: 0.5, pan: -0.3, automation: [{ time: 0, value: 1 }],
+      clips: [mk({ id: 'a', startTime: 1 }), mk({ id: 'b', startTime: 4, loopCount: 2, gain: 3 }), mk({ id: 'm', startTime: 20, mute: true }), mk({ id: 'x', startTime: 30, missing: true })],
+    };
+    const src = trackSource(track);
+    expect(src.start).toBe(1);
+    expect(src.end).toBe(8);
+    expect(src.project.tracks[0]).toMatchObject({ volume: 0.5, pan: -0.3, automation: [{ time: 0, value: 1 }] });
+    expect(src.project.tracks[0].clips.map((c) => c.startTime)).toEqual([1, 4]);
+    expect(src.project.tracks[0].clips[1].gain).toBe(3);
+    expect(trackSource({ clips: [mk({ id: 'm', mute: true })] })).toBeNull();
+  });
+
+  it('selected clips at unity, grouped by their track, over their span', () => {
+    const src = clipsSource([mk({ id: 'a', trackId: 't1', startTime: 2 }), mk({ id: 'b', trackId: 't2', startTime: 3 }), mk({ id: 'c', trackId: 't1', startTime: 5 })]);
+    expect(src.start).toBe(2);
+    expect(src.end).toBe(7);
+    expect(src.project.tracks.map((t) => t.clips.length)).toEqual([2, 1]);
+    expect(src.project.tracks.every((t) => t.volume === 1 && t.pan === 0)).toBe(true);
+    expect(bounceName('Keys (rewrite)')).toBe('Keys rewrite bounce');
+    expect(bounceName('')).toBe('Mix bounce');
   });
 });
