@@ -70,9 +70,49 @@ def _is_muted(track: dict) -> bool:
     return bool(track.get("mute", track.get("muted", False)))
 
 
-def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray]:
-    """Decode every referenced file once, at MIX_SAMPLE_RATE, as float32 (frames, channels)."""
-    cache: dict[str, np.ndarray] = {}
+class _FileSlice:
+    """Frames [start, stop) of a native-rate (MIX_SAMPLE_RATE) audio file, read only when
+    turned into an array. Supports what ``_clip_samples`` does with a source: len, shape,
+    plain slices (another lazy view) and integer-array indexing (reads the view)."""
+
+    def __init__(self, path: Path, channels: int, start: int, stop: int):
+        self.path, self.channels, self.start, self.stop = path, channels, start, max(start, stop)
+
+    def __len__(self) -> int:
+        return self.stop - self.start
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return (len(self), self.channels)
+
+    def _read(self) -> np.ndarray:
+        if len(self) == 0:
+            return np.zeros((0, self.channels), dtype=np.float32)
+        data, _ = sf.read(str(self.path), start=self.start, frames=len(self), dtype="float32", always_2d=True)
+        data = data[:, :2] if data.shape[1] > 2 else data
+        if len(data) < len(self):  # a header that promised more frames than the file has
+            data = np.concatenate([data, np.zeros((len(self) - len(data), data.shape[1]), dtype=np.float32)])
+        return data
+
+    def __array__(self, dtype=None, copy=None):
+        data = self._read()
+        return data if dtype is None else data.astype(dtype, copy=False)
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            a, b, step = key.indices(len(self))
+            if step != 1:
+                return self._read()[key]
+            return _FileSlice(self.path, self.channels, self.start + a, self.start + max(a, b))
+        return self._read()[key]
+
+
+def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray | _FileSlice]:
+    """Every referenced file at MIX_SAMPLE_RATE as float32 (frames, channels). Files already
+    at that rate are lazy views (``_FileSlice``): only the frames a window needs are read.
+    Others are decoded and resampled whole (the resampler's output length isn't a formula
+    we can rely on, and exports must be sample-exact)."""
+    cache: dict[str, np.ndarray | _FileSlice] = {}
     missing: list[str] = []
     for track in tracks:
         for clip in track.get("clips") or []:
@@ -83,6 +123,14 @@ def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray]:
             if not path.is_file():
                 missing.append(name)
                 continue
+            if LAZY_SOURCES:
+                try:
+                    info = sf.info(str(path))
+                except Exception:
+                    info = None
+                if info is not None and info.samplerate == MIX_SAMPLE_RATE and info.frames > 0:
+                    cache[name] = _FileSlice(path, min(2, info.channels), 0, info.frames)
+                    continue
             data, sr = sf.read(str(path), dtype="float32", always_2d=True)
             if data.shape[1] > 2:
                 data = data[:, :2]
@@ -92,6 +140,10 @@ def _load_clips(tracks: list[dict], gen_dir: Path) -> dict[str, np.ndarray]:
     if missing:
         raise MissingClipsError(missing)
     return cache
+
+
+LAZY_SOURCES = True          # tests switch it off to compare with whole-file decoding
+GAIN_BLOCK = 1 << 20         # frames per block for automation gain and panning
 
 
 # Automatic fade at every clip start/end unless an explicit fade is longer (model/fades.js DECLICK).
@@ -343,18 +395,20 @@ def _clip_samples(clip: dict, source: np.ndarray, sr: int,
     loop_count = max(0.0, _num(clip.get("loopCount"), 1.0))
     total = int(round(len(seg) * loop_count))
     if total == 0 or len(seg) == 0:
-        return seg[:0]
+        return np.zeros((0, seg.shape[1]), dtype=np.float32)
     lo = max(0, lo)
     hi = total if hi is None else min(total, hi)
     if hi <= lo:
-        return seg[:0]
+        return np.zeros((0, seg.shape[1]), dtype=np.float32)
     phase = int(round(max(0.0, _num(clip.get("phase"), 0.0)) * sr)) % len(seg)
     first = (phase + lo) % len(seg)
     if first + (hi - lo) <= len(seg):
-        out = np.array(seg[first:first + hi - lo], dtype=np.float32, copy=True)
+        piece = seg[first:first + hi - lo]
+        # A lazy view reads a fresh array: copying it again would hold the window twice.
+        out = piece._read() if isinstance(piece, _FileSlice) else np.array(piece, dtype=np.float32, copy=True)
     else:
         idx = (np.arange(lo, hi, dtype=np.int64) + phase) % len(seg)
-        out = seg[idx]  # fancy indexing copies
+        out = np.asarray(seg[idx], dtype=np.float32)  # fancy indexing copies (a lazy view reads the segment)
     # Fade envelope over the clip's whole length; only its varying regions are touched.
     length = total / sr
     env = clip_envelope(clip, length, declick_in=declick_in, declick_out=declick_out, xfade=xfade)
@@ -521,21 +575,28 @@ def mix_down(project: dict, generations_dir: Path, normalize: bool = False, limi
 
         gain = master * _num(track.get("volume"), 1.0)
         points = _automation_points(track)
-        if points:
-            # Interpolate in absolute frames (float64: float32 can't hold frame numbers past 2^24).
-            xp = [t * sr for t, _ in points]
-            frames = np.arange(t_start, t_end, dtype=np.float64)
-            buf *= np.interp(frames, xp, [v * gain for _, v in points]).astype(np.float32)[:, None]
-        elif gain != 1.0:
-            buf *= np.float32(gain)
-        dest = mix[t_start - w0:t_end - w0]
+        xp = [t * sr for t, _ in points]
+        fp = [v * gain for _, v in points]
         pan = _num(track.get("pan"), 0.0)
-        if stereo_active is None:
-            _pan_into(dest, buf, pan)
-        else:
-            mono_col = buf[:, 2]
-            _pan_into(dest, buf[:, :2] + np.where(stereo_active, mono_col, 0)[:, None], pan)
-            _pan_into(dest, np.where(stereo_active, 0, mono_col)[:, None], pan)
+        # Gain and pan block by block: the float64 frame numbers and the mono/stereo
+        # temporaries are one block long, not one track long.
+        for b0 in range(0, t_end - t_start, GAIN_BLOCK):
+            b1 = min(t_end - t_start, b0 + GAIN_BLOCK)
+            blk = buf[b0:b1]
+            if points:
+                # Absolute frames in float64: float32 can't hold frame numbers past 2^24.
+                frames = np.arange(t_start + b0, t_start + b1, dtype=np.float64)
+                blk *= np.interp(frames, xp, fp).astype(np.float32)[:, None]
+            elif gain != 1.0:
+                blk *= np.float32(gain)
+            dest = mix[t_start - w0 + b0:t_start - w0 + b1]
+            if stereo_active is None:
+                _pan_into(dest, blk, pan)
+            else:
+                act = stereo_active[b0:b1]
+                mono_col = blk[:, 2]
+                _pan_into(dest, blk[:, :2] + np.where(act, mono_col, 0)[:, None], pan)
+                _pan_into(dest, np.where(act, 0, mono_col)[:, None], pan)
         del buf
 
     peak = float(max(mix.max(), -mix.min())) if len(mix) else 0.0
