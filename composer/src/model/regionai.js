@@ -193,19 +193,27 @@ export function retakePlan(clip, playhead) {
 }
 
 /**
- * A cover of a song ACE Music Flash made: a new song that follows its score (melody,
- * chords, tempo, key, form) in another style. Placed like the clip on a new track, the
- * clip muted for A/B. The backend reads the score next to the file (<stem>.abc).
- * @returns {{params, place}|{error: string}}
+ * A cover: a new song that follows a clip's score (melody, chords, tempo, key, form) in
+ * another style, made from the clip's whole file. Placed at the clip's start on a new
+ * track, the clip muted for A/B. The backend reads the score next to the file
+ * (<stem>.abc, a Flash song); with `coverAny` (the generator reports SheetSage2 set up)
+ * any clip works: it transcribes the file first.
+ * @param {object} clip
+ * @param {{coverAny?: boolean}} [opts]
+ * @returns {{params, place, transcribe: boolean}|{error: string}}
  */
-export function coverPlan(clip) {
+export function coverPlan(clip, { coverAny = false } = {}) {
   const meta = clip?.meta || {};
-  if (!meta.score && !meta.aceMusicSession) {
-    return { error: 'Covers follow the score ACE Music Flash wrote with a song: only Flash songs (made with Score first)' };
+  const ownScore = Boolean(meta.score || meta.aceMusicSession);
+  if (!clip?.filename) return { error: 'No clip' };
+  if (!ownScore && !coverAny) {
+    return { error: 'Covers follow a score: only Flash songs (made with Score first), '
+      + 'or any clip once SheetSage2 is set up in ACE Music (README: Covers of any clip)' };
   }
   return {
     params: { source_clip: clip.filename, ...(meta.aceMusicSession ? { source_session: meta.aceMusicSession } : {}) },
     place: { startTime: clip.startTime, offset: 0 },
+    transcribe: !meta.score,
   };
 }
 

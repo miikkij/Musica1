@@ -228,3 +228,57 @@ test('rewrite a Flash song from the playhead: retake job, new take on its own tr
   expect(rewrite.clips[0]).toMatchObject({ filename: 'ACE-Music/Songs/r.wav', startTime: 0, offset: 0, duration: 10 });
   expect((await getHistory(page)).undoLabel).toBe('AI: Rewrite from playhead');
 });
+
+test('cover any clip when ACE Music reports SheetSage2: greyed out without it, transcribed cover with it', async ({ page, pageErrors }) => {
+  await page.addInitScript((p) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('composer_autosave', JSON.stringify(p));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, { ...project, loopRegion: null });
+  const api = await mockApi(page, { clips: ['Loops/beat.wav'] });
+  const FLASH = { id: 'ace_music', name: 'ACE Music Flash', capabilities: ['cover', 'song'], available: true,
+    reason: '', state: 'ready', controls: ['stop'], features: { coverAny: false }, params_schema: { type: 'object', properties: {} } };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [FLASH] }));
+  const posts = [];
+  await page.route('**/api/generate', (route) => {
+    posts.push(JSON.parse(route.request().postData()));
+    api.clips.push('ACE-Music/Songs/cover.wav');
+    return route.fulfill({ status: 202, json: { id: 'job1', job_id: 'job1', kind: 'generate', state: 'queued', progress: 0 } });
+  });
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: {
+    id: 'job1', kind: 'generate', state: 'done', progress: 1, message: 'Done',
+    result: { files: ['ACE-Music/Songs/cover.wav'], items: [{ filename: 'ACE-Music/Songs/cover.wav', midi: null,
+      meta: { generator: 'ace_music', mode: 'cover', coverOf: 'Loops/beat.wav', coverScore: 'sheetsage2' } }], meta: {} },
+  } }));
+  await page.goto('/');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-cover"]');
+
+  // Without SheetSage2 a loop has no score: greyed out, and the reason says how to get it.
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
+  await expect(item).toHaveClass(/disabled/);
+  await expect(item).toHaveAttribute('title', /SheetSage2/);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  FLASH.features = { coverAny: true };
+  await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
+  await openSubmenu(page, 'ai');
+  await expect(item).not.toHaveClass(/disabled/);
+  await expect(item).toHaveAttribute('title', /SheetSage2 writes the score first/);
+  await item.click();
+  await page.fill('.dialog-input', 'bossa nova trio');
+  await page.keyboard.press('Enter');
+
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({ generator: 'ace_music', mode: 'cover', params: { prompt: 'bossa nova trio', source_clip: 'Loops/beat.wav' } });
+  expect(posts[0].params.source_session).toBeUndefined();
+  await expect.poll(async () => (await getState(page)).tracks.length, { timeout: 10000 }).toBe(2);
+  const state = await getState(page);
+  expect(state.tracks[0].clips[0]).toMatchObject({ id: 'c1', mute: true });
+  expect(state.tracks.find((t) => t.name === 'Keys (cover)').clips[0]).toMatchObject({ filename: 'ACE-Music/Songs/cover.wav', startTime: 0, offset: 0 });
+  expect((await getHistory(page)).undoLabel).toBe('AI: Cover');
+  expect(pageErrors).toEqual([]);
+});

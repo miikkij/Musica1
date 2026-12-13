@@ -169,6 +169,7 @@ composer/src/
     - add part: a new track at the region start.
   - One `placeGeneratedClip()` store action = one undo entry. It takes `expectGeneration` (`documentGeneration()` when the action started, bumped by `loadDocument`/`clearDocument`): after New/Load, or when the target track was deleted, the result is not placed (`StaleDocumentError`); it stays in the library and a toast names the file. The generator is re-fetched after the action's dialogs.
   - Menu items are greyed out with the reason when no available generator has the capability.
+  - **Cover** (`coverPlan(clip, {coverAny})`): Flash songs (`meta.score`/`aceMusicSession`) always; any clip when the cover generator's `features.coverAny` is true (ACE Music with SheetSage2: the backend transcribes the file first; the tooltip says so).
   - `POST /api/export` also takes `start`/`end`.
 
 ## Tests

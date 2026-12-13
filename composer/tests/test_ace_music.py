@@ -2,7 +2,9 @@
 
 The fake reproduces the API of ACE Music V1 Flash 0.1.1 (docs/API.md, checked live on
 2026-12-12): /api/identity, /api/info readiness, POST /api/sessions with a batch,
-paged /events?since=N, /wav, /stop and GET /api/sessions/{id}.
+paged /events?since=N, /wav, /stop and GET /api/sessions/{id}; and 0.1.2's SheetSage2
+path (checked live 2026-12-13): GET /api/cover, POST /api/library/upload, POST
+/api/sessions/{id}/score and POST /api/library delete_song.
 """
 import io
 import json
@@ -45,6 +47,9 @@ class FakeAceMusic:
         self.pcm_requests = []
         self.stall_at = 0
         self.linger = False      # keeps answering for a while after /api/shutdown
+        self.sheetsage = False   # GET /api/cover ready
+        self.transcribed = 'X:1\nM:4/4\nL:1/16\nQ:1/4=120\nK:C\nV: Vocal\n"Am"z16|'
+        self.uploads, self.score_calls, self.deleted = [], [], []
 
     def script(self, sid):
         s = self.sessions[sid]
@@ -87,6 +92,19 @@ class FakeAceMusic:
             self.wakes += 1
             self.readiness = "warming"
             return httpx.Response(200, json={"accepted": True})
+        if path == "/api/cover":
+            return httpx.Response(200, json={"ready": self.sheetsage, "device": "cuda"})
+        if path == "/api/library/upload":
+            sid = f"{0xabc000 + len(self.uploads):032x}"
+            self.uploads.append((request.headers.get("x-filename"), len(request.content)))
+            self.sessions[sid] = {"seed": 1, "shown": 0, "status": "complete", "options": {"caption": ""}, "upload": True}
+            return httpx.Response(200, json={"id": sid, "status": "complete", "options": {"abc": True}})
+        if path == "/api/library" and request.method == "POST":
+            body = json.loads(request.content)
+            if body.get("action") == "delete_song":
+                self.deleted.append(body["id"])
+                self.sessions.pop(body["id"], None)
+            return httpx.Response(200, json={"workspaces": [{"id": "default", "name": ""}], "playlists": []})
         if path == "/api/sessions" and request.method == "POST":
             body = json.loads(request.content)
             self.bodies.append(body)
@@ -129,6 +147,11 @@ class FakeAceMusic:
                 self.sessions[new] = {"seed": body.get("seed", 5), "shown": 0, "status": "running",
                                       "options": s["options"], "fork": (sid, body["seconds"])}
                 return httpx.Response(200, json={"id": new, "status": "running", "options": s["options"]})
+            if tail == "score":
+                self.score_calls.append(sid)
+                if s.get("upload") and not self.sheetsage:
+                    return httpx.Response(409, json={"error": "Install SheetSage2 first", "install": True})
+                return httpx.Response(200, json={"abc": self.transcribed, "source": "sheetsage2", "seconds": 2.0})
             if tail == "stop":
                 self.stops.append(sid)
                 s["status"] = "stopped"
@@ -711,3 +734,38 @@ def test_a_cover_needs_a_take_with_a_score(client, fake, tmp_generations):
                           ({"source_clip": "Loops/beat.wav"}, "prompt is required")]:
         resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "cover", "params": params})
         assert resp.status_code == 422 and words in resp.json()["detail"], (params, resp.text)
+
+
+def test_a_cover_of_any_clip_transcribes_it_with_sheetsage2_once(client, fake, tmp_generations):
+    (tmp_generations / "Imported").mkdir()
+    create_test_wav(tmp_generations / "Imported" / "my song.wav", duration_s=12.0)
+    info = next(g for g in client.get("/api/generators?fresh=1").json() if g["id"] == "ace_music")
+    assert info["features"] == {"coverAny": False}
+    fake.sheetsage = True
+    fake.gen._cover_status = None
+    info = next(g for g in client.get("/api/generators?fresh=1").json() if g["id"] == "ace_music")
+    assert info["features"] == {"coverAny": True}
+
+    job = run_job(client, {"mode": "cover", "params": {"prompt": "jazz trio", "source_clip": "Imported/my song.wav"}})
+    assert job["state"] == "done", job
+    assert fake.uploads == [("my%20song.wav", (tmp_generations / "Imported" / "my song.wav").stat().st_size)]
+    assert fake.deleted == [fake.score_calls[0]]                 # the upload left ACE Music's library again
+    body = fake.bodies[-1]
+    assert body["score"] == fake.transcribed and body["caption"] == "jazz trio" and body["duration"] == 12.0
+    meta = job["result"]["items"][0]["meta"]
+    assert meta["coverOf"] == "Imported/my song.wav" and meta["coverScore"] == "sheetsage2"
+
+    # The transcription is cached per file version: a second cover doesn't upload again.
+    job2 = run_job(client, {"mode": "cover", "params": {"prompt": "metal", "source_clip": "Imported/my song.wav"}})
+    assert job2["state"] == "done" and len(fake.uploads) == 1
+    assert fake.bodies[-1]["score"] == fake.transcribed
+
+
+def test_without_sheetsage2_a_clip_without_a_score_says_how_to_set_it_up(client, fake, tmp_generations):
+    (tmp_generations / "Loops").mkdir()
+    create_test_wav(tmp_generations / "Loops" / "beat.wav", duration_s=2.0)
+    resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "cover",
+                                             "params": {"prompt": "x", "source_clip": "Loops/beat.wav"}})
+    assert resp.status_code == 422
+    assert "acemusic sheetsage2" in resp.json()["detail"] and "CC BY-NC" in resp.json()["detail"]
+    assert fake.uploads == []

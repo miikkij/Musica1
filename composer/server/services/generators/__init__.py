@@ -131,6 +131,12 @@ def describe(gen: Generator, *, fresh: bool = False) -> dict:
             info["state"] = str(getattr(gen, "state", "") or "")
         except Exception:
             info["controls"] = []
+    # Optional abilities that depend on the backend's set-up, e.g. {"coverAny": true}.
+    if callable(getattr(gen, "features", None)):
+        try:
+            info["features"] = {k: bool(v) for k, v in (gen.features() or {}).items()}
+        except Exception:
+            info["features"] = {}
     # The take being written can be heard (GET /api/generators/{id}/live).
     if callable(getattr(gen, "live", None)):
         info["live"] = True

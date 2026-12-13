@@ -125,7 +125,7 @@ Then open:
 - **Variations** land as a group in the library; **Audition** plays the takes one after another
 - **Match tempo**: Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the panel offers to generate at the nearest one and stretch the result to yours
 - **Timeline AI actions** (ACE-Step): Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft. Each is a single undo step
-- **ACE Music V1 Flash** (optional): full songs and variations at the project tempo and key, Rewrite From Playhead, Cover in Another Style, the song's score as MIDI, and listening while it writes; Start/Stop it from the Generate panel
+- **ACE Music V1 Flash** (optional): full songs and variations at the project tempo and key, Rewrite From Playhead, Cover in Another Style (of any clip with SheetSage2), the song's score as MIDI, and listening while it writes; Start/Stop it from the Generate panel
 - **Sampler options, prompt guide, random prompt, tag autocomplete** (the autocomplete works with screen readers; Enter accepts a suggestion)
 
 **Audio tools**
@@ -252,8 +252,25 @@ acemusic service start         # loads the models (1-4 min)
 - Musica1 finds the service on port 23765 or the next ones up to 23784; set `ace_music_url` in `config.json` for another address.
 - **Next to the Gradio model on one 24 GB GPU** (RTX 4090, measured 2026-12-13, with ~6.7 GB already used by desktop apps): both fit in low-VRAM mode (19.1 GB idle, 21.9 GB at the peak of a song), but each runs slower while the other is loaded: an 8-bar Foundation loop 17 s instead of 10–13 s, a 30 s Flash song about 29 s instead of 15 s. Without low-VRAM mode Flash needs ~15 GB and doesn't fit next to Gradio. Stop ACE Music when you work with loops for a while.
 - The Composer shows the **ACE Music** link in the Generate panel while the generator is available, as the model licence requires.
+- **Updating ACE Music.** Run the install line again (it replaces `acemusic` with the latest release), then `acemusic setup` (a new release can bring a new Python environment; the models stay). Musica1 is checked against acemusic 0.1.2.
 
-**Licence (summary; the [full text](https://github.com/ACE-Music/ACE-Music-V1-Flash) is binding).** The code is Apache-2.0. The weights are under the *ACE Music v1 Flash Community License*: commercial use is free up to USD 500,000 annual revenue (above that, a separate licence); offering the model to others as a service mainly for generating music (a site, app or API) needs a separate licence whatever your revenue; outputs must not be used to train other AI models; the acceptable-use policy forbids, among other things, imitating a real singer's voice without consent. ACE Music claims no rights in outputs; you are responsible for them and how you use them. Musica1 does not ship the weights; you download them under that licence. The optional SheetSage2 transcriber that ACE Music can use for covers is CC BY-NC (non-commercial).
+#### Covers of any clip (SheetSage2, optional, non-commercial)
+
+**Cover in Another Style** follows a score. Flash songs have their own; any other clip (a Foundation loop, an imported recording, a stem) can be covered once ACE Music has [SheetSage2](https://huggingface.co/m-a-p/SheetSage2), which transcribes the clip's melody and chords first (ACE Music 0.1.2 or newer). Its weights are **CC BY-NC 4.0: non-commercial use only**, so covers made through it are for non-commercial use too. Set it up once, outside Musica1 (about 2.6 GB, a CUDA GPU recommended):
+
+```powershell
+mkdir ..\ACE-Music\sheetsage2; cd ..\ACE-Music\sheetsage2
+uvx --from "huggingface_hub[cli]" hf download m-a-p/SheetSage2 --local-dir SheetSage2
+uvx --from "huggingface_hub[cli]" hf download m-a-p/MERT-v2-FullSong --local-dir MERT-v2-FullSong
+uv venv --python 3.11 .venv
+uv pip install --python .venv\Scripts\python.exe torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python .venv\Scripts\python.exe -r SheetSage2\requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match
+acemusic sheetsage2 "$PWD"     # registers the folder with ACE Music; acemusic sheetsage2 (no folder) shows the state
+```
+
+Then **Cover in Another Style** is enabled for every clip (its tooltip says SheetSage2 writes the score first). The cover is made from the clip's whole file (up to 10 minutes) and lasts as long as it (at least 10 s). Measured on an RTX 4090: an 8 s loop transcribed in 9 s, the whole cover in 14 s. The transcription is cached per file version (`.musica1_cache/scores/`), so the next cover of the same clip skips it; the file is uploaded to ACE Music only for the transcription and deleted from its library right after.
+
+**Licence (summary; the [full text](https://github.com/ACE-Music/ACE-Music-V1-Flash) is binding).** The code is Apache-2.0. The weights are under the *ACE Music v1 Flash Community License*: commercial use is free up to USD 500,000 annual revenue (above that, a separate licence); offering the model to others as a service mainly for generating music (a site, app or API) needs a separate licence whatever your revenue; outputs must not be used to train other AI models; the acceptable-use policy forbids, among other things, imitating a real singer's voice without consent. ACE Music claims no rights in outputs; you are responsible for them and how you use them. Musica1 does not ship the weights; you download them under that licence. The optional SheetSage2 transcriber that ACE Music uses for covers of any clip is CC BY-NC 4.0 (non-commercial).
 
 ### ACE-Step 1.5 (optional)
 
@@ -275,7 +292,7 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 - **Regenerate Region**: a new take of that part of a clip, on a new track. Only the original clip is muted, for A/B; nothing is deleted.
 - **Extend Clip**: continues a clip by 2, 4, 8 or 16 bars.
 - **Rewrite From Playhead** (ACE Music Flash songs): keeps the song up to the playhead and writes the rest again, as a new take on its own track (the original is muted for A/B).
-- **Cover in Another Style** (ACE Music Flash songs): the same melody, chords and lyrics as a new song in the style you describe, on its own track.
+- **Cover in Another Style** (ACE Music Flash songs; any clip with SheetSage2, see above): the same melody, chords and lyrics as a new song in the style you describe, on its own track.
 - **Add Part Over Region**: a bass, drums or other part generated against the mix of the region.
 - **Extract Instrument**: isolates one instrument from a clip.
 - **Full Song Draft**: a whole song from a prompt and optional lyrics, at the project tempo and key.

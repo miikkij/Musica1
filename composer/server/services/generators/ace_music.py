@@ -45,7 +45,7 @@ import logging
 import httpx
 
 import composer.server.config as _config
-from composer.server.services import abc, analysis
+from composer.server.services import abc, analysis, filecache
 from composer.server.services.generators.ace_step import time_signature_numerator
 from composer.server.services.generators.base import (
     GenerationCancelled,
@@ -93,6 +93,10 @@ ATTRIBUTION = {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Son
 PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "seed", "write_score", "count",
           "source_session", "keep_seconds", "source_clip"}
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
+COVER_STATUS_TTL = 15.0      # "not ready" is asked again after this; "ready" after COVER_READY_TTL
+COVER_READY_TTL = 120.0
+COVER_STATUS_TIMEOUT = 10.0  # GET /api/cover checks the SheetSage2 environment: ~1.8 s on 0.1.2      # s: how long "SheetSage2 ready" is trusted (GET /api/cover)
+TRANSCRIBE_TIMEOUT = 600.0   # s: SheetSage2 on a long song, with model loading
 STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Composing"}
 
 
@@ -421,7 +425,8 @@ class AceMusicGenerator:
                 "keep_seconds": {"type": "number", "minimum": 1, "x-widget": "hidden", "x-modes": ["retake"],
                                  "description": "Seconds of the song kept; the rest is written again"},
                 "source_clip": {"type": "string", "x-widget": "hidden", "x-modes": ["cover"],
-                                "description": "Clip whose score (<stem>.abc) the cover follows"},
+                                "description": "Clip whose score the cover follows: its own (<stem>.abc), else "
+                                               "SheetSage2's transcription (when set up in ACE Music)"},
                 "write_score": {"type": "boolean", "title": "Score first", "default": True, "x-advanced": True,
                                 "description": "Write an ABC score before the audio (keeps the song on its key "
                                                "and form; about 1 s slower)"},
@@ -479,7 +484,8 @@ class AceMusicGenerator:
             body["seed"] = seed
         if cover:
             # The model follows the score (tempo, key, metre, melody, chords) in a new style.
-            body["score"] = cover["score"]
+            if cover["score"] is not None:
+                body["score"] = cover["score"]
             body.pop("bpm", None)
             body.pop("keyscale", None)
             body.pop("timesignature", None)
@@ -488,29 +494,109 @@ class AceMusicGenerator:
 
         self._check_ready()
         request.count = count
-        request.prepared = {"body": body, "meta": {"prompt": prompt, **({"coverOf": cover["clip"]} if cover else {})}}
+        meta = {"prompt": prompt}
+        if cover:
+            meta.update(coverOf=cover["clip"], coverScore="sheetsage2" if cover["source"] != "score" else "own")
+        request.prepared = {"body": body, "meta": meta,
+                            **({"transcribe": cover["wav"]} if cover and cover["source"] == "transcribe" else {})}
         return request
 
+    # ── Covers of any clip (SheetSage2 in ACE Music) ──────────────────────────
+    def sheetsage_ready(self, fresh: bool = False) -> bool:
+        """Whether ACE Music has SheetSage2 set up (GET /api/cover). Cached: the answer
+        takes ~1.8 s (ACE Music checks the SheetSage2 environment), and the listing asks often."""
+        now = self.clock()
+        cached = getattr(self, "_cover_status", None)
+        if cached and not fresh and now - cached[0] < (COVER_READY_TTL if cached[1] else COVER_STATUS_TTL):
+            return cached[1]
+        ready = False
+        try:
+            with self._client(COVER_STATUS_TIMEOUT) as c:
+                data = self._json(c.get("/api/cover"))
+            ready = bool(isinstance(data, dict) and data.get("ready"))
+        except (httpx.HTTPError, GenerationFailed):
+            ready = False
+        self._cover_status = (now, ready)
+        return ready
+
+    def features(self) -> dict:
+        """coverAny: a cover can follow any clip (SheetSage2 transcribes it), not only a Flash song."""
+        ok, _ = self.available()
+        return {"coverAny": bool(ok and self.sheetsage_ready())}
+
+    def _transcribe(self, wav: Path, report: Any = None) -> str:
+        """SheetSage2's score of a file, through ACE Music: upload it as a song, ask for its
+        score, delete the upload again. Cached per file version under <cache>/scores/."""
+        key = filecache.file_key(wav)
+        cached = filecache.read_bytes("scores", key, ".abc")
+        if cached:
+            return cached.decode("utf-8", errors="replace")
+        if report:
+            report(0.0, "Transcribing the score (SheetSage2)")
+        from urllib.parse import quote
+        try:
+            with self._client(120.0) as c:
+                up = self._json(c.post("/api/library/upload", content=wav.read_bytes(),
+                                       headers={"X-Filename": quote(wav.name)}))
+            sid = up.get("id") if isinstance(up, dict) else None
+            if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+                raise GenerationFailed(f"ACE Music returned no song id for the upload: {str(up)[:200]}")
+            try:
+                with self._client(TRANSCRIBE_TIMEOUT) as c:
+                    data = self._json(c.post(f"/api/sessions/{sid}/score", json={}))
+            finally:
+                try:  # the upload was only a vehicle for the score: keep ACE Music's library clean
+                    with self._client(10.0) as c:
+                        c.post("/api/library", json={"action": "delete_song", "id": sid})
+                except httpx.HTTPError:
+                    log.warning("could not delete the uploaded song %s from ACE Music", sid)
+        except httpx.HTTPError as e:
+            raise GenerationFailed(f"ACE Music not reachable while transcribing: {e}") from e
+        except GenerationFailed as e:
+            if getattr(e, "status", None) == 409:
+                raise GenerationFailed("SheetSage2 is not set up in ACE Music (acemusic sheetsage2 <folder>; README)") from e
+            raise
+        abc_text = data.get("abc") if isinstance(data, dict) else None
+        if not isinstance(abc_text, str) or "K:" not in abc_text:
+            raise GenerationFailed("SheetSage2 returned no score")
+        filecache.write_bytes("scores", key, ".abc", abc_text.encode("utf-8"))
+        return abc_text
+
     def _cover_source(self, p: dict) -> dict:
-        """The song a cover follows: a clip (Flash take) with its score next to it (<stem>.abc),
-        its length, and its lyrics when ACE Music still has the song."""
+        """The song a cover follows: the clip's file, with its own score next to it (<stem>.abc,
+        a Flash take), else a SheetSage2 transcription (cached, or made when the job runs), its
+        length, and its lyrics when ACE Music still has the song."""
         clip = str(p.get("source_clip") or "")
         if not clip:
-            raise GeneratorInputError("A cover needs source_clip (a song ACE Music Flash made)")
+            raise GeneratorInputError("A cover needs source_clip (the clip to cover)")
         wav = resolve_clip(clip)
-        score_path = wav.with_suffix(".abc")
-        if not score_path.is_file():
-            raise GeneratorInputError("This clip has no score: covers follow the score ACE Music Flash wrote "
-                                      "with the song (made with Score first)")
-        score = score_path.read_text(encoding="utf-8", errors="replace")
-        if len(score.encode("utf-8")) > 48_000:
-            raise GeneratorInputError("The score is too long to send (ACE Music takes 64 kB requests)")
         import soundfile as sf
         try:
             info = sf.info(str(wav))
         except Exception as e:  # noqa: BLE001
             raise GeneratorInputError(f"Can't read {clip}: {e}") from e
-        out = {"clip": clip, "score": score, "duration": round(min(600.0, max(10.0, info.frames / info.samplerate)), 2)}
+        seconds = info.frames / info.samplerate
+        if seconds > 600:
+            raise GeneratorInputError("A cover follows at most 10 minutes of audio")
+        score_path = wav.with_suffix(".abc")
+        score, source = None, "score"
+        if score_path.is_file():
+            score = score_path.read_text(encoding="utf-8", errors="replace")
+        else:
+            cached = filecache.read_bytes("scores", filecache.file_key(wav), ".abc")
+            if cached:
+                score, source = cached.decode("utf-8", errors="replace"), "sheetsage2"
+            elif not self.sheetsage_ready(fresh=True):
+                raise GeneratorInputError(
+                    "This clip has no score of its own. To cover any clip, set up SheetSage2 in ACE Music "
+                    "(acemusic sheetsage2 <folder>; README: Covers of any clip). Its weights are non-commercial "
+                    "(CC BY-NC 4.0).")
+            else:
+                source = "transcribe"  # SheetSage2 runs in the job (it takes a while)
+        if score is not None and len(score.encode("utf-8")) > 48_000:
+            raise GeneratorInputError("The score is too long to send (ACE Music takes 64 kB requests)")
+        out = {"clip": clip, "score": score, "source": source, "wav": str(wav),
+               "duration": round(min(600.0, max(10.0, seconds)), 2)}
         sid = str(p.get("source_session") or "")
         if SESSION_ID.fullmatch(sid):
             try:
@@ -580,6 +666,9 @@ class AceMusicGenerator:
         body = prep["body"]
         count = request.count
         report = ProgressReporter(ctx)
+        if prep.get("transcribe"):   # a cover of a clip without a score: SheetSage2 first
+            body = {**body, "score": self._transcribe(Path(prep["transcribe"]), report)}
+            report.check_cancel()
         group = f"acemusic_{int(time.time())}_{body.get('seed', 0)}" if count > 1 else None
         items = []
         for i in range(count):
@@ -601,6 +690,7 @@ class AceMusicGenerator:
             meta = self._meta(request.mode, prep["meta"]["prompt"], song, sid, take_body)
             if prep["meta"].get("coverOf"):
                 meta["coverOf"] = prep["meta"]["coverOf"]
+                meta["coverScore"] = prep["meta"].get("coverScore", "own")
             if group:
                 meta.update(group=group, take=i + 1)
             midi = self._write_score(path, song, meta)

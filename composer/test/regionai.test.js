@@ -105,12 +105,23 @@ describe('cover a Flash song in another style', () => {
     expect(coverPlan(song)).toEqual({
       params: { source_clip: 'ACE-Music/Songs/s.wav', source_session: 'a'.repeat(32) },
       place: { startTime: 8, offset: 0 },
+      transcribe: false,
     });
     expect(coverPlan({ ...song, meta: { score: 'x.abc' } }).params).toEqual({ source_clip: 'ACE-Music/Songs/s.wav' });
   });
 
   it('explains that other clips have no score', () => {
-    expect(coverPlan({ filename: 'Loops/a.wav', meta: { prompt: 'x' } }).error).toMatch(/only Flash songs/);
+    expect(coverPlan({ filename: 'Loops/a.wav', meta: { prompt: 'x' } }).error).toMatch(/only Flash songs.*SheetSage2/);
+  });
+
+  it('covers any clip when the generator can transcribe it (SheetSage2)', () => {
+    const loop = { filename: 'Loops/a.wav', startTime: 4, offset: 1.5, duration: 3, meta: { prompt: 'x' } };
+    expect(coverPlan(loop, { coverAny: true })).toEqual({
+      params: { source_clip: 'Loops/a.wav' }, place: { startTime: 4, offset: 0 }, transcribe: true,
+    });
+    // A Flash song made without Score first has a session but no score file: transcribed too.
+    expect(coverPlan({ ...loop, meta: { aceMusicSession: 'b'.repeat(32) } }, { coverAny: true }).transcribe).toBe(true);
+    expect(coverPlan({ meta: {} }, { coverAny: true }).error).toBeTruthy();
   });
 });
 

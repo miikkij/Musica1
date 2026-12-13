@@ -51,10 +51,12 @@ function applyClipState() {
   }
   const cover = states['ai-cover'];
   if (cover?.enabled) {
-    const plan = coverPlan(menuClip);
+    const plan = coverPlan(menuClip, { coverAny: Boolean(cover.generator.features?.coverAny) });
     setItemState('ai-cover', plan.error
       ? { disabled: true, title: plan.error }
-      : { disabled: false, title: `Same melody and chords in another style (${cover.generator.name})` });
+      : { disabled: false, title: plan.transcribe
+        ? `Same melody and chords in another style; SheetSage2 writes the score first (${cover.generator.name})`
+        : `Same melody and chords in another style (${cover.generator.name})` });
   }
 }
 
@@ -89,7 +91,7 @@ export function regionActionCommands(getClip) {
     { id: 'ai-extend', label: 'AI: Extend the selected clip', group: 'AI', enabled: needsClip, keywords: 'continue outpaint', run: run('ai-extend') },
     { id: 'ai-add-part', label: 'AI: Add a part (over the region)', group: 'AI', keywords: 'lego layer instrument', run: run('ai-add-part') },
     { id: 'ai-retake', label: 'AI: Rewrite the selected song from the playhead', group: 'AI', enabled: needsClip, keywords: 'retake redo ace music flash', run: run('ai-retake') },
-    { id: 'ai-cover', label: 'AI: Cover the selected song in another style...', group: 'AI', enabled: needsClip, keywords: 'restyle arrangement ace music flash', run: run('ai-cover') },
+    { id: 'ai-cover', label: 'AI: Cover the selected clip in another style...', group: 'AI', enabled: needsClip, keywords: 'restyle arrangement ace music flash sheetsage2 transcribe', run: run('ai-cover') },
     { id: 'ai-extract', label: 'AI: Extract an instrument from the selected clip', group: 'AI', enabled: needsClip, keywords: 'stem isolate', run: run('ai-extract') },
     { id: 'ai-song', label: 'AI: Full song draft...', group: 'AI', keywords: 'ace step lyrics vocals', run: () => runRegionAction('ai-song') },
   ];
@@ -257,7 +259,7 @@ export async function runRegionAction(action, { clip = null } = {}) {
       return;
     }
     case 'ai-cover': {
-      const plan = coverPlan(clip);
+      const plan = coverPlan(clip, { coverAny: Boolean(state.generator?.features?.coverAny) });
       if (plan.error) {
         toast(plan.error, 'warning', 6000);
         return;
