@@ -151,7 +151,7 @@ export async function saveProjectUI(projectState, { saveAs = false } = {}) {
 
 /** True when no other saved project has this name (case-insensitive, as on Windows), or the user agrees to replace it. */
 async function confirmOverwrite(name) {
-  let existing = [];
+  let existing;
   try {
     existing = await listProjects();
   } catch {

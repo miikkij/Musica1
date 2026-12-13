@@ -22,6 +22,10 @@ test('record a take onto a new track, then into a take lane of a busy track', as
   await expect(page.locator('#btn-rec')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await getTransport(page)).playing).toBe(true);
   await page.waitForTimeout(1200);
+  // An empty project keeps playing while recording (no auto-stop at the end of the content).
+  const tr = await getTransport(page);
+  expect(tr.playing).toBe(true);
+  expect(tr.playhead).toBeGreaterThan(0.5);
   await page.keyboard.press('Alt+r');
   await expect(page.locator('#btn-rec')).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
