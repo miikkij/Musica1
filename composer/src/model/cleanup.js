@@ -6,7 +6,8 @@
 export function projectFiles(doc) {
   const out = new Set();
   for (const track of doc?.tracks || []) {
-    for (const clip of track.clips || []) {
+    const lanes = [track.clips || [], ...(track.takes || []).map((t) => t.clips || [])];
+    for (const clip of lanes.flat()) {
       if (clip.filename) out.add(clip.filename);
       const from = clip.meta?.derivedFrom;
       if (typeof from === 'string') out.add(from);

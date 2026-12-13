@@ -19,6 +19,7 @@ import { clampTrackHeight } from './trackheader.js';
 import { fadeProgressFields, FADE_PROGRESS_KEYS } from './fades.js';
 import { sanitizeClipGain } from './mix.js';
 import { sanitizeEq, sanitizeSend } from './effects.js';
+import { sanitizeSynth } from './midiclip.js';
 
 export const PROJECT_VERSION = 2;
 export const TRACK_COLORS = ['#e94560', '#533483', '#0f3460', '#4caf82', '#fbbc04', '#17a2b8', '#dc3545', '#ff6b35'];
@@ -28,7 +29,7 @@ export const FALLBACK_CLIP_BARS = 4;
 const PROJECT_KEYS = ['version', 'name', 'bpm', 'timeSignature', 'masterVolume', 'loopRegion', 'markers', 'generationOpts', 'tracks'];
 const TRACK_KEYS = ['id', 'name', 'color', 'volume', 'pan', 'mute', 'solo', 'reference', 'eq', 'reverb', 'height', 'automation', 'clips', 'takes'];
 const CLIP_KEYS = ['id', 'filename', 'startTime', 'offset', 'duration', 'loopCount', 'phase', 'fadeIn', 'fadeOut',
-  ...FADE_PROGRESS_KEYS, 'gain', 'meta', 'mute'];
+  ...FADE_PROGRESS_KEYS, 'gain', 'synth', 'meta', 'mute'];
 /** Legacy keys consumed by migration; dropped instead of preserved. */
 const LEGACY_PROJECT_KEYS = ['engine', 'nextTrackId', 'nextClipId', 'pixelsPerSecond'];
 const LEGACY_TRACK_KEYS = ['muted', 'automationVisible', 'takesVisible'];
@@ -107,6 +108,8 @@ function migrateClip(c, ctx) {
     // Partial fades (model/fades.js): sanitised; absent = a plain fade.
     ...fadeProgressFields({ ...c, fadeIn: num(c.fadeIn, 0), fadeOut: num(c.fadeOut, 0) }),
     gain: sanitizeClipGain(c.gain),
+    // MIDI clip (model/midiclip.js): the notes and instrument its audio was rendered from.
+    ...(sanitizeSynth(c.synth) ? { synth: sanitizeSynth(c.synth) } : {}),
     meta: isObj(c.meta) ? { ...c.meta } : {},
     mute: c.mute === true,
     extra: pickExtra(c, CLIP_KEYS, LEGACY_CLIP_KEYS),
@@ -217,6 +220,7 @@ function serializeClip(c) {
     ...fadeProgressFields(c),
     // Clip gain in dB (contract 2, multiplies the fade envelope); omitted at unity.
     ...(sanitizeClipGain(c.gain) !== 0 ? { gain: sanitizeClipGain(c.gain) } : {}),
+    ...(c.synth ? { synth: { instrument: c.synth.instrument, notes: c.synth.notes.map(n => ({ ...n })) } } : {}),
     meta: { ...(c.meta || {}) },
     // Per-clip mute (e.g. the original under a regenerated region); omitted when off.
     ...(c.mute ? { mute: true } : {}),

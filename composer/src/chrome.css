@@ -690,3 +690,8 @@ button.dialog-list-item:focus-visible {
 /* The focusable timeline (engine/keyboard.js): a ring only for keyboard focus. */
 #playlist-container:focus { outline: none; }
 #playlist-container:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* Piano-roll editor (features/piano-roll.js). */
+.piano-roll-bar { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; font-size: 12px; }
+.piano-roll-canvas { cursor: crosshair; }
+.piano-roll-canvas:focus-visible { outline: 2px solid var(--focus); }

@@ -32,6 +32,7 @@ import { initTakeLanes, takeLaneCommands, toggleTakeLanes, takeLanesMenuState, r
 import { initGenerateRegion, generateRegionCommands } from './features/generate-region.js';
 import { openTrackEffects } from './features/track-effects.js';
 import { initSections, sectionCommands, setSectionMenuMarker } from './features/sections.js';
+import { initMidiTracks, midiTrackCommands, refreshMidiClipMenu } from './features/midi-tracks.js';
 import { cleanupCommands } from './features/cleanup.js';
 import { initServerPeaks } from './features/peaks.js';
 import { showTrackColorPopover, isTrackColorPopoverOpen } from './features/track-color.js';
@@ -291,6 +292,7 @@ initReference();
 initTakeLanes();
 initGenerateRegion();
 initSections();
+initMidiTracks();
 
 // ── Project new / save / load / export ────────────────────────────────────────
 // New and Load ask first only when there are unsaved changes (showDialog, never confirm()).
@@ -458,6 +460,7 @@ playlistContainer.addEventListener('contextmenu', (e) => {
     menuClipId = (hit.clip || getSelectedClip()).id;
     menuClipIds = clips.map(c => c.id);
     refreshRegionClipMenu(findClip(menuClipId));
+    refreshMidiClipMenu(findClip(menuClipId));
     const n = clips.length;
     const many = (one, verb) => (n > 1 ? `${verb} ${n} Clips` : one);
     setItemText('clip-mute', clips.every(c => c.mute) ? many('Unmute Clip', 'Unmute') : many('Mute Clip', 'Mute'));
@@ -740,6 +743,7 @@ registerActions([
   ...takeLaneCommands(),
   ...generateRegionCommands(),
   ...sectionCommands(),
+  ...midiTrackCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
   ...timelineKeyCommands(),

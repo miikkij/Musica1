@@ -489,7 +489,7 @@ export async function placeGeneratedClip({
  */
 export async function placeBounced({
   filename, startTime, trackName, afterTrackId = null, muteTrackId = null, muteClipIds = [],
-  meta = {}, label = 'Bounce', expectGeneration = null,
+  meta = {}, label = 'Bounce', expectGeneration = null, synth = null,
 }) {
   const checkStale = () => {
     if (activeLoad) throw new StaleDocumentError('A project is loading');
@@ -507,6 +507,7 @@ export async function placeBounced({
   const clip = {
     id: newId(), trackId: track.id, filename, startTime: Math.max(0, startTime), offset: 0,
     duration: buffer.duration, loopCount: 1, meta: { ...meta }, extra: {}, buffer, missing: false,
+    ...(synth ? { synth } : {}),
   };
   track.clips.push(clip);
   const mutedTrack = muteTrackId ? findTrack(muteTrackId) : null;
@@ -617,6 +618,21 @@ export function setClipGains(gains, label = 'Clip gain') {
   }
   if (changed) commit(label);
   return changed;
+}
+
+/**
+ * A MIDI clip's new notes or instrument, with the render that plays them (POST /api/midi/render).
+ * Loads the render first; one undo entry. Throws a StaleDocumentError when the clip is gone.
+ */
+export async function setClipSynth(clipId, synth, filename, label = 'Edit notes') {
+  const buffer = await loadAudioBuffer(filename);
+  const clip = findClip(clipId);
+  if (!clip) throw new StaleDocumentError('The clip was deleted');
+  finishGesture();
+  Object.assign(clip, { synth, filename, buffer, missing: false });
+  missingFiles.delete(filename);
+  commit(label);
+  return clip;
 }
 
 /** Set the loop count of several clips. One undo entry. */

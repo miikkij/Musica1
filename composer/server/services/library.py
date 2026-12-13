@@ -18,7 +18,8 @@ from composer.server.services import events
 AUDIO_EXTENSIONS = {".wav"}
 # Keybed instrument internals: hundreds of per-note samples that would flood the
 # library. They are still servable by path; they just aren't listed.
-EXCLUDED_DIRS = {"Keybed_Source", "Layered_Keybed_Source", "Sampler_Exports"}
+# MIDI/: renders of MIDI clips (services/synth.py), played by their clips, not library items.
+EXCLUDED_DIRS = {"Keybed_Source", "Layered_Keybed_Source", "Sampler_Exports", "MIDI"}
 
 POLL_SECONDS = 2.0
 

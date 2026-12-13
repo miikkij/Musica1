@@ -31,6 +31,14 @@ export async function measureLoudness(project, { start, end } = {}) {
   }));
 }
 
+/** POST /api/midi/render: {filename, duration, cached} of a MIDI clip's notes with an instrument. */
+export async function renderMidi(notes, instrument, length) {
+  return handleResponse(await request('/midi/render', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ notes, instrument, length }), timeoutMs: 2 * 60_000,
+  }));
+}
+
 /** GET /api/health: {status, version, build}. */
 export async function fetchHealth() {
   return handleResponse(await request('/health', { timeoutMs: 5000 }));
