@@ -65,3 +65,31 @@ def test_length_is_checked_before_decoding(client, tmp_generations, monkeypatch)
     resp = client.post("/api/clips/import?name=long.flac", content=wav_bytes(seconds=0.5, fmt="FLAC"))
     assert resp.status_code == 422 and "min long" in resp.json()["detail"]
     assert decoded == []
+
+
+def test_concurrent_imports_of_one_name_never_overwrite_each_other(tmp_generations, monkeypatch):
+    import threading
+    real = importer.filecache.write_audio_atomic
+    barrier = threading.Barrier(4)
+
+    def slow_write(*a, **k):     # every import holds its name while the others look for one
+        barrier.wait(timeout=5)
+        return real(*a, **k)
+
+    monkeypatch.setattr(importer.filecache, "write_audio_atomic", slow_write)
+    names = []
+    threads = [threading.Thread(target=lambda: names.append(
+        importer.import_audio(tmp_generations, "same.wav", wav_bytes())["filename"])) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(names) == ["Imported/same.wav", "Imported/same_2.wav", "Imported/same_3.wav", "Imported/same_4.wav"]
+    assert not list((tmp_generations / "Imported").glob(".*"))      # the name markers are gone
+
+
+def test_windows_device_names_are_not_used(client, tmp_generations):
+    for name in ["CON.wav", "nul.flac", "com1.wav", "AUX"]:
+        filename = client.post(f"/api/clips/import?name={name}", content=wav_bytes()).json()["filename"]
+        assert filename.endswith("_.wav"), filename
+    assert importer.safe_stem("Conan.wav") == "Conan"

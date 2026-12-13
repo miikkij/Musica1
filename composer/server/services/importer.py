@@ -7,14 +7,16 @@ WAV clip (contract 1). Names are sanitised and never overwrite an existing file.
 from __future__ import annotations
 
 import io
+import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
 from composer.server.services import filecache
-from composer.server.services.paths import rel_posix
+from composer.server.services.paths import is_windows_reserved, rel_posix
 
 IMPORT_DIR = "Imported"
 MAX_IMPORT_BYTES = 200 * 1024 * 1024
@@ -29,17 +31,34 @@ def safe_stem(original_name: str) -> str:
     """A file-system safe stem from the uploaded file's name (no folders, no dots at the ends)."""
     base = str(original_name or "").replace("\\", "/").rsplit("/", 1)[-1]
     stem = Path(base).stem if "." in base else base
-    stem = re.sub(r"[^\w\- ]+", "_", stem).strip(" ._")
-    return stem[:80] or "audio"
+    stem = re.sub(r"[^\w\- ]+", "_", stem).strip(" ._")[:80] or "audio"
+    return f"{stem}_" if is_windows_reserved(stem) else stem   # "CON" would open the console
 
 
-def free_path(folder: Path, stem: str) -> Path:
-    candidate = folder / f"{stem}.wav"
-    n = 2
-    while candidate.exists():
-        candidate = folder / f"{stem}_{n}.wav"
-        n += 1
-    return candidate
+@contextmanager
+def reserved_path(folder: Path, stem: str):
+    """A free <stem>[_n].wav that no other import can take meanwhile: a dot-named marker
+    (.<name>.reserve, never listed) created with O_EXCL claims the name until the WAV is
+    written. Checking for a free name and writing later let two imports take the same one."""
+    n = 1
+    while True:
+        candidate = folder / (f"{stem}.wav" if n == 1 else f"{stem}_{n}.wav")
+        marker = folder / f".{candidate.name}.reserve"
+        try:
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            n += 1
+            continue
+        os.close(fd)
+        if candidate.exists():
+            marker.unlink(missing_ok=True)
+            n += 1
+            continue
+        try:
+            yield candidate
+        finally:
+            marker.unlink(missing_ok=True)
+        return
 
 
 def import_audio(gen_dir: Path, original_name: str, data: bytes) -> dict:
@@ -68,6 +87,6 @@ def import_audio(gen_dir: Path, original_name: str, data: bytes) -> dict:
     np.clip(audio, -1.0, 1.0, out=audio)
     folder = Path(gen_dir) / IMPORT_DIR
     folder.mkdir(parents=True, exist_ok=True)
-    target = free_path(folder, safe_stem(original_name))
-    filecache.write_audio_atomic(target, audio, sr, subtype="PCM_24")
+    with reserved_path(folder, safe_stem(original_name)) as target:
+        filecache.write_audio_atomic(target, audio, sr, subtype="PCM_24")
     return {"filename": rel_posix(gen_dir, target), "duration": round(seconds, 3), "sampleRate": sr}

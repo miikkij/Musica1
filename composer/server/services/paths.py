@@ -61,6 +61,11 @@ def rel_posix(base: Path, path: Path) -> str:
     return Path(path).resolve().relative_to(Path(base).resolve()).as_posix()
 
 
+def is_windows_reserved(name: str) -> bool:
+    """CON, NUL, COM1... (with any extension): names Windows maps to devices."""
+    return name.split(".")[0].strip().upper() in _WINDOWS_RESERVED
+
+
 def validate_project_name(name: str) -> str:
     """Whitelist project names: word chars, dash, space, dot; 1-64 chars; no leading dot."""
     if (
@@ -68,7 +73,7 @@ def validate_project_name(name: str) -> str:
         or not _PROJECT_NAME_RE.fullmatch(name)
         or name.startswith(".")
         or name.endswith((".", " "))
-        or name.split(".")[0].strip().upper() in _WINDOWS_RESERVED
+        or is_windows_reserved(name)
     ):
         _reject("Invalid project name (allowed: letters, digits, _ - . and space; max 64; no leading dot)")
     return name
