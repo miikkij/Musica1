@@ -10,8 +10,9 @@ name = "musica1"
 version = "0.2.0"
 description = "AI music composition suite: RC Stable Audio Tools + multi-track Composer"
 readme = "README.md"
-# The upstream ML stack (torch 2.5.1, numpy<2, librosa<=0.10) targets CPython 3.10.
-requires-python = "==3.10.*"
+# CPython 3.11 (3.10 reached end of life in October 2026). numpy<2 and librosa<=0.10 still
+# hold the stack below 3.12.
+requires-python = "==3.11.*"
 dependencies = [
     # ── Upstream stable-audio-tools (mirrors setup.py) ──
     "alias-free-torch<=0.0.6",
@@ -36,18 +37,22 @@ dependencies = [
     "soxr",
     "scipy>=1.10,<1.12",
     "setuptools<81",
-    "torch==2.5.1",
-    "torchaudio==2.5.1",
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
     # Transitive (k-diffusion, clip-anytorch), listed so it comes from the same CUDA index as torch.
-    "torchvision==0.20.1",
+    "torchvision==0.23.0",
     "torchmetrics<=0.11.4",
     "tqdm",
-    "transformers>=5.10,<5.19",  # >=5.10: security fixes; 5.19+ needs torch>=2.6 (torch.accelerator), we run 2.5.1
+    "transformers>=5.10,<6",  # >=5.10: security fixes
     "v-diffusion-pytorch<=0.0.2",
     "vector-quantize-pytorch<=1.9.14",
     "wandb<=0.15.4",
     "x-transformers<1.27.0",
     "basic_pitch==0.4.0",
+    # basic-pitch's MIDI model runs on ONNX Runtime everywhere but macOS (Core ML): its own
+    # requirement of tensorflow<2.15.1 on Python 3.11 is overridden away below (TensorFlow
+    # 2.15 needs protobuf>=3.20, descript-audiotools pins <3.20, and it is a ~500 MB install).
+    "onnxruntime; sys_platform != 'darwin'",
     "hffs",
     # ── Musica1 Composer backend ──
     "fastapi>=0.115,<1",
@@ -97,7 +102,7 @@ dev = [
 include = ["stable_audio_tools*", "composer*"]
 
 [tool.uv]
-# CUDA 12.1 PyTorch wheels on Windows/Linux; macOS uses PyPI (MPS/CPU builds).
+# CUDA 12.8 PyTorch wheels on Windows/Linux (RTX 50-series needs cu128); macOS uses PyPI (MPS/CPU builds).
 # macOS means Apple Silicon: PyTorch has had no Intel-Mac wheels since 2.3, so an Intel-Mac
 # split can't be resolved (newer uv refuses it).
 environments = [
@@ -106,15 +111,19 @@ environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
+# basic-pitch asks for TensorFlow on Python 3.11 but runs its ONNX model just as well
+# (onnxruntime above); a marker no environment matches drops the requirement.
+override-dependencies = ["tensorflow; sys_platform == 'emscripten'"]
+
 [[tool.uv.index]]
-name = "pytorch-cu121"
-url = "https://download.pytorch.org/whl/cu121"
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cu121", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
-torchaudio = [{ index = "pytorch-cu121", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
-torchvision = [{ index = "pytorch-cu121", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torchaudio = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -126,7 +135,7 @@ markers = [
 
 # Lint only our own code (composer/); stable_audio_tools is upstream's and kept as-is for merges.
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 120
 include = ["composer/**/*.py"]
 extend-exclude = ["composer/node_modules"]

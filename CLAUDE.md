@@ -79,7 +79,7 @@ cd composer && npm run gate                  # RELEASE GATE: ruff, pytest, eslin
 
 ### Python dependencies
 
-`pyproject.toml` is the source of truth, `uv.lock` pins it (Python 3.10, `.python-version`). Add with `uv add`; heavy ML goes in the `audio-ml` extra. After any dependency change, load a model in `run_gradio.py` and generate once before merging. Pins, caps and env overrides: `docs/dependencies.md`.
+`pyproject.toml` is the source of truth, `uv.lock` pins it (Python 3.11, `.python-version`; torch 2.8 + CUDA 12.8). Add with `uv add`; heavy ML goes in the `audio-ml` extra. After any dependency change, load a model in `run_gradio.py` and generate once before merging. Pins, caps and env overrides: `docs/dependencies.md`.
 
 ## Git remotes
 

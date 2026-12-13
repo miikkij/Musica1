@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Musica1 setup for macOS / Linux. Needs only uv: it brings its own Python 3.10.
+# Musica1 setup for macOS / Linux. Needs only uv: it brings its own Python 3.11.
 cd "$(dirname "$0")"
 echo
 if command -v uv >/dev/null 2>&1; then
-  exec uv run --no-project --python 3.10 setup_musica1.py
+  exec uv run --no-project --python 3.11 setup_musica1.py
 fi
 if command -v python3 >/dev/null 2>&1; then
   exec python3 setup_musica1.py   # it explains how to install uv

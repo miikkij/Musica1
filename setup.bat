@@ -3,10 +3,10 @@ title Musica1 Setup
 cd /d "%~dp0"
 echo.
 
-:: Needs only uv: it brings its own Python 3.10 (no system Python required).
+:: Needs only uv: it brings its own Python 3.11 (no system Python required).
 where uv >nul 2>nul
 if not errorlevel 1 (
-    uv run --no-project --python 3.10 setup_musica1.py
+    uv run --no-project --python 3.11 setup_musica1.py
     pause
     exit /b %errorlevel%
 )

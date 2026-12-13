@@ -78,12 +78,12 @@ def check_python():
         info("")
         tip("Download: https://www.python.org/downloads/")
         if platform.system() == "Windows":
-            tip("Or:       winget install Python.Python.3.10")
+            tip("Or:       winget install Python.Python.3.11")
         return False
 
     ok(f"Python {ver_str} (runs this script)")
     if (v.major, v.minor) != (3, 10):
-        info("Musica1 itself runs on Python 3.10; uv downloads it into .venv automatically.")
+        info("Musica1 itself runs on Python 3.11; uv downloads it into .venv automatically.")
     return True
 
 
@@ -241,18 +241,18 @@ def setup_python_env():
     header("7/9  Python packages")
     venv_dir = os.path.join(PROJECT_DIR, ".venv")
 
-    # Create a Python 3.10 venv (uv downloads 3.10 if the system lacks it)
+    # Create a Python 3.11 venv (uv downloads 3.11 if the system lacks it)
     if not os.path.exists(venv_dir):
-        info("Creating virtual environment (.venv/, Python 3.10)...")
-        success, _ = run(["uv", "venv", "--python", "3.10", ".venv"], cwd=PROJECT_DIR, capture=False)
+        info("Creating virtual environment (.venv/, Python 3.11)...")
+        success, _ = run(["uv", "venv", "--python", "3.11", ".venv"], cwd=PROJECT_DIR, capture=False)
         if not success:
             fail("Failed to create virtual environment")
-            tip("Try manually: cd Musica1 && uv venv --python 3.10 .venv")
+            tip("Try manually: cd Musica1 && uv venv --python 3.11 .venv")
             return False
 
     ok("Virtual environment (.venv/)")
 
-    # Install everything from uv.lock. On Windows/Linux the lock pins the CUDA 12.1
+    # Install everything from uv.lock. On Windows/Linux the lock pins the CUDA 12.8
     # PyTorch wheels (they also run on CPU); macOS gets the regular MPS/CPU build.
     info("Installing Python packages from uv.lock (first time may take 5-10 minutes)...")
     success, _ = run(["uv", "sync"], cwd=PROJECT_DIR, capture=False, timeout=None)

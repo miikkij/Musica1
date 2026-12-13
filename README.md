@@ -33,9 +33,9 @@ Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stab
 | | Minimum | Notes |
 |---|---|---|
 | **OS** | Windows 10/11, Linux, macOS | Developed and tested on Windows 11 + NVIDIA. macOS (Apple Silicon) and Linux are supported by upstream; the Composer is not regularly tested there |
-| **GPU** | NVIDIA with 8 GB VRAM | Foundation-1.2 needs about 7 GB. CPU and Apple MPS work, but slowly. ACE-Step adds roughly 5–10 GB (idle models can be kept in system RAM) |
+| **GPU** | NVIDIA with 8 GB VRAM (driver 570+) | Foundation-1.2 needs about 7 GB. CPU and Apple MPS work, but slowly. ACE-Step adds roughly 5–10 GB (idle models can be kept in system RAM) |
 | **Disk** | ~15 GB | Python environment ~6 GB, a few GB per model. ACE-Step models add ~15 GB |
-| **Software** | Node.js 22.12+, Git | Python 3.10 is installed for you by [uv](https://docs.astral.sh/uv/). FFmpeg is needed only for MP3 export |
+| **Software** | Node.js 22.12+, Git | Python 3.11 is installed for you by [uv](https://docs.astral.sh/uv/). FFmpeg is needed only for MP3 export |
 
 ---
 
@@ -55,7 +55,7 @@ cd Musica1
 | **Windows** | Double-click `setup.bat` |
 | **macOS / Linux** | `./setup.sh` |
 
-The script checks your system and installs everything: Python 3.10 (through [uv](https://docs.astral.sh/uv/), the only thing you need beforehand; without it the script says how to get it), the Python packages (with CUDA PyTorch on NVIDIA machines), and the Composer frontend. If something is missing, it tells you exactly what to install and where to get it.
+The script checks your system and installs everything: Python 3.11 (through [uv](https://docs.astral.sh/uv/), the only thing you need beforehand; without it the script says how to get it), the Python packages (with CUDA PyTorch on NVIDIA machines), and the Composer frontend. If something is missing, it tells you exactly what to install and where to get it.
 
 ### 3. Start Musica1
 
@@ -302,15 +302,15 @@ Most keys can also be set with `MUSICA1_*` environment variables, for example `M
 
 ## 🔧 Manual installation
 
-Musica1 runs on **Python 3.10**. Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`:
+Musica1 runs on **Python 3.11**. Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`:
 
 ```bash
-uv venv --python 3.10 .venv   # uv downloads Python 3.10 if needed
+uv venv --python 3.11 .venv   # uv downloads Python 3.11 if needed
 uv sync                       # installs exactly what uv.lock pins
 cd composer && npm ci && npm run build
 ```
 
-On Windows and Linux the lock uses the **CUDA 12.1** builds of `torch 2.5.1`, `torchaudio` and `torchvision` from the PyTorch index. macOS gets the regular PyPI builds (MPS/CPU).
+On Windows and Linux the lock uses the **CUDA 12.8** builds of `torch 2.8`, `torchaudio` and `torchvision` from the PyTorch index (RTX 50-series cards need CUDA 12.8; the NVIDIA driver must be 570 or newer). macOS (Apple Silicon) gets the regular PyPI builds (MPS/CPU).
 
 **Optional extra:** `uv sync --extra audio-ml` adds stem separation (Demucs), neural beat tracking (beat_this) and high-quality stretch (Signalsmith). Without it, BPM/key analysis and stretching fall back to librosa, and only stem separation is unavailable.
 

@@ -29,7 +29,40 @@ def test_only_files_from_configured_repos_are_trusted(repo, monkeypatch):
     assert _trusted_ckpt("anywhere/model.ckpt")
 
 
-def test_untrusted_ckpt_is_refused_before_unpickling(repo):
+class Payload:
+    """Not a tensor: needs a full unpickle (as a malicious .ckpt would)."""
+    def __reduce__(self):
+        return (dict, ())
+
+
+def test_untrusted_weights_only_ckpt_loads(repo):
+    import torch
+    path = repo / "models" / "someone-finetune" / "model.ckpt"
+    path.parent.mkdir(parents=True)
+    torch.save({"state_dict": {"w": torch.ones(2)}}, path)
+    assert torch.equal(load_ckpt_state_dict(str(path))["w"], torch.ones(2))
+
+
+def test_untrusted_ckpt_needing_code_is_refused(repo):
+    import torch
+    path = repo / "models" / "x" / "evil.ckpt"
+    path.parent.mkdir(parents=True)
+    torch.save({"state_dict": {}, "extra": Payload()}, path)
+    with pytest.raises(RuntimeError, match="Refusing to load"):
+        load_ckpt_state_dict(str(path))
+
+
+def test_trusted_ckpt_needing_code_still_loads(repo):
+    import torch
+    path = repo / "models" / "adlb-Audialab_EDM_Elements" / "model.ckpt"
+    path.parent.mkdir(parents=True)
+    torch.save({"state_dict": {"w": torch.zeros(1)}, "extra": Payload()}, path)
+    assert "w" in load_ckpt_state_dict(str(path))
+
+
+def test_old_torch_refuses_untrusted_before_unpickling(repo, monkeypatch):
+    from stable_audio_tools.models import utils
+    monkeypatch.setattr(utils, "_weights_only_is_safe", lambda: False)
     evil = repo / "models" / "x" / "evil.ckpt"
     evil.parent.mkdir(parents=True)
     evil.write_bytes(b"not even read")

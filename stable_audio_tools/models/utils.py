@@ -4,13 +4,13 @@ from safetensors.torch import load_file
 from torch.nn.utils import remove_weight_norm
 
 def _trusted_ckpt(ckpt_path):
-    """Musica1: whether a pickled .ckpt may be loaded.
+    """Musica1: whether a pickled .ckpt may be fully unpickled (code included).
 
-    A .ckpt is a pickle and torch.load runs any code in it. weights_only=True is NOT a
-    safeguard on the locked torch 2.5.1 (CVE-2025-32434 bypasses it; fixed in torch 2.6), so
-    the trust decision is made here instead: a .ckpt is loaded only when it sits in the
+    A .ckpt is a pickle. Since torch 2.6, torch.load(weights_only=True) is a real safeguard
+    (CVE-2025-32434 fixed), so every .ckpt is first loaded that way. Only a checkpoint that
+    needs more than tensors is unpickled fully, and only when it is trusted: it sits in the
     folder the built-in downloader made for one of the repos listed in config.json "hffs"
-    (models/<owner>-<repo>/...), or when MUSICA1_TRUST_CKPT=1. Prefer .safetensors.
+    (models/<owner>-<repo>/...), or MUSICA1_TRUST_CKPT=1. Prefer .safetensors.
     """
     import json
     import os
@@ -31,18 +31,36 @@ def _trusted_ckpt(ckpt_path):
     return False
 
 
+def _weights_only_is_safe():
+    """torch.load(weights_only=True) is bypassable before torch 2.6 (CVE-2025-32434)."""
+    major, minor = (int(x) for x in torch.__version__.split("+")[0].split(".")[:2])
+    return (major, minor) >= (2, 6)
+
+
+def _load_ckpt(ckpt_path):
+    refuse = RuntimeError(
+        f"Refusing to load {ckpt_path}: this .ckpt needs code to load (not only weights), and it was "
+        "not downloaded from a repo listed in config.json \"hffs\". Use a .safetensors version, add "
+        "its repo to config.json and download it from the app, or set MUSICA1_TRUST_CKPT=1 if you "
+        "trust this file."
+    )
+    if not _weights_only_is_safe():
+        if not _trusted_ckpt(ckpt_path):
+            raise refuse
+        return torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    try:
+        return torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    except Exception as weights_error:  # pickle.UnpicklingError: it holds more than tensors
+        if not _trusted_ckpt(ckpt_path):
+            raise refuse from weights_error
+        return torch.load(ckpt_path, map_location="cpu", weights_only=False)
+
+
 def load_ckpt_state_dict(ckpt_path):
     if ckpt_path.endswith(".safetensors"):
         state_dict = load_file(ckpt_path)
     else:
-        if not _trusted_ckpt(ckpt_path):
-            raise RuntimeError(
-                f"Refusing to load {ckpt_path}: a .ckpt file can run code when loaded, and it was not "
-                "downloaded from a repo listed in config.json \"hffs\". Use a .safetensors version, add "
-                "its repo to config.json and download it from the app, or set MUSICA1_TRUST_CKPT=1 if "
-                "you trust this file."
-            )
-        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        ckpt = _load_ckpt(ckpt_path)
         state_dict = ckpt["state_dict"]
 
     return state_dict
