@@ -13,7 +13,7 @@ Musica1 is an AI music composition suite built on [RC Stable Audio Tools](https:
 | `composer/src/CLAUDE.md` | Frontend: file map, store/undo, timeline engine, playback, library, dialogs, action registry, AI action placement |
 | `composer/server/CLAUDE.md` | Backend: file map, `config.json` keys, security, generators (RC Gradio, ACE-Step, ACE Music), jobs, audio tools, import, takes/cleanup |
 | `docs/contracts.md` | What both sides must agree on: clip identifier, gain law and fades/crossfades, project format v2, SSE events, optional heavy deps |
-| `docs/dependencies.md` | Python pins and why, `audio-ml`, config overrides (env vars), advisories, upstream watch |
+| `docs/dependencies.md` | Python pins and why, `audio-ml`, config overrides (env vars), advisories, upstream watch, external generator versions |
 | `docs/known-limitations.md` | Known limitations and a feature overview |
 | `CHANGELOG.md` ("Musica1" section) | History; `README.md` is the user guide |
 
@@ -28,7 +28,7 @@ Musica1/
 │   ├── server/                          # FastAPI backend          -> composer/server/CLAUDE.md
 │   ├── src/                             # Vanilla JS frontend      -> composer/src/CLAUDE.md
 │   ├── test/ tests/ e2e/                # Vitest / pytest / Playwright (e2e/integration: real backend)
-│   ├── scripts/                         # gate.mjs (release gate), check-node.mjs
+│   ├── scripts/                         # gate.mjs (release gate), check-node.mjs, screenshots.mjs (README images)
 │   └── dist/                            # Built frontend (served by FastAPI)
 ├── generations/ projects/ models/       # Clips (shared by both apps), saved projects, model weights
 ├── config.json                          # Shared config (keys: composer/server/CLAUDE.md)
@@ -60,7 +60,7 @@ cd composer && npx vite                      # Vite dev server on :3000, proxies
 cd composer && npm run build                 # production build; the backend then serves dist/
 ```
 
-`start.bat` / `start.sh` do all of it (build only when a source is newer than `dist/`; npm is needed only then). Stop any `npx vite` you started from `composer/` before `npm ci` on Windows (a running Vite locks the rolldown binary, EPERM). First-time e2e setup: `cd composer && npx playwright install chromium`.
+`start.bat` / `start.sh` do all of it (build only when a source is newer than `dist/`; npm is needed only then). Stop any `npx vite` you started from `composer/` before `npm ci` on Windows (a running Vite locks the rolldown binary, EPERM). First-time e2e setup: `cd composer && npx playwright install chromium`. After UI changes that show in the README images, run `node scripts/screenshots.mjs` from `composer/` (backend + `npx vite` running).
 
 ### Tests
 

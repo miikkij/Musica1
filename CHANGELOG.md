@@ -9,6 +9,10 @@ Changes in this fork, on top of the upstream releases listed further down.
 ### Added
 - Cover in Another Style works on any clip when ACE Music has SheetSage2 set up (ACE Music 0.1.2): the clip is transcribed to a score first (cached per file), then covered. SheetSage2's weights are CC BY-NC 4.0 (non-commercial); README "Covers of any clip" has the setup.
 - `GET /api/generators` lists a generator's `features` (ACE Music: `coverAny`).
+- `composer/scripts/screenshots.mjs` makes the README screenshots again from the running app (a demo project in a throwaway browser profile).
+
+### Changed
+- README: new screenshots (recording, take lanes, track effects, MIDI piano roll, ACE Music in the Generate panel), Highlights and requirements brought up to date with 0.3.0 and ACE Music; the feature overview in `docs/known-limitations.md` too.
 
 ## [0.3.0] - 2026-12-13 — the Composer grows up: generators, ACE Music, take lanes, MIDI, recording
 

@@ -2,7 +2,7 @@
 
 **A local AI music studio.** Generate loops, one-shots and full songs from text prompts, then arrange, mix and export them in a browser-based multi-track DAW. Everything runs on your own computer: no cloud APIs, no accounts.
 
-![Musica1 Composer: a six-track arrangement with section markers, a bar ruler, waveforms with fades, BPM/key badges, a volume automation lane, track meters and the ACE-Step generate panel](docs/images/composer.png)
+![Musica1 Composer: a six-track arrangement with Intro/Build/Drop/Outro section markers on a bar ruler, waveforms with fades and BPM/key badges, a volume automation lane, a track with EQ and reverb (FX), two take lanes under the Lead track, and the Generate panel set to ACE Music Flash with its Stop button and ACE Music credit](docs/images/composer.png)
 
 Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stable-audio-tools) (RoyalCities' fork of Stability AI's Stable Audio Tools) and adds the **Composer**: a canvas DAW with a generation hub, timeline AI actions and audio analysis tools.
 
@@ -12,19 +12,22 @@ Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stab
 
 ## ✨ Highlights
 
-- **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, trim/split/fades, multi-select with copy/paste, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, loop region, metronome and count-in.
-- **Fast workflow.** Section markers on a bar ruler, level meters with a loudness readout, a position display, a command palette (Ctrl+K), and a clip library with search, filters and one-click preview.
+- **Multi-track Composer.** Canvas timeline with multi-clip tracks, loop-extend, trim/split/fades and crossfades, multi-select with copy/paste, undo/redo, live mixer (volume, pan, mute/solo, master), volume automation, clip gain, track EQ and reverb, loop region, metronome and count-in. Every edit also works from the keyboard.
+- **Record, comp and layer.** Record your microphone onto a track or a take lane, stack takes and comp the best parts with crossfades, play a clip's MIDI with a built-in instrument and edit it in a piano roll, bounce tracks and clips, A/B your mix against a reference song.
+- **Fast workflow.** Section markers on a bar ruler (each section can carry its own prompt), level meters with a loudness readout, a position display, a command palette (Ctrl+K), and a clip library with search, filters, favourites and one-click preview. Import your own audio by dropping files on the timeline.
 - **Generation hub.** Generate loops, one-shots, variations and full songs from inside the Composer as background jobs with progress and cancel. Generators: [Foundation-1.2](https://huggingface.co/RoyalCities/Foundation-1) via the Gradio app, and optionally [ACE Music](https://acemusic.ai) V1 Flash (whole songs in seconds, at the project's tempo, key and metre) and [ACE-Step 1.5](https://github.com/ACE-Step/ACE-Step-1.5).
-- **Timeline AI.** Regenerate a region, extend a clip, add a part over a region, extract an instrument, draft a whole song.
+- **Timeline AI.** Regenerate a region, extend a clip, add a part over a region, extract an instrument, draft a whole song, generate takes into the loop region or for every section, rewrite a song from the playhead, cover any clip in another style.
 - **Audio tools.** BPM, key and loudness analysis shown as badges, Match Project Tempo and Transpose (Signalsmith Stretch), Split to Stems (Demucs).
 - **Mastered export.** WAV or MP3 with an optional loudness target (−14 / −16 / −9 LUFS) and a true-peak limiter. Hot mixes are limited, never clipped.
 - **Everything from upstream.** Prompt builders, BPM/bar and key conditioning, automatic MIDI conversion, keybed instruments for DecentSampler/SFZ, batch generation.
 
 | Sidebar: generate panel and clip library | Clip menu with AI and audio tools |
 |:---:|:---:|
-| <img src="docs/images/sidebar.png" alt="Sidebar with the ACE-Step full-song generate form, library search and filter chips, and clips with BPM and key badges" width="240"> | <img src="docs/images/context-menu.png" alt="Clip context menu with Split, Duplicate, Mute, Loop, Tempo and Key submenus and the AI submenu open" width="460"> |
-| **Export: format, loudness, range, file name** | **Command palette (Ctrl+K)** |
-| <img src="docs/images/export-dialog.png" alt="Export dialog with format, loudness target, range and file name" width="420"> | <img src="docs/images/command-palette.png" alt="Command palette filtering actions with shortcut hints" width="420"> |
+| <img src="docs/images/sidebar.png" alt="Sidebar with the ACE Music Flash full-song form, its running state and Stop button, the Songs by ACE Music credit, library search, filter chips and clips with BPM and key badges" width="240"> | <img src="docs/images/context-menu.png" alt="Clip context menu (Split, Duplicate, Mute, Loop, Show MIDI, Tempo and Key, Gain, Bounce, Move to a Take Lane, MIDI) with the AI submenu open; Cover in Another Style and Split to Stems are enabled, the ACE-Step actions are greyed out because ACE-Step isn't running" width="460"> |
+| **Export: format, bit depth, loudness, range, stems** | **Command palette (Ctrl+K)** |
+| <img src="docs/images/export-dialog.png" alt="Export dialog with WAV or MP3, WAV bit depth, loudness target, range, one mix or one file per track, and the file name" width="420"> | <img src="docs/images/command-palette.png" alt="Command palette searching for take: take-lane and generation commands, unavailable ones greyed out with the reason" width="420"> |
+| **MIDI clip: piano roll** | **Track effects: EQ and reverb send** |
+| <img src="docs/images/piano-roll.png" alt="Edit notes dialog: a piano roll of a chord clip's MIDI on a 1/16 grid at 128 BPM, with the instrument picker and Download .mid" width="420"> | <img src="docs/images/track-effects.png" alt="Track effects dialog for the Pluck track: low shelf, mid peak and frequency, high shelf and reverb send sliders" width="420"> |
 
 ---
 
@@ -33,8 +36,8 @@ Musica1 builds on [RC Stable Audio Tools](https://github.com/RoyalCities/RC-stab
 | | Minimum | Notes |
 |---|---|---|
 | **OS** | Windows 10/11, Linux, macOS | Developed and tested on Windows 11 + NVIDIA. macOS (Apple Silicon) and Linux are supported by upstream; the Composer is not regularly tested there |
-| **GPU** | NVIDIA with 8 GB VRAM (driver 570+) | Foundation-1.2 needs about 7 GB. CPU and Apple MPS work, but slowly. ACE-Step adds roughly 5–10 GB (idle models can be kept in system RAM) |
-| **Disk** | ~15 GB | Python environment ~6 GB, a few GB per model. ACE-Step models add ~15 GB |
+| **GPU** | NVIDIA with 8 GB VRAM (driver 570+) | Foundation-1.2 needs about 7 GB. CPU and Apple MPS work, but slowly. ACE Music Flash needs about 9 GB in low-VRAM mode (both fit on a 24 GB GPU); ACE-Step adds roughly 5–10 GB (idle models can be kept in system RAM) |
+| **Disk** | ~15 GB | Python environment ~6 GB, a few GB per model. ACE Music adds ~15 GB (environment and models), SheetSage2 ~2.6 GB, ACE-Step ~15 GB |
 | **Software** | Node.js 22.12+, Git | Python 3.11 is installed for you by [uv](https://docs.astral.sh/uv/). FFmpeg is needed only for MP3 export |
 
 ---
@@ -124,7 +127,7 @@ Then open:
 - **Generate panel**: pick the generator and mode (Loop, One-shot, Variations ×N, Full song). The form follows the generator's parameters. Progress shows the queue position, with Cancel and a list of recent generations
 - **Variations** land as a group in the library; **Audition** plays the takes one after another
 - **Match tempo**: Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the panel offers to generate at the nearest one and stretch the result to yours
-- **Timeline AI actions** (ACE-Step): Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument, Full Song Draft. Each is a single undo step
+- **Timeline AI actions** (ACE-Step): Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument; Full Song Draft (ACE-Step or ACE Music). Each is a single undo step
 - **ACE Music V1 Flash** (optional): full songs and variations at the project tempo and key, Rewrite From Playhead, Cover in Another Style (of any clip with SheetSage2), the song's score as MIDI, and listening while it writes; Start/Stop it from the Generate panel
 - **Sampler options, prompt guide, random prompt, tag autocomplete** (the autocomplete works with screen readers; Enter accepts a suggestion)
 
@@ -186,7 +189,7 @@ The Composer talks to generation backends over HTTP and lists only what is reach
 | Generator | What it adds | Needs |
 |---|---|---|
 | **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a timeline clip | `run_gradio.py` running (port 7860) |
-| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft | Separate install, ~10 GB of models, a GPU with 10 GB or more |
+| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft, Rewrite From Playhead and Cover in Another Style (any clip with the optional, non-commercial SheetSage2); the song's score as MIDI | Separate install (acemusic 0.1.2), ~10 GB of models, a GPU with 10 GB or more |
 | **ACE-Step 1.5** (MIT) | Full songs with lyrics; timeline actions Regenerate Region, Extend, Add Part, Extract Instrument | Separate install, ~15 GB of models, NVIDIA GPU (CUDA 12.8 driver) |
 | Stable Audio 3 | Not wired in yet; see [the feasibility notes](docs/superpowers/specs/2026-10-09-sa3-feasibility.md) | Gated Hugging Face weights |
 
@@ -407,6 +410,8 @@ cd composer && npm run e2e:integration      # the built page against the real ba
 cd composer && npm run gate                 # everything CI runs, in order
 ```
 
+**README screenshots.** With the backend and `npx vite` running (start ACE Music too, to show it in the Generate panel), `cd composer && node scripts/screenshots.mjs` builds a demo project from the default Foundation loops in a throwaway browser profile and writes `docs/images/*.png` (your own autosave and projects are never touched).
+
 **Architecture**
 
 ```
@@ -418,7 +423,7 @@ Browser
         ├── /api/events          server-sent events: clips, job progress
         ├── /api/jobs            background jobs: list, status, cancel
         ├── /api/generators      available generators and capabilities
-        ├── /api/generate        start a generation job (Gradio or ACE-Step)
+        ├── /api/generate        start a generation job (Gradio, ACE Music or ACE-Step)
         ├── /api/clips           list/serve WAVs, Send to Composer notify
         ├── /api/clips/…/peaks   waveform peaks
         ├── /api/analyze         BPM, beats, key, loudness
@@ -426,6 +431,9 @@ Browser
         ├── /api/stems           stem separation job
         ├── /api/project         save/load/list/delete projects
         ├── /api/export          mix to WAV/MP3, loudness target, per-track stems
+        ├── /api/bounce          render a range into a new clip; /api/loudness measures one
+        ├── /api/midi            render MIDI clip notes with the built-in instruments
+        ├── /api/effects         the shared reverb's impulse response
         ├── /api/cleanup         trash and unused derived files
         ├── /api/health          status and version
         └── /api/diagnostics     versions, paths, generators, log tail (Help > Copy diagnostics)

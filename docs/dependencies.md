@@ -27,3 +27,18 @@ dependencies only: the Python pins need the model-load check above.
 last merged; the weekly `Upstream watch` workflow opens an issue when upstream main moves, with
 `tools/upstream_deps.py` comparing upstream's setup.py with `pyproject.toml` (run it locally with
 `uv run --no-project --python 3.12 tools/upstream_deps.py [<sha>]`). After merging, update the file.
+
+## External generators
+
+Installed outside this repo with their own environments; none of their dependencies go in
+`pyproject.toml`. Versions Musica1 was last checked against (2026-12-13):
+
+| Generator | Version | Where | Notes |
+|---|---|---|---|
+| Foundation-1 / 1.2 | HF `RoyalCities/Foundation-1` @ `7b10fbbb` | `models/` (upstream downloader) | Runs in the Gradio app (our venv) |
+| ACE Music V1 Flash | `acemusic` 0.1.2 | `../ACE-Music/bin/acemusic.exe` or `%USERPROFILE%\.local\bin` | Its own uv-managed Python 3.13 environment (`acemusic setup`); update: rerun the install line, then `acemusic setup` |
+| SheetSage2 (for ACE Music covers of any clip) | HF `m-a-p/SheetSage2` + `m-a-p/MERT-v2-FullSong` | any folder, registered with `acemusic sheetsage2 <folder>` | Its own Python 3.11 venv: torch 2.8.0+cu128, transformers 4.45.2 (`SheetSage2/requirements.txt`); weights CC BY-NC 4.0 |
+| ACE-Step 1.5 | `ca1e85f` | `../ACE-Step-1.5` (`ace_step_dir`) | Its own Python 3.11 venv, torch 2.7.1+cu128 |
+
+The weekly `Upstream watch` covers only RC Stable Audio Tools; check the others by hand (ACE
+Music's GitHub releases, `git fetch` in ACE-Step, the HF repo's commit).
