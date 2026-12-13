@@ -57,6 +57,20 @@ export function showHelp() {
       <tr><td>Right-click clip</td><td>Context menu: Split Here, Duplicate, Mute, Loop ▸, AI ▸, Show MIDI, Tempo &amp; Key ▸ (Analyze, Set Key, Match Tempo, Transpose), Delete; acts on the whole selection. Arrow keys, Enter and Esc work in it</td></tr>
     </table>
 
+    <h4>Timeline from the keyboard</h4>
+    <p>Tab to the timeline (or click it); then:</p>
+    <table>
+      <tr><td>${keysOf('tl-prev')} ${keysOf('tl-next')}</td><td>Previous / next clip on the track</td></tr>
+      <tr><td>${keysOf('tl-up')} ${keysOf('tl-down')}</td><td>A clip on the track above / below</td></tr>
+      <tr><td>${keysOf('tl-nudge-left')} ${keysOf('tl-nudge-right')}</td><td>Move the selected clips one snap-grid step (0.1 s with Snap off)</td></tr>
+      <tr><td>${keysOf('tl-track-up')} ${keysOf('tl-track-down')}</td><td>Move the selected clips to the track above / below</td></tr>
+      <tr><td>${keysOf('tl-end-shorter')} ${keysOf('tl-end-longer')}</td><td>Trim or extend the clip end (extending loops it)</td></tr>
+      <tr><td>${keysOf('tl-start-earlier')} ${keysOf('tl-start-later')}</td><td>Extend or trim the clip start</td></tr>
+      <tr><td>${keysOf('tl-fade-in-more')} ${keysOf('tl-fade-in-less')} / ${keysOf('tl-fade-out-more')} ${keysOf('tl-fade-out-less')}</td><td>Fade in / out 50 ms longer (Alt: shorter)</td></tr>
+      <tr><td>${keysOf('tl-seek-clip')}</td><td>Playhead to the selected clip</td></tr>
+    </table>
+    <p>A screen reader hears the selected clip after each of these keys.</p>
+
     <h4>Markers and sections</h4>
     <table>
       <tr><td>Right-click ruler</td><td>Add Marker (Intro, Verse, Chorus, ... presets)</td></tr>

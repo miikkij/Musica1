@@ -91,6 +91,7 @@ import {
   zoomToFit,
   setFollowPlayhead,
   getFollowPlayhead,
+  timelineFocused, walk, nudge, moveTrack as moveClipsTrack, trim, fade, seekToClip,
 } from './engine.js';
 import {
   doc, subscribe, isRestoring, undo, redo, historyInfo, resetHistory, currentSnapshotJson,
@@ -737,6 +738,7 @@ registerActions([
   ...generateRegionCommands(),
   ...regionActionCommands(() => getSelectedClip()),
   ...cleanupCommands(),
+  ...timelineKeyCommands(),
 ]);
 
 // Menu items that mirror an action show its shortcut (Split Here ~ S, Delete ~ Del, ...).
@@ -760,9 +762,35 @@ document.addEventListener('keydown', (e) => {
   if (isTrackColorPopoverOpen() || isContextMenuOpen()) return; // they handle their own keys
   const action = actionForEvent(e);
   if (!action) return;
+  if (action.scope === 'timeline' && !timelineFocused()) return; // e.g. arrows in a list keep their meaning
   if (action.preventDefault) e.preventDefault();
   action.run(); // keys run even when "disabled" in the palette: the action explains itself
 });
+
+/** Keyboard-only timeline (engine/keyboard.js): these keys work while the timeline has focus. */
+function timelineKeyCommands() {
+  const group = 'Timeline (keyboard)';
+  const k = (id, keys, label, run) => ({ id, keys, label, run, group, scope: 'timeline', palette: false });
+  return [
+    k('tl-prev', ['ArrowLeft'], 'Select the previous clip on the track', () => walk('left')),
+    k('tl-next', ['ArrowRight'], 'Select the next clip on the track', () => walk('right')),
+    k('tl-up', ['ArrowUp'], 'Select a clip on the track above', () => walk('up')),
+    k('tl-down', ['ArrowDown'], 'Select a clip on the track below', () => walk('down')),
+    k('tl-nudge-left', ['Alt+ArrowLeft'], 'Move the selected clips one grid step earlier', () => nudge(-1)),
+    k('tl-nudge-right', ['Alt+ArrowRight'], 'Move the selected clips one grid step later', () => nudge(1)),
+    k('tl-track-up', ['Alt+ArrowUp'], 'Move the selected clips to the track above', () => moveClipsTrack(-1)),
+    k('tl-track-down', ['Alt+ArrowDown'], 'Move the selected clips to the track below', () => moveClipsTrack(1)),
+    k('tl-end-shorter', ['Shift+ArrowLeft'], 'Trim the clip end one grid step earlier', () => trim('end', -1)),
+    k('tl-end-longer', ['Shift+ArrowRight'], 'Extend the clip end one grid step (loops on)', () => trim('end', 1)),
+    k('tl-start-earlier', ['Ctrl+Shift+ArrowLeft'], 'Extend the clip start one grid step earlier', () => trim('start', -1)),
+    k('tl-start-later', ['Ctrl+Shift+ArrowRight'], 'Trim the clip start one grid step later', () => trim('start', 1)),
+    k('tl-fade-in-more', ['I'], 'Lengthen the fade in by 50 ms', () => fade('in', 1)),
+    k('tl-fade-in-less', ['Alt+I'], 'Shorten the fade in by 50 ms', () => fade('in', -1)),
+    k('tl-fade-out-more', ['O'], 'Lengthen the fade out by 50 ms', () => fade('out', 1)),
+    k('tl-fade-out-less', ['Alt+O'], 'Shorten the fade out by 50 ms', () => fade('out', -1)),
+    k('tl-seek-clip', ['Enter'], 'Put the playhead at the selected clip', () => seekToClip()),
+  ];
+}
 
 /** Split the selected clip(s) under the playhead (one undo step). */
 function splitAtPlayhead() {

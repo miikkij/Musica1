@@ -16,7 +16,7 @@ import { serializeProject, deserializeProject, TRACK_COLORS, FALLBACK_CLIP_BARS 
 import { DEFAULT_TIME_SIGNATURE, barDuration } from './model/timebase.js';
 import { clipEnd, contentEnd, loopCountForLength } from './model/loop.js';
 import { insertPoint, deletePoint } from './model/automation.js';
-import { splitClipFields } from './model/clipedit.js';
+import { splitClipFields, trimStartFields } from './model/clipedit.js';
 import { AI_SEAM_FADE, seamEdges, declickOptions, plainFadeProgress } from './model/fades.js';
 import { groupSpan } from './model/selection.js';
 import { sanitizeClipGain } from './model/mix.js';
@@ -713,6 +713,67 @@ export function loopClipUntil(clipId, end) {
   const clip = findClip(clipId);
   if (!clip) return;
   setClipLoopCount(clipId, loopCountForLength(end - clip.startTime, clip.duration), 'Loop to fill');
+}
+
+// ── Keyboard edits (engine/keyboard.js): one undo step per key burst (coalesceKey) ─────
+
+/** Move clips by `dt` seconds (never before 0, the group keeps its spacing). */
+export function nudgeClips(clipIds, dt, { coalesceKey = null } = {}) {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  if (!clips.length || !dt) return false;
+  const shift = Math.max(dt, -Math.min(...clips.map(c => c.startTime)));
+  if (Math.abs(shift) < 1e-9) return false;
+  for (const c of clips) c.startTime += shift;
+  commit(`Nudge ${plural(clips.length, 'clip')}`, { coalesceKey });
+  return true;
+}
+
+/** Move clips `delta` tracks up (−) or down (+); nothing when any would leave the tracks. */
+export function moveClipsByTracks(clipIds, delta) {
+  const moves = clipIds.map(id => {
+    const from = doc.tracks.indexOf(trackOfClip(id));
+    return { id, from, to: from + delta };
+  }).filter(m => m.from >= 0);
+  if (!moves.length || moves.some(m => m.to < 0 || m.to >= doc.tracks.length)) return false;
+  for (const m of moves) {
+    const src = doc.tracks[m.from];
+    const i = src.clips.findIndex(c => c.id === m.id);
+    const [clip] = src.clips.splice(i, 1);
+    clip.trackId = doc.tracks[m.to].id;
+    doc.tracks[m.to].clips.push(clip);
+  }
+  commit(`Move ${plural(moves.length, 'clip')} to another track`);
+  return true;
+}
+
+/**
+ * Trim a clip's start (`which` 'start': left trim, as the left-edge drag) or end ('end':
+ * shorten, or loop on past the file, as the right-edge drag) by `dt` seconds.
+ */
+export function trimClipBy(clipId, which, dt, { coalesceKey = null } = {}) {
+  const clip = findClip(clipId);
+  if (!clip || !dt) return false;
+  if (which === 'start') {
+    Object.assign(clip, trimStartFields(clip, clip.startTime + dt));
+  } else {
+    clip.loopCount = loopCountForLength(clipEnd(clip) + dt - clip.startTime, clip.duration);
+  }
+  commit(which === 'start' ? 'Trim clip start' : 'Trim clip end', { coalesceKey });
+  return true;
+}
+
+/** Lengthen (+) or shorten (−) the fade in or out of clips by `dt` seconds (a plain fade again). */
+export function adjustFades(clipIds, which, dt, { coalesceKey = null } = {}) {
+  const clips = clipIds.map(findClip).filter(Boolean);
+  if (!clips.length) return false;
+  for (const c of clips) {
+    const len = clipEnd(c) - c.startTime;
+    const key = which === 'in' ? 'fadeIn' : 'fadeOut';
+    c[key] = Math.max(0, Math.min(len, (c[key] || 0) + dt));
+    Object.assign(c, plainFadeProgress(which));
+  }
+  commit(which === 'in' ? 'Clip fade in' : 'Clip fade out', { coalesceKey });
+  return true;
 }
 
 export function removeTrack(trackId) {

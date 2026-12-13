@@ -142,6 +142,7 @@ Then open:
 - **Save/Load** as JSON (format v2; older files are migrated), with dates in the list, Delete a saved project..., browser autosave, New Project
 - **Project name and save state** in the header: click the name to rename, a dot while there are unsaved changes, "Saved 12:04" after a save; New/Load warn only when something would be lost
 - **Command palette** (`Ctrl+K`): search and run every command, with its shortcut
+- **Keyboard-only timeline**: Tab to the timeline, then arrows select clips, Alt+arrows move them (snap grid or track), Shift/Ctrl+Shift+arrows trim, I/O set fades; a screen reader hears the selected clip
 - **Keyboard and screen readers**: the context menu, palette and dialogs work from the keyboard, dialogs keep focus inside, text is at least 11 px, reduced motion is respected
 
 ### Keyboard shortcuts

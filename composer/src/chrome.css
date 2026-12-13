@@ -681,3 +681,12 @@ button.dialog-list-item:focus-visible {
 .fx-label { color: var(--text-muted); }
 .fx-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
 .fx-note { color: var(--text-muted); font-size: 11px; margin: 6px 0 0; }
+
+/* Screen-reader only text (the timeline's live region). */
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+/* The focusable timeline (engine/keyboard.js): a ring only for keyboard focus. */
+#playlist-container:focus { outline: none; }
+#playlist-container:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
