@@ -274,3 +274,31 @@ export function tempoMismatch(generator, mode, project) {
   for (const v of allowed) if (Math.abs(v - bpm) < Math.abs(nearest - bpm)) nearest = v;
   return { requested: bpm, nearest, allowed };
 }
+
+/**
+ * Generate into the loop region: how the Generate panel's request changes so N takes fit
+ * the region. Variations mode with `count` takes; a `bars` choice (the smallest allowed
+ * that covers the region, else the largest) or a `duration` in seconds (the region,
+ * within the field's limits). Generators without Variations can't do it.
+ * @returns {{mode: 'variations', values: object} | {error: string}}
+ */
+export function regionRequest(generator, regionSeconds, barSeconds, count) {
+  if (!panelModes(generator).includes('variations')) {
+    return { error: `${generator?.name || 'This generator'} can't make variations: pick one that can (RC Gradio, ACE Music)` };
+  }
+  const props = generator.params_schema?.properties || {};
+  const values = {};
+  const c = props.count || {};
+  values.count = Math.max(c.minimum ?? 2, Math.min(c.maximum ?? 8, Math.round(count)));
+  if (props.bars && appliesTo(props.bars, 'variations')) {
+    const want = regionSeconds / barSeconds;
+    const choices = (props.bars.enum || []).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    if (choices.length) values.bars = choices.find((b) => b >= want - 0.01) ?? choices[choices.length - 1];
+    else values.bars = Math.max(1, Math.ceil(want - 0.01));
+  }
+  if (props.duration && appliesTo(props.duration, 'variations')) {
+    const d = props.duration;
+    values.duration = Math.max(d.minimum ?? 1, Math.min(d.maximum ?? 600, Math.ceil(regionSeconds)));
+  }
+  return { mode: 'variations', values };
+}

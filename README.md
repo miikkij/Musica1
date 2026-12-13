@@ -98,6 +98,7 @@ Then open:
 - **Trim, split, fades**: drag a clip's left edge to trim its start (also on loops), `S` or Split Here to cut it, drag the top corners for equal-power fades. Every clip edge gets a 5 ms de-click ramp; export renders exactly the same fades
 - **Multi-clip editing**: Shift/Ctrl-click or rubber-band (Move mode) to select several clips, then move them as a group, duplicate, delete, or copy/cut/paste them at the playhead
 - **Undo/redo**: every document edit, up to 200 steps
+- **Generate into the loop region** (timeline menu): N variations from the Generate panel's generator and prompt, sized for the region, land as take lanes with the first one on the track
 - **Take lanes and comping**: stack takes under a track (clip menu ▸ Move to a Take Lane, or Generate into Loop Region), then pick the best take for each part: draw a loop region and double-click a take (or its menu ▸ Use This Take for the Loop Region); the piece goes onto the track with crossfades, one undo step
 - **Reference track A/B**: mark an imported song as a reference (track menu); it never goes into the mix or exports, and **A/B** (`R`) switches between your mix and the reference, level-matched to your mix's loudness
 - **Bounce**: render a track (as heard), the selected clips or the loop region into one new clip under `Bounced/` on a new track, the originals muted (track and clips); one undo step
