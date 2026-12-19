@@ -12,7 +12,11 @@ Changes in this fork, on top of the upstream releases listed further down.
 - A cover through the API can have its own length (`params.duration`, 10..600 s; default: the original's length). Live: an acid house cover of a 2-minute techno song came out 5:30 long.
 - `composer/scripts/screenshots.mjs` makes the README screenshots again from the running app (a demo project in a throwaway browser profile).
 
+### Fixed
+- Rewrite From Playhead works with ACE Music 0.3: a retake always sends a seed (a random one is drawn up front), because 0.3 refuses a retake without one (HTTP 400 `'seed'`).
+
 ### Changed
+- Checked against ACE Music 0.3.2 (song, variations, retake, both covers, live listening, cancel, start/stop, live on an RTX 4090). The requests are the ones 0.1.2 documents too.
 - README: new screenshots (recording, take lanes, track effects, MIDI piano roll, ACE Music in the Generate panel), Highlights and requirements brought up to date with 0.3.0 and ACE Music; the feature overview in `docs/known-limitations.md` too.
 
 ## [0.3.0] - 2026-12-13 — the Composer grows up: generators, ACE Music, take lanes, MIDI, recording

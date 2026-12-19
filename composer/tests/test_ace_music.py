@@ -4,7 +4,8 @@ The fake reproduces the API of ACE Music V1 Flash 0.1.1 (docs/API.md, checked li
 2026-12-12): /api/identity, /api/info readiness, POST /api/sessions with a batch,
 paged /events?since=N, /wav, /stop and GET /api/sessions/{id}; and 0.1.2's SheetSage2
 path (checked live 2026-12-13): GET /api/cover, POST /api/library/upload, POST
-/api/sessions/{id}/score and POST /api/library delete_song.
+/api/sessions/{id}/score and POST /api/library delete_song. Retake requires a seed as in
+0.3.2 (checked live 2026-12-19).
 """
 import io
 import json
@@ -142,6 +143,8 @@ class FakeAceMusic:
                 return httpx.Response(200, json={"events": visible, "status": status})
             if tail == "retake":
                 body = json.loads(request.content)
+                if "seed" not in body:     # 0.3.2 answers a retake without a seed with 400 'seed'
+                    return httpx.Response(400, json={"error": "'seed'"})
                 self.retakes.append((sid, body))
                 new = f"{len(self.sessions) + 1:032x}"
                 self.sessions[new] = {"seed": body.get("seed", 5), "shown": 0, "status": "running",
@@ -592,6 +595,15 @@ def test_retake_rewrites_a_flash_song_from_a_point(client, fake, tmp_generations
     assert meta["mode"] == "retake" and meta["retakeOf"] == source and meta["keptSeconds"] == 7.98   # the real cut
     assert meta["seed"] == 99 and meta["bpm"] == 124 and meta["aceMusicSession"] != source
     assert (tmp_generations / item["filename"]).is_file()
+
+
+def test_a_retake_with_a_random_seed_sends_one_drawn_up_front(client, fake):
+    first = run_job(client, {"mode": "song", "params": {"prompt": "funk", "duration": 20}})
+    source = first["result"]["items"][0]["meta"]["aceMusicSession"]
+    job = run_job(client, {"mode": "retake", "params": {"source_session": source, "keep_seconds": 8.0, "seed": -1}})
+    assert job["state"] == "done", job
+    (sid, body), = fake.retakes
+    assert sid == source and body["seconds"] == 8.0 and 0 <= body["seed"] < 2**31
 
 
 @pytest.mark.parametrize("params, words", [

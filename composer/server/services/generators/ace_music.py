@@ -639,9 +639,8 @@ class AceMusicGenerator:
         if keep < 1 or (duration and keep > duration - 1):
             raise GeneratorInputError(f"keep_seconds must leave at least 1 s at each end"
                                       f"{f' of the {duration:.0f} s song' if duration else ''}")
-        body: dict[str, Any] = {"seconds": round(keep, 3)}
-        if seed >= 0:
-            body["seed"] = seed
+        # ACE Music 0.3 requires a seed here (0.1 chose one itself): a random seed is drawn up front.
+        body: dict[str, Any] = {"seconds": round(keep, 3), "seed": seed if seed >= 0 else random.randrange(0, 2**31)}
         request.count = 1
         request.prepared = {"retake": sid, "body": body, "source": options,
                             "meta": {"prompt": str(options.get("caption") or "")}}
