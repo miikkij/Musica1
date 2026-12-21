@@ -167,7 +167,7 @@ uv run acestep-download --model acestep-v15-base             # turbo (main) + ba
 cd E:\dev\GitHub\Musica1; .\start_ace_step.bat            # port from config.json ace_step_url (8011)
 ```
 
-- **ACE Music V1 Flash** (verified against 0.1.1 and 0.1.2, live on an RTX 4090, 2026-12-13, and 0.3.2 on 2026-12-19: song, variations, retake, both covers, live PCM, cancel, start/stop; code Apache-2.0, weights under the *ACE Music v1 Flash Community License*):
+- **ACE Music V1 Flash** (verified against 0.1.1 and 0.1.2, live on an RTX 4090, 2026-12-13, 0.3.2 on 2026-12-19 and 0.3.3 on 2026-12-22: song, variations, retake, both covers, live PCM, cancel, start/stop; code Apache-2.0, weights under the *ACE Music v1 Flash Community License*):
   - **Install:** its own `acemusic` command and uv-managed Python 3.13 environment, outside this repo (README "ACE Music V1 Flash"). `acemusic service start` (with `ACEMUSIC_LOW_VRAM=1`: ~9 GB VRAM instead of ~15, same speed); `POST /api/shutdown` frees the GPU.
   - **Finding it:** `ace_music_url` (`MUSICA1_ACE_MUSIC_URL`); without one, 23765 and then 23766–23784 (the service moves up when its port is taken), probed in parallel because a closed localhost port costs ~2 s per connect on Windows; a scan that found nothing is repeated at most every 30 s (`SCAN_RETRY`). Tests set `config.ACE_MUSIC_URL_SET = True` (conftest) so nothing scans.
   - **Health:** `/api/identity` must say `service: "acemusic"`; `/api/info` `readiness` must be `ready` (`warming`, `cold`, `failed` give the reason).

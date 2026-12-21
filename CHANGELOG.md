@@ -16,7 +16,7 @@ Changes in this fork, on top of the upstream releases listed further down.
 - Rewrite From Playhead works with ACE Music 0.3: a retake always sends a seed (a random one is drawn up front), because 0.3 refuses a retake without one (HTTP 400 `'seed'`).
 
 ### Changed
-- Checked against ACE Music 0.3.2 (song, variations, retake, both covers, live listening, cancel, start/stop, live on an RTX 4090). The requests are the ones 0.1.2 documents too.
+- Checked against ACE Music 0.3.2 and 0.3.3 (song, variations, retake, both covers, live listening, cancel, start/stop, live on an RTX 4090). The requests are the ones 0.1.2 documents too.
 - README: new screenshots (recording, take lanes, track effects, MIDI piano roll, ACE Music in the Generate panel), Highlights and requirements brought up to date with 0.3.0 and ACE Music; the feature overview in `docs/known-limitations.md` too.
 
 ## [0.3.0] - 2026-12-13 — the Composer grows up: generators, ACE Music, take lanes, MIDI, recording

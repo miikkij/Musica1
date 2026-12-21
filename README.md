@@ -189,7 +189,7 @@ The Composer talks to generation backends over HTTP and lists only what is reach
 | Generator | What it adds | Needs |
 |---|---|---|
 | **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a timeline clip | `run_gradio.py` running (port 7860) |
-| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft, Rewrite From Playhead and Cover in Another Style (any clip with the optional, non-commercial SheetSage2); the song's score as MIDI | Separate install (acemusic 0.3.2), ~10 GB of models, a GPU with 10 GB or more |
+| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft, Rewrite From Playhead and Cover in Another Style (any clip with the optional, non-commercial SheetSage2); the song's score as MIDI | Separate install (acemusic 0.3.3), ~10 GB of models, a GPU with 10 GB or more |
 | **ACE-Step 1.5** (MIT) | Full songs with lyrics; timeline actions Regenerate Region, Extend, Add Part, Extract Instrument | Separate install, ~15 GB of models, NVIDIA GPU (CUDA 12.8 driver) |
 | Stable Audio 3 | Not wired in yet; see [the feasibility notes](docs/superpowers/specs/2026-10-09-sa3-feasibility.md) | Gated Hugging Face weights |
 
@@ -255,7 +255,7 @@ acemusic service start         # loads the models (1-4 min)
 - Musica1 finds the service on port 23765 or the next ones up to 23784; set `ace_music_url` in `config.json` for another address.
 - **Next to the Gradio model on one 24 GB GPU** (RTX 4090, measured 2026-12-13, with ~6.7 GB already used by desktop apps): both fit in low-VRAM mode (19.1 GB idle, 21.9 GB at the peak of a song), but each runs slower while the other is loaded: an 8-bar Foundation loop 17 s instead of 10–13 s, a 30 s Flash song about 29 s instead of 15 s. Without low-VRAM mode Flash needs ~15 GB and doesn't fit next to Gradio. Stop ACE Music when you work with loops for a while.
 - The Composer shows the **ACE Music** link in the Generate panel while the generator is available, as the model licence requires.
-- **Updating ACE Music.** Run the install line again (it replaces `acemusic` with the latest release), then `acemusic setup` (a new release can bring a new Python environment; the models stay). Musica1 is checked against acemusic 0.3.2 (its requests are the ones 0.1.2 documents too).
+- **Updating ACE Music.** Run the install line again (it replaces `acemusic` with the latest release), then `acemusic setup` (a new release can bring a new Python environment; the models stay). Musica1 is checked against acemusic 0.3.3 (its requests are the ones 0.1.2 documents too).
 
 #### Covers of any clip (SheetSage2, optional, non-commercial)
 
