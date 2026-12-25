@@ -128,7 +128,7 @@ Then open:
 - **Variations** land as a group in the library; **Audition** plays the takes one after another
 - **Match tempo**: Foundation-1 only generates at 100/110/120/128/130/140/150 BPM. For other project tempos the panel offers to generate at the nearest one and stretch the result to yours
 - **Timeline AI actions** (ACE-Step): Regenerate Region, Extend Clip, Add Part Over Region, Extract Instrument; Full Song Draft (ACE-Step or ACE Music). Each is a single undo step
-- **ACE Music V1 Flash** (optional): full songs and variations at the project tempo and key, Rewrite From Playhead, Cover in Another Style (of any clip with SheetSage2), the song's score as MIDI, and listening while it writes; Start/Stop it from the Generate panel
+- **ACE Music V1 Flash** (optional): full songs and variations at the project tempo and key, Rewrite From Playhead, Edit Part of Song (rewrite, insert or cut out one part), Cover in Another Style (of any clip with SheetSage2), the song's score as MIDI, and listening while it writes; Start/Stop it from the Generate panel
 - **Sampler options, prompt guide, random prompt, tag autocomplete** (the autocomplete works with screen readers; Enter accepts a suggestion)
 
 **Audio tools**
@@ -189,7 +189,7 @@ The Composer talks to generation backends over HTTP and lists only what is reach
 | Generator | What it adds | Needs |
 |---|---|---|
 | **RC Gradio** (built in) | Loop, One-shot, Variations ×N, MIDI, style transfer from a timeline clip | `run_gradio.py` running (port 7860) |
-| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft, Rewrite From Playhead and Cover in Another Style (any clip with the optional, non-commercial SheetSage2); the song's score as MIDI | Separate install (acemusic 0.4.1), ~10 GB of models, a GPU with 10 GB or more |
+| **[ACE Music](https://acemusic.ai) V1 Flash** (code Apache-2.0, weights: community licence) | Full songs and song variations with lyrics, at the project tempo, key and metre; the timeline's Full Song Draft, Rewrite From Playhead, Edit Part of Song and Cover in Another Style (any clip with the optional, non-commercial SheetSage2); the song's score as MIDI | Separate install (acemusic 0.4.1), ~10 GB of models, a GPU with 10 GB or more |
 | **ACE-Step 1.5** (MIT) | Full songs with lyrics; timeline actions Regenerate Region, Extend, Add Part, Extract Instrument | Separate install, ~15 GB of models, NVIDIA GPU (CUDA 12.8 driver) |
 | Stable Audio 3 | Not wired in yet; see [the feasibility notes](docs/superpowers/specs/2026-10-09-sa3-feasibility.md) | Gated Hugging Face weights |
 
@@ -296,6 +296,7 @@ start_ace_step.bat                                  # or set "ace_step_autostart
 - **Regenerate Region**: a new take of that part of a clip, on a new track. Only the original clip is muted, for A/B; nothing is deleted.
 - **Extend Clip**: continues a clip by 2, 4, 8 or 16 bars.
 - **Rewrite From Playhead** (ACE Music Flash songs): keeps the song up to the playhead and writes the rest again, as a new take on its own track (the original is muted for A/B).
+- **Edit Part of Song...** (ACE Music Flash songs, ACE Music 0.4.1 or later): draw a region over the part first (Select mode, `3`), or put the playhead where new music should go. Then write the part again, cut it out, or insert music. A rewritten part can have new lyrics, another style and another length. To change a line, start the region where the line starts and change only that line in the lyrics. Everything else stays as it was, except up to 0.6 s next to each join. The edited song goes on its own track and the original is muted. It has no score (MIDI) when its length, lyrics or style changed.
 - **Cover in Another Style** (ACE Music Flash songs; any clip with SheetSage2, see above): the same melody, chords and lyrics as a new song in the style you describe, on its own track.
 - **Add Part Over Region**: a bass, drums or other part generated against the mix of the region.
 - **Extract Instrument**: isolates one instrument from a clip.

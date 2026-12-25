@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   clipSource, mixSource, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, projectParams, actionStates,
-  retakePlan, coverPlan, trackSource, clipsSource, bounceName,
+  retakePlan, coverPlan, editTargets, editPartPlan, trackSource, clipsSource, bounceName,
 } from '../src/model/regionai.js';
 
 const clip = { id: 'c', filename: 'Loops/a.wav', startTime: 8, offset: 1, duration: 4, loopCount: 2, meta: {}, buffer: {} };
@@ -95,6 +95,60 @@ describe('rewrite a Flash song from the playhead (retake)', () => {
     expect(retakePlan(song, 50).error).toMatch(/inside the clip/);
     expect(retakePlan(song, 10.5).error).toMatch(/at least 1 s/);
     expect(retakePlan(song, 39.5).error).toMatch(/at least 1 s/);
+  });
+});
+
+describe('edit a part of a Flash song', () => {
+  const session = 'a'.repeat(32);
+  const song = { id: 's', filename: 'ACE-Music/Songs/s.wav', startTime: 10, offset: 4, duration: 30, loopCount: 1,
+    meta: { aceMusicSession: session } };
+
+  it('finds the part under the region and the insert point, in seconds of the file', () => {
+    expect(editTargets(song, { start: 16, end: 20 }, 25)).toEqual({
+      session, part: { start: 10, end: 14 }, insertAt: 19, partError: '', insertError: '',
+    });
+    expect(editTargets(song, { start: 0, end: 12 }, 0)).toMatchObject({ part: { start: 4, end: 6 }, insertAt: null });   // cut to the clip
+    expect(editTargets(song, null, 25)).toMatchObject({ part: null, insertAt: 19 });
+  });
+
+  it('explains why it can\'t', () => {
+    expect(editTargets({ ...song, meta: {} }, { start: 16, end: 20 }, 25).error).toMatch(/Only songs ACE Music Flash made/);
+    expect(editTargets(song, null, 0).error).toMatch(/Draw a region.*playhead/);
+    const looped = { ...song, loopCount: 2 };
+    expect(editTargets(looped, { start: 38, end: 44 }, 0).error).toMatch(/one pass of the looped clip/);
+    expect(editTargets(looped, { start: 42, end: 44 }, 0).part).toEqual({ start: 6, end: 8 });   // second pass
+  });
+
+  it('rewrites a part: the same length by default, or another one', () => {
+    const targets = editTargets(song, { start: 16, end: 20 }, 25);
+    expect(editPartPlan(song, targets, { op: 'rewrite', length: 4 })).toEqual({
+      params: { source_session: session, part_start: 10, part_end: 14 },
+      place: { startTime: 10, offset: 4, duration: 30 }, change: 0,
+    });
+    const longer = editPartPlan(song, targets, { op: 'rewrite', length: '6.5' });
+    expect(longer.params.part_length).toBe(6.5);
+    expect(longer.place.duration).toBe(32.5);
+  });
+
+  it('cuts a part out and inserts music at the playhead', () => {
+    const targets = editTargets(song, { start: 16, end: 20 }, 25);
+    expect(editPartPlan(song, targets, { op: 'cut' })).toMatchObject({
+      params: { part_start: 10, part_end: 14, part_length: 0 }, place: { duration: 26 }, change: -4,
+    });
+    expect(editPartPlan(song, targets, { op: 'insert', length: 8 })).toMatchObject({
+      params: { part_start: 19, part_end: 19, part_length: 8 }, place: { duration: 38 }, change: 8,
+    });
+  });
+
+  it('refuses lengths and places ACE Music can\'t do', () => {
+    const targets = editTargets(song, { start: 16, end: 20 }, 0);
+    expect(editPartPlan(song, targets, { op: 'insert', length: 8 }).error).toMatch(/playhead/);
+    for (const length of ['', 0, 0.2, 301, 'x']) expect(editPartPlan(song, targets, { op: 'rewrite', length }).error).toMatch(/seconds long/);
+    const whole = { ...song, offset: 0 };
+    const first = editTargets(whole, { start: 10, end: 14 }, 0);
+    expect(editPartPlan(whole, first, { op: 'rewrite', length: 4 }).error).toMatch(/before it/);
+    expect(editPartPlan(whole, first, { op: 'cut' }).params).toMatchObject({ part_start: 0, part_length: 0 });
+    expect(editPartPlan(whole, editTargets(whole, { start: 10, end: 40 }, 0), { op: 'cut' }).error).toMatch(/Nothing of the clip/);
   });
 });
 

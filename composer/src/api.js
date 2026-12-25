@@ -160,6 +160,11 @@ export async function controlGenerator(id, action) {
     { method: 'POST' }));
 }
 
+/** GET /api/generators/{id}/song/{session}: the words of a song it made ({session, status, prompt, lyrics}). */
+export async function fetchGeneratorSong(id, session) {
+  return handleResponse(await request(`/generators/${encodeURIComponent(id)}/song/${encodeURIComponent(session)}`));
+}
+
 /** GET /api/generators/{id}/live: the take being written now ({active, job_id, session, end, ...}). */
 export async function fetchLive(id) {
   return handleResponse(await request(`/generators/${encodeURIComponent(id)}/live`));

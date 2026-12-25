@@ -5,7 +5,7 @@ The fake reproduces the API of ACE Music V1 Flash 0.1.1 (docs/API.md, checked li
 paged /events?since=N, /wav, /stop and GET /api/sessions/{id}; and 0.1.2's SheetSage2
 path (checked live 2026-12-13): GET /api/cover, POST /api/library/upload, POST
 /api/sessions/{id}/score and POST /api/library delete_song. Retake requires a seed as in
-0.3.2 (checked live 2026-12-19).
+0.3.2 (checked live 2026-12-19), and with `until`/`length` as in 0.4.1 (checked live 2026-12-25).
 """
 import io
 import json
@@ -45,10 +45,13 @@ class FakeAceMusic:
         self.page_size = 256
         self.shutdowns = self.wakes = 0
         self.retakes = []
+        self.version = "0.4.1"
+        self.audio_backend = "pytorch"
         self.pcm_requests = []
         self.stall_at = 0
         self.linger = False      # keeps answering for a while after /api/shutdown
         self.sheetsage = False   # GET /api/cover ready
+        self.cover_slow = False  # GET /api/cover does not answer in time
         self.transcribed = 'X:1\nM:4/4\nL:1/16\nQ:1/4=120\nK:C\nV: Vocal\n"Am"z16|'
         self.uploads, self.score_calls, self.deleted = [], [], []
 
@@ -57,7 +60,7 @@ class FakeAceMusic:
         evs = [{"event": "status", "status": "running", "seed": s["seed"], "elapsed": 0.0}]
         if s.get("fork"):
             evs.append({"event": "fork", "source": s["fork"][0], "cut_frame": int(s["fork"][1] * 25),
-                        "seconds": round(s["fork"][1] - 0.02, 2), "seed": s["seed"]})
+                        "seconds": round(s["fork"][1] - 0.02, 2), "seed": s["seed"], **s.get("part", {})})
         if self.metadata:
             evs.append({"event": "metadata", "metadata": self.metadata})
         evs += [{"event": "lm_progress", "stage": "plan", "tokens": 10, "seconds": 0.2},
@@ -81,9 +84,10 @@ class FakeAceMusic:
             raise httpx.ConnectError("refused")
         path = request.url.path
         if path == "/api/identity":
-            return httpx.Response(200, json={"service": self.service, "version": "0.1.1"})
+            return httpx.Response(200, json={"service": self.service, "version": self.version})
         if path == "/api/info":
-            return httpx.Response(200, json={"readiness": self.readiness, "busy": False, "running": []})
+            return httpx.Response(200, json={"readiness": self.readiness, "busy": False, "running": [],
+                                             "audio_backend": self.audio_backend})
         if path == "/api/shutdown":
             self.shutdowns += 1
             if not self.linger:
@@ -94,6 +98,8 @@ class FakeAceMusic:
             self.readiness = "warming"
             return httpx.Response(200, json={"accepted": True})
         if path == "/api/cover":
+            if self.cover_slow:
+                raise httpx.ReadTimeout("busy", request=request)
             return httpx.Response(200, json={"ready": self.sheetsage, "device": "cuda"})
         if path == "/api/library/upload":
             sid = f"{0xabc000 + len(self.uploads):032x}"
@@ -149,6 +155,8 @@ class FakeAceMusic:
                 new = f"{len(self.sessions) + 1:032x}"
                 self.sessions[new] = {"seed": body.get("seed", 5), "shown": 0, "status": "running",
                                       "options": s["options"], "fork": (sid, body["seconds"])}
+                if "until" in body:        # 0.4.1: the fork event has the part as it was rounded
+                    self.sessions[new]["part"] = {"until": body["until"], "length": body.get("length", body["until"] - body["seconds"])}
                 return httpx.Response(200, json={"id": new, "status": "running", "options": s["options"]})
             if tail == "score":
                 self.score_calls.append(sid)
@@ -260,7 +268,7 @@ def test_listed_before_ace_step_with_the_attribution(client, fake):
     assert ids.index("ace_music") < ids.index("ace_step")  # songs: Flash first
     info = {g["id"]: g for g in listing}["ace_music"]
     assert info["available"] is True
-    assert set(info["capabilities"]) == {"song", "variations", "retake", "cover"}
+    assert set(info["capabilities"]) == {"song", "variations", "retake", "cover", "edit_part"}
     assert info["attribution"] == {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
     assert "attribution" not in {g["id"]: g for g in listing}["rc_gradio"]
 
@@ -638,6 +646,111 @@ def test_retake_waits_for_the_song_to_finish(client, fake):
     jobs.wait(job_id, timeout=5)
 
 
+# ── Edit a part of a song ──────────────────────────────────────────────────
+
+LYRICS = "[Verse]\nold words here\n[Chorus]\nsing it again"
+
+
+def make_song(client, **params):
+    job = run_job(client, {"mode": "song", "params": {"prompt": "funk", "duration": 20, "lyrics": LYRICS, "seed": 8, **params}})
+    return job["result"]["items"][0]["meta"]["aceMusicSession"]
+
+
+def test_a_part_is_written_again_and_the_song_says_so(client, fake, tmp_generations):
+    source = make_song(client)
+    job = run_job(client, {"mode": "edit_part", "params": {
+        "source_session": source, "part_start": 8, "part_end": 12.5, "seed": 99, "prompt": "funk", "lyrics": LYRICS,
+        "bpm": 110, "key": "A minor", "time_signature": "4/4"}})
+    assert job["state"] == "done", job
+    # Unchanged words aren't sent: any new text would drop the song's score.
+    assert fake.retakes == [(source, {"seconds": 8.0, "until": 12.5, "seed": 99})]
+    item = job["result"]["items"][0]
+    assert item["filename"].endswith("_edit_funk.wav") and (tmp_generations / item["filename"]).is_file()
+    meta = item["meta"]
+    assert meta["mode"] == "edit_part" and meta["editOf"] == source and meta["editKind"] == "rewrite"
+    assert meta["editPart"] == [7.98, 12.5] and meta["editLength"] == 4.5 and "retakeOf" not in meta   # the real cut
+    assert meta["score"].endswith("_edit_funk.abc")
+    assert meta["aceMusicSession"] != source
+
+
+def test_new_words_insert_and_cut(client, fake):
+    source = make_song(client)
+    new = LYRICS.replace("old words", "new words")
+    run_job(client, {"mode": "edit_part", "params": {"source_session": source, "part_start": 8, "part_end": 12, "seed": 1,
+                                                     "part_length": 6, "lyrics": new, "prompt": "slow blues"}})
+    kinds = []
+    for params in ({"part_start": 9, "part_end": 9, "part_length": 8, "lyrics": new},
+                   {"part_start": 0, "part_end": 4, "part_length": 0, "lyrics": new, "prompt": "ignored"}):
+        job = run_job(client, {"mode": "edit_part", "params": {"source_session": source, "seed": 1, **params}})
+        meta = job["result"]["items"][0]["meta"]
+        kinds.append(meta["editKind"])
+        assert "score" not in meta and "midi" not in meta   # the original's bars no longer match the audio
+    assert [body for _, body in fake.retakes] == [
+        {"seconds": 8.0, "until": 12.0, "length": 6.0, "seed": 1, "lyrics": new, "caption": "slow blues"},
+        {"seconds": 9.0, "until": 9.0, "length": 8.0, "seed": 1, "lyrics": new},
+        {"seconds": 0.0, "until": 4.0, "length": 0.0, "seed": 1},
+    ]
+    assert kinds == ["insert", "cut"]
+
+
+@pytest.mark.parametrize("params, words", [
+    ({"part_start": 5}, "are required"),
+    ({"source_session": "nope", "part_start": 5, "part_end": 8}, "id of a song"),
+    ({"source_session": "f" * 32, "part_start": 5, "part_end": 8}, "no longer has this song"),
+    ({"part_start": 8, "part_end": 5}, "after part_start"),
+    ({"part_start": 5, "part_end": 5}, "give the length"),
+    ({"part_start": 5, "part_end": 5, "part_length": 0}, "Cut out at least"),
+    ({"part_start": 5, "part_end": 8, "part_length": 400}, "long"),
+    ({"part_start": 0, "part_end": 4}, "music before"),
+    ({"part_start": "x", "part_end": 4}, "part_start"),
+])
+def test_edit_requests_are_checked(client, fake, params, words):
+    params = {"source_session": make_song(client), **params}
+    resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "edit_part", "params": params})
+    assert resp.status_code == 422 and words in resp.json()["detail"], resp.text
+    assert fake.retakes == []
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"version": "0.3.3"}, "0.4.1 or later (this is 0.3.3)"),   # it would ignore `until` and rewrite the rest
+    ({"version": ""}, "unknown version"),
+    ({"audio_backend": "ggml"}, "PyTorch or MLX"),
+])
+def test_an_ace_music_that_cant_edit_a_part_is_refused(client, fake, change, words):
+    source = make_song(client)
+    for key, value in change.items():
+        setattr(fake, key, value)
+    resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "edit_part", "params": {
+        "source_session": source, "part_start": 5, "part_end": 8}})
+    assert resp.status_code == 422 and words in resp.json()["detail"], resp.text
+    assert fake.retakes == []
+    info = next(g for g in client.get("/api/generators?fresh=1").json() if g["id"] == "ace_music")
+    assert info["features"]["editPart"] is False
+
+
+def test_only_a_finished_song_can_be_edited(client, fake):
+    source = make_song(client)
+    fake.sessions[source]["status"] = "stopped"
+    resp = client.post("/api/generate", json={"generator": "ace_music", "mode": "edit_part", "params": {
+        "source_session": source, "part_start": 5, "part_end": 8}})
+    assert resp.status_code == 422 and "finished song" in resp.json()["detail"]
+
+
+def test_the_words_of_a_song_can_be_read(client, fake):
+    source = make_song(client)
+    assert client.get(f"/api/generators/ace_music/song/{source}").json() == {
+        "session": source, "status": "complete", "prompt": "funk", "lyrics": LYRICS}
+    assert client.get(f"/api/generators/ace_music/song/{'f' * 32}").status_code == 422
+    assert client.get("/api/generators/ace_music/song/nope").status_code == 422
+    assert client.get(f"/api/generators/rc_gradio/song/{source}").status_code == 404
+    fake.readiness = "warming"
+    assert client.get(f"/api/generators/ace_music/song/{source}").status_code == 502
+
+
+def test_version_tuple():
+    assert am.version_tuple("0.4.1") == (0, 4, 1) and am.version_tuple("0.10.0-rc1") == (0, 10, 0) and am.version_tuple("") == ()
+
+
 # ── The score as ABC and MIDI next to the take ─────────────────────────────
 
 def test_the_score_is_kept_as_abc_and_midi(client, fake, tmp_generations):
@@ -756,11 +869,11 @@ def test_a_cover_of_any_clip_transcribes_it_with_sheetsage2_once(client, fake, t
     (tmp_generations / "Imported").mkdir()
     create_test_wav(tmp_generations / "Imported" / "my song.wav", duration_s=12.0)
     info = next(g for g in client.get("/api/generators?fresh=1").json() if g["id"] == "ace_music")
-    assert info["features"] == {"coverAny": False}
+    assert info["features"] == {"coverAny": False, "editPart": True}
     fake.sheetsage = True
     fake.gen._cover_status = None
     info = next(g for g in client.get("/api/generators?fresh=1").json() if g["id"] == "ace_music")
-    assert info["features"] == {"coverAny": True}
+    assert info["features"] == {"coverAny": True, "editPart": True}
 
     job = run_job(client, {"mode": "cover", "params": {"prompt": "jazz trio", "source_clip": "Imported/my song.wav"}})
     assert job["state"] == "done", job
@@ -775,6 +888,13 @@ def test_a_cover_of_any_clip_transcribes_it_with_sheetsage2_once(client, fake, t
     job2 = run_job(client, {"mode": "cover", "params": {"prompt": "metal", "source_clip": "Imported/my song.wav"}})
     assert job2["state"] == "done" and len(fake.uploads) == 1
     assert fake.bodies[-1]["score"] == fake.transcribed
+
+
+def test_a_slow_sheetsage2_check_keeps_the_cover_on_offer(client, fake):
+    fake.cover_slow = True
+    info = next(g for g in client.get("/api/generators?fresh=1").json() if g["id"] == "ace_music")
+    assert info["features"]["coverAny"] is True
+    assert fake.gen.sheetsage_ready(fresh=True) is True
 
 
 def test_without_sheetsage2_a_clip_without_a_score_says_how_to_set_it_up(client, fake, tmp_generations):

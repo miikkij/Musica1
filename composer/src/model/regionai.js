@@ -19,6 +19,7 @@ export const ACTIONS = {
   'ai-extract': 'extract_stem',
   'ai-song': 'song',
   'ai-retake': 'retake',
+  'ai-edit-part': 'edit_part',
   'ai-cover': 'cover',
 };
 
@@ -189,6 +190,61 @@ export function retakePlan(clip, playhead) {
     keep: at,
     params: { source_session: session, keep_seconds: round3(at) },
     place: { startTime: clip.startTime, offset: clip.offset || 0, duration: clip.duration },
+  };
+}
+
+/** Shortest part that can be edited, and the music a new part needs before it (s). */
+export const MIN_EDIT_PART = 0.5;
+
+/**
+ * What "Edit Part of Song" can work on: the part of a Flash song under the drawn region
+ * (rewrite, cut out) and the playhead inside it (insert), in seconds of the song's file.
+ * @returns {{session, part: {start, end}|null, insertAt: number|null, partError, insertError}|{error: string}}
+ */
+export function editTargets(clip, region, playhead) {
+  const session = clip?.meta?.aceMusicSession;
+  if (!session) return { error: 'Only songs ACE Music Flash made can be edited in part' };
+  let part = null;
+  let partError = 'Draw a region over the part first (Select mode, key 3)';
+  const range = regionInClip(clip, region, MIN_EDIT_PART);
+  if (range) {
+    const start = sourcePositionAt(clip, range.start);
+    const end = start + (range.end - range.start);
+    if (start === null || end > (clip.offset || 0) + clip.duration + 1e-6) partError = 'Draw the region inside one pass of the looped clip';
+    else { part = { start: round3(start), end: round3(end) }; partError = ''; }
+  }
+  const at = sourcePositionAt(clip, playhead);
+  const insertAt = at !== null && at >= MIN_EDIT_PART ? round3(at) : null;
+  const insertError = insertAt === null ? 'Put the playhead inside the clip, where the new music should start' : '';
+  if (!part && insertAt === null) return { error: `${partError}, or put the playhead inside the clip to insert music` };
+  return { session, part, insertAt, partError, insertError };
+}
+
+/**
+ * The request for one edit: `op` is 'rewrite' (the part again, `length` s long), 'cut' or
+ * 'insert' (`length` s of new music at the playhead). Everything outside stays the
+ * original's audio. The new song is placed like the clip, longer or shorter by the change.
+ * @returns {{params, place, change: number}|{error: string}}
+ */
+export function editPartPlan(clip, targets, { op, length }) {
+  const range = op === 'insert' ? { start: targets.insertAt, end: targets.insertAt } : targets.part;
+  if (!range || range.start === null) return { error: op === 'insert' ? targets.insertError : targets.partError };
+  const old = range.end - range.start;
+  const fresh = op === 'cut' ? 0 : Number(length);
+  if (op !== 'cut') {
+    if (!(fresh >= MIN_EDIT_PART && fresh <= 300)) return { error: `The new part must be ${MIN_EDIT_PART} to 300 seconds long` };
+    if (range.start < MIN_EDIT_PART) return { error: 'New music needs some of the song before it: start the region later (only cutting out works from the beginning)' };
+  }
+  const change = round3(fresh - old);
+  const duration = clip.duration + change;
+  if (duration < MIN_EDIT_PART) return { error: 'Nothing of the clip would be left' };
+  return {
+    params: {
+      source_session: targets.session, part_start: range.start, part_end: range.end,
+      ...(op === 'rewrite' && Math.abs(change) < 0.0005 ? {} : { part_length: round3(fresh) }),
+    },
+    place: { startTime: clip.startTime, offset: clip.offset || 0, duration },
+    change,
   };
 }
 

@@ -75,6 +75,21 @@ def generator_live_pcm(gen_id: str, start: int = Query(..., ge=0), end: int = Qu
                     headers={"X-Sample-Rate": "48000", "X-Channels": "2", "Cache-Control": "no-store"})
 
 
+@router.get("/generators/{gen_id}/song/{session}")
+def generator_song(gen_id: str, session: str):
+    """The words of a song the generator made ({session, status, prompt, lyrics}), for editing
+    a part of it. 404 unknown generator, 422 a song it no longer has, 502 not running."""
+    gen = generators.get(gen_id)
+    if gen is None or not callable(getattr(gen, "song_info", None)):
+        raise HTTPException(status_code=404, detail=f"'{gen_id}' keeps no songs")
+    try:
+        return gen.song_info(session)
+    except GeneratorInputError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except GeneratorUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+
 @router.post("/generators/{gen_id}/{action}")
 def control_generator(gen_id: str, action: str):
     """Start or stop a generator's own service (``controls`` in the listing), e.g. stop

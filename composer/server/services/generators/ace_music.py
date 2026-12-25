@@ -91,11 +91,15 @@ TERMINAL = {"complete", "stopped", "failed"}
 ATTRIBUTION = {"text": "ACE Music", "url": "https://acemusic.ai", "prefix": "Songs by"}
 
 PARAMS = {"prompt", "lyrics", "duration", "bpm", "key", "time_signature", "seed", "write_score", "count",
-          "source_session", "keep_seconds", "source_clip"}
+          "source_session", "keep_seconds", "source_clip", "part_start", "part_end", "part_length"}
+EDIT_VERSION = (0, 4, 1)     # the first ACE Music whose retake takes `until` (older ones ignore it)
+EDIT_AUDIO = {"pytorch", "torch", "mlx"}   # audio backends that can write one part again
+MIN_PART = 0.5               # s of new music, and of music before it
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
 COVER_STATUS_TTL = 15.0      # "not ready" is asked again after this; "ready" after COVER_READY_TTL
 COVER_READY_TTL = 120.0
-COVER_STATUS_TIMEOUT = 10.0  # GET /api/cover checks the SheetSage2 environment: ~1.8 s on 0.1.2      # s: how long "SheetSage2 ready" is trusted (GET /api/cover)
+COVER_STATUS_TIMEOUT = 5.0   # s, for the listing: GET /api/cover checks the SheetSage2 environment (~1.8 s,
+COVER_CHECK_TIMEOUT = 25.0   # 10-22 s on a busy computer); a cover request waits longer for the real answer
 TRANSCRIBE_TIMEOUT = 600.0   # s: SheetSage2 on a long song, with model loading
 STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Composing"}
 
@@ -103,7 +107,7 @@ STAGES = {"plan": "Planning the song", "abc": "Writing the score", "music": "Com
 class AceMusicGenerator:
     id = "ace_music"
     name = "ACE Music Flash"
-    capabilities = frozenset({"song", "variations", "retake", "cover"})
+    capabilities = frozenset({"song", "variations", "retake", "cover", "edit_part"})
     attribution = ATTRIBUTION
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None, poll_seconds: float = POLL_SECONDS,
@@ -113,6 +117,8 @@ class AceMusicGenerator:
         self.clock = clock
         self._found_url: str | None = None   # where the port scan found the service
         self._scan_failed_at: float | None = None
+        self._version = ""                   # of the service that answered last
+        self._audio_backend = ""
         # Service state from the last health check: stopped | warming | ready | cold | failed | foreign.
         self.state = "stopped"
         self._active = 0                     # generations running now (stop refuses meanwhile)
@@ -153,6 +159,7 @@ class AceMusicGenerator:
             data = self._json(c.get("/api/identity"))
         if not isinstance(data, dict) or data.get("service") != SERVICE_NAME:
             raise GeneratorUnavailable(f"{base} answers but is not ACE Music (set ace_music_url in config.json)")
+        self._version = str(data.get("version") or "")
         return data
 
     def _identity(self, timeout: float = 1.5) -> dict:
@@ -193,6 +200,8 @@ class AceMusicGenerator:
     def _readiness(self) -> str:
         with self._client(3.0) as c:
             info = self._json(c.get("/api/info"))
+        if isinstance(info, dict):
+            self._audio_backend = str(info.get("audio_backend") or "").lower()
         return str(info.get("readiness") or "") if isinstance(info, dict) else ""
 
     def _check_ready(self) -> None:
@@ -421,10 +430,17 @@ class AceMusicGenerator:
                 "key": {"type": "string", "title": "Key", "x-project": "key"},
                 "time_signature": {"type": "string", "title": "Time signature", "x-project": "timeSignature"},
                 "seed": {"type": "integer", "title": "Seed (-1 random)", "default": -1, "x-advanced": True},
-                "source_session": {"type": "string", "x-widget": "hidden", "x-modes": ["retake"],
+                "source_session": {"type": "string", "x-widget": "hidden", "x-modes": ["retake", "edit_part"],
                                    "description": "The ACE Music song to rewrite (a take's aceMusicSession)"},
                 "keep_seconds": {"type": "number", "minimum": 1, "x-widget": "hidden", "x-modes": ["retake"],
                                  "description": "Seconds of the song kept; the rest is written again"},
+                "part_start": {"type": "number", "minimum": 0, "x-widget": "hidden", "x-modes": ["edit_part"],
+                               "description": "Where the edited part of the song starts (s)"},
+                "part_end": {"type": "number", "minimum": 0, "x-widget": "hidden", "x-modes": ["edit_part"],
+                             "description": "Where it ends (s); the same as part_start inserts music there"},
+                "part_length": {"type": "number", "minimum": 0, "x-widget": "hidden", "x-modes": ["edit_part"],
+                                "description": "Seconds of new music in its place: left out keeps the length, "
+                                               "0 cuts the part out"},
                 "source_clip": {"type": "string", "x-widget": "hidden", "x-modes": ["cover"],
                                 "description": "Clip whose score the cover follows: its own (<stem>.abc), else "
                                                "SheetSage2's transcription (when set up in ACE Music)"},
@@ -445,6 +461,8 @@ class AceMusicGenerator:
             raise GeneratorInputError(f"Unknown parameter(s) for {self.name}: {', '.join(unknown)}")
         if mode == "retake":
             return self._prepare_retake(request, p)
+        if mode == "edit_part":
+            return self._prepare_edit(request, p)
         prompt = str(p.get("prompt") or "").strip()
         if not prompt:
             raise GeneratorInputError("prompt is required")
@@ -505,25 +523,39 @@ class AceMusicGenerator:
     # ── Covers of any clip (SheetSage2 in ACE Music) ──────────────────────────
     def sheetsage_ready(self, fresh: bool = False) -> bool:
         """Whether ACE Music has SheetSage2 set up (GET /api/cover). Cached: the answer
-        takes ~1.8 s (ACE Music checks the SheetSage2 environment), and the listing asks often."""
+        takes ~1.8 s (ACE Music checks the SheetSage2 environment), and the listing asks often.
+        No answer in time means a busy computer, not a missing SheetSage2: the cover stays on
+        offer, and the cover request (`fresh`) or its transcription gives the real answer."""
         now = self.clock()
         cached = getattr(self, "_cover_status", None)
         if cached and not fresh and now - cached[0] < (COVER_READY_TTL if cached[1] else COVER_STATUS_TTL):
             return cached[1]
         ready = False
         try:
-            with self._client(COVER_STATUS_TIMEOUT) as c:
+            with self._client(COVER_CHECK_TIMEOUT if fresh else COVER_STATUS_TIMEOUT) as c:
                 data = self._json(c.get("/api/cover"))
             ready = bool(isinstance(data, dict) and data.get("ready"))
+        except httpx.ReadTimeout:
+            ready = True
         except (httpx.HTTPError, GenerationFailed):
             ready = False
         self._cover_status = (now, ready)
         return ready
 
     def features(self) -> dict:
-        """coverAny: a cover can follow any clip (SheetSage2 transcribes it), not only a Flash song."""
+        """coverAny: a cover can follow any clip (SheetSage2 transcribes it), not only a Flash song.
+        editPart: this ACE Music can write one part of a song again."""
         ok, _ = self.available()
-        return {"coverAny": bool(ok and self.sheetsage_ready())}
+        return {"coverAny": bool(ok and self.sheetsage_ready()), "editPart": bool(ok and not self._no_edit())}
+
+    def _no_edit(self) -> str:
+        """Why the running ACE Music can't edit a part of a song, or ""."""
+        if version_tuple(self._version) < EDIT_VERSION:
+            return (f"Editing a part of a song needs ACE Music {'.'.join(map(str, EDIT_VERSION))} or later "
+                    f"(this is {self._version or 'an unknown version'})")
+        if self._audio_backend and self._audio_backend not in EDIT_AUDIO:
+            return f"Editing a part of a song needs ACE Music's PyTorch or MLX audio (this is {self._audio_backend})"
+        return ""
 
     def _transcribe(self, wav: Path, report: Any = None) -> str:
         """SheetSage2's score of a file, through ACE Music: upload it as a song, ask for its
@@ -610,6 +642,78 @@ class AceMusicGenerator:
                 pass        # no lyrics then: the cover is an instrumental
         return out
 
+    def _source_song(self, sid: str) -> dict:
+        """A song of ACE Music's own library (GET /api/sessions/{id})."""
+        if not SESSION_ID.fullmatch(sid):
+            raise GeneratorInputError("source_session must be the id of a song ACE Music made")
+        try:
+            with self._client(10.0) as c:
+                src = self._json(c.get(f"/api/sessions/{sid}"))
+        except GenerationFailed as e:
+            if getattr(e, "status", 0) in (400, 404):
+                raise GeneratorInputError("ACE Music no longer has this song (deleted from its library?), "
+                                          "so it can't rewrite it") from e
+            raise GeneratorUnavailable(str(e)) from e
+        except httpx.HTTPError as e:
+            raise GeneratorUnavailable(f"ACE Music not reachable: {e}") from e
+        return src if isinstance(src, dict) else {}
+
+    def song_info(self, sid: str) -> dict:
+        """The words of a song ACE Music made, for editing a part of it (GET .../song/{id})."""
+        self._check_ready()
+        src = self._source_song(sid)
+        options = src.get("options") if isinstance(src.get("options"), dict) else {}
+        text = {k: options.get(k) if isinstance(options.get(k), str) else "" for k in ("caption", "lyrics")}
+        return {"session": sid, "status": str(src.get("status") or ""), "prompt": text["caption"],
+                "lyrics": text["lyrics"]}
+
+    def _prepare_edit(self, request: GenerationRequest, p: dict) -> GenerationRequest:
+        """Write one part of a Flash song again, insert music or cut a part out; everything else
+        stays the original's audio (ACE Music renders up to 0.64 s next to each join again)."""
+        sid = str(p.get("source_session") or "")
+        if not SESSION_ID.fullmatch(sid):
+            raise GeneratorInputError("source_session must be the id of a song ACE Music made")
+        if p.get("part_start") is None or p.get("part_end") is None:
+            raise GeneratorInputError("part_start and part_end are required (the part to edit)")
+        start, end = as_float(p["part_start"], "part_start"), as_float(p["part_end"], "part_end")
+        length = None if p.get("part_length") is None else as_float(p["part_length"], "part_length")
+        if start < 0 or end < start:
+            raise GeneratorInputError("part_end must be after part_start")
+        new = end - start if length is None else length
+        cut = new == 0
+        if cut and end - start < MIN_PART:
+            raise GeneratorInputError(f"Cut out at least {MIN_PART:g} s, or give the length of the music to insert")
+        if not cut and not MIN_PART <= new <= 300:
+            raise GeneratorInputError(f"The new part must be {MIN_PART:g}..300 s long")
+        if not cut and start < MIN_PART:
+            raise GeneratorInputError("ACE Music needs music before a new part: start it later in the song "
+                                      "(only cutting out works from the beginning)")
+        seed = -1 if p.get("seed") is None else as_int(p["seed"], "seed")
+        self._check_ready()
+        reason = self._no_edit()
+        if reason:
+            raise GeneratorInputError(reason)
+        src = self._source_song(sid)
+        if src.get("status") != "complete":
+            raise GeneratorInputError("Only a finished song can be edited (it was stopped, or is still being written)")
+        options = src.get("options") if isinstance(src.get("options"), dict) else {}
+        body: dict[str, Any] = {"seconds": round(start, 3), "until": round(end, 3),
+                                "seed": seed if seed >= 0 else random.randrange(0, 2**31)}
+        if length is not None:
+            body["length"] = round(length, 3)
+        # New words go to ACE Music only when they differ: any new text drops the song's score.
+        lyrics, caption = str(p.get("lyrics") or "").strip(), str(p.get("prompt") or "").strip()
+        if not cut and lyrics and lyrics != str(options.get("lyrics") or "").strip():
+            body["lyrics"] = lyrics
+        if not cut and caption and caption != str(options.get("caption") or "").strip():
+            body["caption"] = caption
+        request.count = 1
+        prompt = body.get("caption") or str(options.get("caption") or "")
+        request.prepared = {"retake": sid, "body": body, "source": options, "meta": {"prompt": prompt},
+                            "edit": {"kind": "cut" if cut else "insert" if end == start else "rewrite",
+                                     "start": start, "end": end, "length": new}}
+        return request
+
     def _prepare_retake(self, request: GenerationRequest, p: dict) -> GenerationRequest:
         """Rewrite a Flash song from ``keep_seconds`` on: ACE Music keeps the beginning of its
         own song (``source_session``, recorded as the take's ``aceMusicSession``)."""
@@ -621,16 +725,7 @@ class AceMusicGenerator:
         keep = as_float(p["keep_seconds"], "keep_seconds")
         seed = -1 if p.get("seed") is None else as_int(p["seed"], "seed")
         self._check_ready()
-        try:
-            with self._client(10.0) as c:
-                src = self._json(c.get(f"/api/sessions/{sid}"))
-        except GenerationFailed as e:
-            if getattr(e, "status", 0) == 404:
-                raise GeneratorInputError("ACE Music no longer has this song (deleted from its library?), "
-                                          "so it can't rewrite it") from e
-            raise GeneratorUnavailable(str(e)) from e
-        except httpx.HTTPError as e:
-            raise GeneratorUnavailable(f"ACE Music not reachable: {e}") from e
+        src = self._source_song(sid)
         status = src.get("status") if isinstance(src, dict) else None
         if status not in ("complete", "stopped", "paused"):
             raise GeneratorInputError("ACE Music is still writing that song: wait until it is finished")
@@ -704,6 +799,7 @@ class AceMusicGenerator:
         prep = request.prepared
         source_sid, source = prep["retake"], prep["source"]
         prompt = prep["meta"]["prompt"]
+        edit = prep.get("edit")
         report = ProgressReporter(ctx)
         report(0.0, "Submitting")
         report.check_cancel()
@@ -718,21 +814,28 @@ class AceMusicGenerator:
         duration = source.get("duration")
         duration = float(duration) if isinstance(duration, (int, float)) and not isinstance(duration, bool) else 60.0
         try:
-            song = self._wait(sid, report, 0, 1, "Rewriting: ", duration)
+            song = self._wait(sid, report, 0, 1, "Editing: " if edit else "Rewriting: ", duration)
         except GenerationCancelled:
             self._stop(sid)
             self._drain(sid, report)
             raise
-        path = self._download(sid, f"{prompt or 'song'} rewrite")
+        path = self._download(sid, f"edit {prompt or 'song'}" if edit else f"{prompt or 'song'} rewrite")
         filename = rel(path)
         planned = {k: source[k] for k in ("bpm", "keyscale", "timesignature") if source.get(k)}
-        meta = self._meta("retake", prompt, song, sid, planned)
-        meta.update(retakeOf=source_sid, keptSeconds=song.get("fork_cut") or prep["body"]["seconds"])
+        meta = self._meta(request.mode, prompt, song, sid, planned)
+        if edit:
+            real = {**edit, **song.get("fork_part", {})}   # rounded to 0.08 s by ACE Music
+            meta.update(editOf=source_sid, editKind=edit["kind"],
+                        editPart=[round(real["start"], 3), round(real["end"], 3)], editLength=round(real["length"], 3))
+            if abs(edit["length"] - (edit["end"] - edit["start"])) > 0.01:
+                song["abc"] = None   # it is still the original's score: later bars no longer match the audio
+        else:
+            meta.update(retakeOf=source_sid, keptSeconds=song.get("fork_cut") or prep["body"]["seconds"])
         midi = self._write_score(path, song, meta)
         analysis.set_generated(filename, generator=self.id, bpm=meta.get("bpm"), key=meta.get("key"))
         publish_clip(filename, generator=self.id, midi=midi)
         report(1.0, "Done")
-        return make_result([{"filename": filename, "midi": midi, "meta": meta}], generator=self.id, mode="retake")
+        return make_result([{"filename": filename, "midi": midi, "meta": meta}], generator=self.id, mode=request.mode)
 
     @staticmethod
     def _write_score(wav: Path, song: dict, meta: dict) -> str | None:
@@ -850,6 +953,9 @@ class AceMusicGenerator:
                         cut = ev.get("seconds", ev.get("cut"))
                         if isinstance(cut, (int, float)) and not isinstance(cut, bool):
                             song["fork_cut"] = round(float(cut), 3)
+                            part = {"start": cut, "end": ev.get("until"), "length": ev.get("length")}
+                            if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in part.values()):
+                                song["fork_part"] = part
                     elif kind in ("abc", "abc_final") and isinstance(ev.get("text"), str):
                         # abc: the score so far (a retake sends only these), abc_final: finished
                         if kind == "abc_final" or not song.get("abc_final"):
@@ -926,6 +1032,12 @@ def _atomic_write(path: Path, data: bytes) -> None:
     tmp = path.with_name(f".{path.name}.part")
     tmp.write_bytes(data)
     os.replace(tmp, path)
+
+
+def version_tuple(text: str) -> tuple[int, ...]:
+    """"0.4.1" -> (0, 4, 1); () when it isn't a version."""
+    m = re.match(r"\d+(?:\.\d+)*", text or "")
+    return tuple(int(x) for x in m.group(0).split(".")) if m else ()
 
 
 def as_beats(value: Any) -> int | None:

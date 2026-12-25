@@ -86,6 +86,7 @@ So leave the porch light burning low
 | Wrong key or tempo | Set them in the project (or `key`/`bpm` in the JSON), not only in words |
 | Stops without an ending | A few seconds more; `tools/songs.py` fades such takes out; or Rewrite From Playhead near the end |
 | Good start, bad later part | **Rewrite From Playhead** keeps the good part |
+| One bad line or passage | **Edit Part of Song**: draw a region over it, change only that line in the lyrics |
 | Right tune, wrong sound | **Cover in Another Style** keeps melody and chords |
 
 The left column is common experience and the community guides below; the right column is **[advice]** except the

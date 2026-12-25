@@ -5,7 +5,7 @@
  * one undoable store action. Menu items are greyed out with the reason when no
  * generator can do them. Placement math lives in model/regionai.js.
  */
-import { startGeneration } from '../api.js';
+import { startGeneration, fetchGeneratorSong } from '../api.js';
 import { trackJob } from './jobs.js';
 import { toast, dialogPrompt, dialogSelect, showDialog } from '../toast.js';
 import { doc, trackOfClip, placeGeneratedClip, documentGeneration } from '../store.js';
@@ -13,7 +13,7 @@ import { setItemState } from '../context-menu.js';
 import { getPlayhead } from '../audio/player.js';
 import {
   ACTIONS, actionStates, regionInClip, repaintPlan, extendPlan, addPartPlan, extractPlan, retakePlan, coverPlan,
-  projectParams,
+  editTargets, editPartPlan, projectParams,
 } from '../model/regionai.js';
 import { getGenerators, refreshGenerators, onGeneratorsChange, recordJob, recordResult, updateJob } from './generate/state.js';
 import { jobLabel } from '../model/genform.js';
@@ -29,6 +29,7 @@ const LABELS = {
   'ai-extract': 'AI: Extract instrument',
   'ai-song': 'AI: Full song draft',
   'ai-retake': 'AI: Rewrite from playhead',
+  'ai-edit-part': 'AI: Edit part of song',
   'ai-cover': 'AI: Cover',
 };
 
@@ -49,6 +50,13 @@ function applyClipState() {
       ? { disabled: true, title: plan.error }
       : { disabled: false, title: `Keeps the song up to ${plan.keep.toFixed(1)} s and writes the rest again (${retake.generator.name})` });
   }
+  const editPart = states['ai-edit-part'];
+  if (editPart?.enabled) {
+    const reason = editUnavailable(editPart.generator) || editTargets(menuClip, doc.loopRegion, getPlayhead()).error;
+    setItemState('ai-edit-part', reason
+      ? { disabled: true, title: reason }
+      : { disabled: false, title: `Write the drawn region again, cut it out, or insert music at the playhead; the rest stays as it is (${editPart.generator.name})` });
+  }
   const cover = states['ai-cover'];
   if (cover?.enabled) {
     const plan = coverPlan(menuClip, { coverAny: Boolean(cover.generator.features?.coverAny) });
@@ -58,6 +66,11 @@ function applyClipState() {
         ? `Same melody and chords in another style; SheetSage2 writes the score first (${cover.generator.name})`
         : `Same melody and chords in another style (${cover.generator.name})` });
   }
+}
+
+/** Why this generator can't edit a part of a song now ('' when it can). */
+function editUnavailable(generator) {
+  return generator?.features?.editPart ? '' : 'Editing a part of a song needs ACE Music 0.4.1 or later (README: ACE Music)';
 }
 
 export function initRegionAI(opts) {
@@ -91,6 +104,7 @@ export function regionActionCommands(getClip) {
     { id: 'ai-extend', label: 'AI: Extend the selected clip', group: 'AI', enabled: needsClip, keywords: 'continue outpaint', run: run('ai-extend') },
     { id: 'ai-add-part', label: 'AI: Add a part (over the region)', group: 'AI', keywords: 'lego layer instrument', run: run('ai-add-part') },
     { id: 'ai-retake', label: 'AI: Rewrite the selected song from the playhead', group: 'AI', enabled: needsClip, keywords: 'retake redo ace music flash', run: run('ai-retake') },
+    { id: 'ai-edit-part', label: 'AI: Edit part of the selected song (rewrite, insert, cut out)...', group: 'AI', enabled: needsClip, keywords: 'replace section lyrics line region ace music flash', run: run('ai-edit-part') },
     { id: 'ai-cover', label: 'AI: Cover the selected clip in another style...', group: 'AI', enabled: needsClip, keywords: 'restyle arrangement ace music flash sheetsage2 transcribe', run: run('ai-cover') },
     { id: 'ai-extract', label: 'AI: Extract an instrument from the selected clip', group: 'AI', enabled: needsClip, keywords: 'stem isolate', run: run('ai-extract') },
     { id: 'ai-song', label: 'AI: Full song draft...', group: 'AI', keywords: 'ace step lyrics vocals', run: () => runRegionAction('ai-song') },
@@ -258,6 +272,27 @@ export async function runRegionAction(action, { clip = null } = {}) {
       }), docGeneration);
       return;
     }
+    case 'ai-edit-part': {
+      const targets = editTargets(clip, doc.loopRegion, getPlayhead());
+      const reason = editUnavailable(state.generator) || targets.error;
+      if (reason) {
+        toast(reason, 'warning', 6000);
+        return;
+      }
+      let song;
+      try {
+        song = await fetchGeneratorSong(state.generator.id, targets.session);
+      } catch (err) {
+        toast(`${LABELS[action]}: ${err.message}`, 'error', 8000);
+        return;
+      }
+      const form = await editPartDialog(clip, targets, song);
+      if (!form) return;
+      const trackName = `${track?.name || 'Track'} (edit)`.slice(0, 32);
+      await run(action, 'edit_part', { prompt: form.prompt, ...(form.lyrics ? { lyrics: form.lyrics } : {}), ...form.plan.params },
+        LABELS[action], () => ({ newTrackName: trackName, muteClipId: clip.id, ...form.plan.place }), docGeneration);
+      return;
+    }
     case 'ai-cover': {
       const plan = coverPlan(clip, { coverAny: Boolean(state.generator?.features?.coverAny) });
       if (plan.error) {
@@ -286,6 +321,75 @@ export async function runRegionAction(action, { clip = null } = {}) {
     default:
       toast(`Unknown action ${action}`, 'error');
   }
+}
+
+function clock(seconds) {
+  const s = Math.max(0, seconds);
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+}
+
+/** Rewrite, cut out or insert: resolves with {plan, prompt, lyrics} or null. */
+function editPartDialog(clip, targets, song) {
+  const { part, insertAt } = targets;
+  const options = [
+    part ? ['rewrite', `Write ${clock(part.start)} – ${clock(part.end)} again`] : null,
+    part ? ['cut', `Cut ${clock(part.start)} – ${clock(part.end)} out`] : null,
+    insertAt !== null ? ['insert', `Insert new music at the playhead (${clock(insertAt)})`] : null,
+  ].filter(Boolean);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; resolve(value); } };
+    const $ = (id) => document.getElementById(id);
+    let shownLength = null;
+    showDialog('Edit part of the song', `
+      <div class="ai-song-form">
+        <label>What to do<select id="ai-edit-op">${options.map(([v, text]) => `<option value="${v}">${text}</option>`).join('')}</select></label>
+        <div id="ai-edit-new">
+          <label>Length of the new part (seconds)<input id="ai-edit-length" type="number" min="0.5" max="300" step="0.1"></label>
+          <label>Lyrics of the whole song (change only the lines of this part)<textarea id="ai-edit-lyrics" rows="8"></textarea></label>
+          <label>Style / prompt of the new part<textarea id="ai-edit-prompt" rows="2"></textarea></label>
+        </div>
+        <p class="opt-desc" id="ai-edit-note"></p>
+      </div>`, [
+      { label: 'Cancel', action: () => finish(null) },
+      {
+        label: 'Edit', primary: true, action: () => {
+          const op = $('ai-edit-op').value;
+          const typed = $('ai-edit-length').value;
+          // The field shows tenths: an untouched one keeps the region's exact length.
+          const exact = op === 'rewrite' && Number(typed) === shownLength;
+          const plan = editPartPlan(clip, targets, { op, length: exact ? part.end - part.start : typed });
+          const words = op !== 'cut';
+          const cleared = words && song.lyrics?.trim() && !$('ai-edit-lyrics').value.trim();
+          if (plan.error || cleared) {
+            toast(plan.error || 'Keep the lyrics of the rest of the song: remove only the lines of this part', 'warning', 5000);
+            return false;
+          }
+          return finish({
+            plan,
+            prompt: words ? $('ai-edit-prompt').value.trim() : song.prompt || '',
+            lyrics: words ? $('ai-edit-lyrics').value.trim() : '',
+          });
+        },
+      },
+    ], { onClose: () => finish(null) });
+    $('ai-edit-lyrics').value = song.lyrics || '';
+    $('ai-edit-lyrics').placeholder = 'Instrumental: no lyrics';
+    $('ai-edit-prompt').value = song.prompt || '';
+    const update = () => {
+      const op = $('ai-edit-op').value;
+      $('ai-edit-new').hidden = op === 'cut';
+      shownLength = op === 'rewrite' ? Math.round((part.end - part.start) * 10) / 10 : 8;
+      if (op !== 'cut') $('ai-edit-length').value = shownLength;
+      $('ai-edit-note').textContent = op === 'cut'
+        ? 'The music before and after is joined. The new song goes on a track of its own and the original is muted.'
+        : 'The rest of the song stays as it is, except up to 0.6 s next to each join. Start the region where the first changed line starts. '
+          + 'With new lyrics or style the new song has no score. It goes on a track of its own and the original is muted.';
+    };
+    $('ai-edit-op').addEventListener('change', update);
+    update();
+    $('ai-edit-op').focus();
+  });
 }
 
 function songDialog() {

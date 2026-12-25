@@ -229,6 +229,92 @@ test('rewrite a Flash song from the playhead: retake job, new take on its own tr
   expect((await getHistory(page)).undoLabel).toBe('AI: Rewrite from playhead');
 });
 
+test('edit a part of a Flash song: rewrite with new words, cut out; needs a new ACE Music', async ({ page, pageErrors }) => {
+  const session = 'a'.repeat(32);
+  const doc = structuredClone(project);
+  doc.loopRegion = { start: 4, end: 6 };
+  doc.tracks[0].clips[0] = { ...doc.tracks[0].clips[0], filename: 'ACE-Music/Songs/s.wav', duration: 10, meta: { prompt: 'funk', aceMusicSession: session } };
+  await page.addInitScript((p) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('composer_autosave', JSON.stringify(p));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, doc);
+  const api = await mockApi(page, { clips: ['ACE-Music/Songs/s.wav'] });
+  const long = makeWav(10);
+  await page.route(/\/api\/clips\/ACE-Music\/Songs\/(s|e)\.wav$/, (route) => route.fulfill({ body: long, contentType: 'audio/wav' }));
+  const FLASH = { id: 'ace_music', name: 'ACE Music Flash', capabilities: ['edit_part', 'song'], available: true,
+    reason: '', state: 'ready', controls: ['stop'], features: { editPart: false }, params_schema: { type: 'object', properties: {} } };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [FLASH] }));
+  await page.route(`**/api/generators/ace_music/song/${session}`, (route) => route.fulfill({ json: {
+    session, status: 'complete', prompt: 'funk', lyrics: '[Verse]\nold <b>line</b>\nnext line' } }));
+  const posts = [];
+  await page.route('**/api/generate', (route) => {
+    posts.push(JSON.parse(route.request().postData()));
+    api.clips.push('ACE-Music/Songs/e.wav');
+    return route.fulfill({ status: 202, json: { id: 'job1', job_id: 'job1', kind: 'generate', state: 'queued', progress: 0 } });
+  });
+  await page.route('**/api/jobs/job1', (route) => route.fulfill({ json: {
+    id: 'job1', kind: 'generate', state: 'done', progress: 1, message: 'Done',
+    result: { files: ['ACE-Music/Songs/e.wav'], items: [{ filename: 'ACE-Music/Songs/e.wav', midi: null,
+      meta: { generator: 'ace_music', mode: 'edit_part', editOf: session, aceMusicSession: 'b'.repeat(32) } }], meta: {} },
+  } }));
+  await page.goto('/');
+  await expect.poll(async () => (await getState(page)).tracks.length).toBe(1);
+  const item = page.locator('#context-menu .ctx-item[data-kind="clip"][data-action="ai-edit-part"]');
+  const openMenu = async () => {
+    await page.mouse.click(...(await canvasPoint(page, 2.0, 0)), { button: 'right' });
+    await openSubmenu(page, 'ai');
+  };
+
+  await openMenu();   // an ACE Music that can't: greyed out with the reason
+  await expect(item).toHaveClass(/disabled/);
+  await expect(item).toHaveAttribute('title', /0\.4\.1 or later/);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  FLASH.features = { editPart: true };
+  await openMenu();
+  await expect(item).not.toHaveClass(/disabled/);
+  await item.click();
+
+  const op = page.locator('#ai-edit-op');
+  await expect(op).toHaveValue('rewrite');
+  await expect(op.locator('option').first()).toHaveText('Write 0:04.0 – 0:06.0 again');
+  await expect(page.locator('#ai-edit-length')).toHaveValue('2');
+  await expect(page.locator('#ai-edit-lyrics')).toHaveValue('[Verse]\nold <b>line</b>\nnext line');
+  await op.selectOption('cut');
+  await expect(page.locator('#ai-edit-lyrics')).toBeHidden();
+  await op.selectOption('rewrite');
+  await page.fill('#ai-edit-lyrics', '');   // the rest of the song needs its words: the dialog stays open
+  await page.click('.dialog-ok');
+  await expect(op).toBeVisible();
+  expect(posts).toHaveLength(0);
+  await page.fill('#ai-edit-lyrics', '[Verse]\nnew line\nnext line');
+  await page.click('.dialog-ok');
+
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({ generator: 'ace_music', mode: 'edit_part', params: {
+    source_session: session, part_start: 4, part_end: 6, prompt: 'funk', lyrics: '[Verse]\nnew line\nnext line' } });
+  expect(posts[0].params.part_length).toBeUndefined();
+  await expect.poll(async () => (await getState(page)).tracks.length, { timeout: 10000 }).toBe(2);
+  let state = await getState(page);
+  expect(state.tracks[0].clips[0]).toMatchObject({ id: 'c1', mute: true });
+  expect(state.tracks.find((t) => t.name === 'Keys (edit)').clips[0]).toMatchObject({ filename: 'ACE-Music/Songs/e.wav', startTime: 0, offset: 0, duration: 10 });
+  expect((await getHistory(page)).undoLabel).toBe('AI: Edit part of song');
+
+  await openMenu();   // cut the same part out of the original: no words, 2 s shorter
+  await item.click();
+  await op.selectOption('cut');
+  await page.click('.dialog-ok');
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1].params).toMatchObject({ part_start: 4, part_end: 6, part_length: 0 });
+  expect(posts[1].params.lyrics).toBeUndefined();
+  await expect.poll(async () => (await getState(page)).tracks.length, { timeout: 10000 }).toBe(3);
+  state = await getState(page);
+  expect(state.tracks[2].clips[0].duration).toBeCloseTo(8, 3);
+  expect(pageErrors).toEqual([]);
+});
+
 test('cover any clip when ACE Music reports SheetSage2: greyed out without it, transcribed cover with it', async ({ page, pageErrors }) => {
   await page.addInitScript((p) => {
     if (!sessionStorage.getItem('seeded')) {
