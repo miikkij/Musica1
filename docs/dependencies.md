@@ -36,7 +36,7 @@ Installed outside this repo with their own environments; none of their dependenc
 | Generator | Version | Where | Notes |
 |---|---|---|---|
 | Foundation-1 / 1.2 | HF `RoyalCities/Foundation-1` @ `7b10fbbb` | `models/` (upstream downloader) | Runs in the Gradio app (our venv) |
-| ACE Music V1 Flash | `acemusic` 0.3.3 (checked live 2026-12-22; weights unchanged since 2026-12-12) | `../ACE-Music/bin/acemusic.exe` or `%USERPROFILE%\.local\bin` | Its own uv-managed Python 3.13 environment (`acemusic setup`; 0.3.3: torch 2.14.0+cu130, vLLM 0.33.0, needs a driver with CUDA 13.0 or newer); update: rerun the install line, then `acemusic setup`. Into `../ACE-Music/bin`: `install.ps1 -Prefix ..\ACE-Music\bin` (the old program stays as `acemusic.previous.exe`) |
+| ACE Music V1 Flash | `acemusic` 0.4.1 (checked live 2026-12-25; weights unchanged since 2026-12-12) | `../ACE-Music/bin/acemusic.exe` or `%USERPROFILE%\.local\bin` | Its own uv-managed Python 3.13 environment (`acemusic setup`; 0.4.1: torch 2.14.0+cu130, vLLM 0.33.0, needs a driver with CUDA 13.0 or newer); update: rerun the install line, then `acemusic setup`. Into `../ACE-Music/bin`: `install.ps1 -Prefix ..\ACE-Music\bin` (the old program stays as `acemusic.previous.exe`) |
 | SheetSage2 (for ACE Music covers of any clip) | HF `m-a-p/SheetSage2` + `m-a-p/MERT-v2-FullSong` | any folder, registered with `acemusic sheetsage2 <folder>` | Its own Python 3.11 venv: torch 2.8.0+cu128, transformers 4.45.2 (`SheetSage2/requirements.txt`); weights CC BY-NC 4.0 |
 | ACE-Step 1.5 | `ca1e85f` | `../ACE-Step-1.5` (`ace_step_dir`) | Its own Python 3.11 venv, torch 2.7.1+cu128 |
 

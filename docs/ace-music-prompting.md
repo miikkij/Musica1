@@ -1,7 +1,7 @@
 # Writing song prompts for ACE Music V1 Flash
 
 How to get full, varied songs out of ACE Music V1 Flash with Musica1. Checked 2026-12-25 against ACE Music
-0.3.3 (installed here) and the current official docs (0.4.1). Each rule says where it comes from:
+0.4.1 and its official docs; the measurements were made with 0.3.3. Each rule says where it comes from:
 **[official]** the developer's docs or code, **[measured]** tried here, **[advice]** good practice, not tested.
 
 - In the app: Generate panel, ACE Music Flash, **?** opens the same tips and the example library; the dice picks one.
@@ -18,7 +18,7 @@ there: the `.abc` next to the WAV shows the key, tempo and form it chose.
 
 **Section tags without sung words don't shape the music.** The language model writes the plan, the score and the
 music, and it gets `[Instrumental]` in place of lyrics that hold only tags **[official: `prepare_user_prompt` in
-`contract.py`, the same in 0.3.3 and main]**. Only the last step, which renders the sound, still reads the tags, and
+`contract.py`, the same in 0.3.3 and 0.4.1]**. Only the last step, which renders the sound, still reads the tags, and
 they change it very little **[measured]**, see below. The official guide and several community guides suggest a tag
 list for instrumentals; write the form in the caption instead.
 
@@ -94,9 +94,10 @@ app features.
 ## Settings
 
 - **Tempo, key, metre, length**: always as values; words are only hints **[official]**. The app sends the project's.
-  0.3.3 can still write its score in another key, because the values reach only the plan; 0.4.1 puts them in the score too
-  **[official: changelog]**. Until then `tools/songs.py` also puts key and tempo first in the caption: for two Turbis pieces
-  whose first four takes all missed the key, that brought it back (3 of 4 and 4 of 4 takes) **[measured, small sample]**.
+  From 0.4.1 on they also stand in the header of the score **[official: changelog]**; 0.3.3 could still write its score in
+  another key, because the values reached only the plan. `tools/songs.py` also puts key and tempo first in the caption, which
+  helped with 0.3.3: two pieces whose first four takes all missed the key kept it in 3 of 4 and 4 of 4 takes, and all 20 songs of
+  the example library came out in the asked key **[measured, small sample]**.
 - **Metre**: 3/4 works. 7/8 did not: four takes came out in 4/4 or 6/8 **[measured]**.
 - **Takes**: each seed is another song. In the developer's benchmark the best of 8 takes scored 6.74 against 6.52 for the
   normal run on the musical mean **[official]**. Make 3-4 before rewriting a prompt that is nearly right.
@@ -154,7 +155,7 @@ No text was copied from sources without a licence; the example prompts and lyric
 | Source | Publisher | Kind | Date or version | Licence | Used for |
 |---|---|---|---|---|---|
 | [Prompting ACE Music V1 Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/PROMPTING.md) | ACE Music | official | 2026-12-25 | Apache-2.0 | Captions, section tags, limits, settings that override the text |
-| [acemusic/lm/contract.py](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/acemusic/lm/contract.py) | ACE Music | official | v0.3.3 and main | Apache-2.0 | What the model really reads: tag-only lyrics become [Instrumental], the cut at 4,096 characters |
+| [acemusic/lm/contract.py](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/acemusic/lm/contract.py) | ACE Music | official | v0.3.3 and v0.4.1 | Apache-2.0 | What the model really reads: tag-only lyrics become [Instrumental], the cut at 4,096 characters |
 | [200 example prompts (SongBench)](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/acemusic/data/examples.json) | ACE Music | official | read 2026-12-25 | Apache-2.0 | Typical caption length and how sections are tagged |
 | [How ACE Music V1 Flash works](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/HOW_IT_WORKS.md) | ACE Music | official | read 2026-12-25 | Apache-2.0 | Plan, score, tokens, audio: why everything follows the plan |
 | [Results](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/RESULTS.md) | ACE Music | official | read 2026-12-25 | Apache-2.0 | The developer's own benchmarks: with a score, and best of 8 takes |

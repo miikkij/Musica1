@@ -49,7 +49,7 @@ def lyrics_text(entry: dict) -> str:
 
 
 def full_caption(entry: dict) -> str:
-    """The caption with key and tempo in front: 0.3.3 misses the key less often that way."""
+    """The caption with key and tempo in front: ACE Music 0.3 missed the key less often that way."""
     facts = [str(entry["key"])] if entry.get("key") else []
     if entry.get("bpm"):
         facts.append(f"{entry['bpm']} BPM")
