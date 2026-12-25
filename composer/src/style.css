@@ -1292,6 +1292,17 @@ body.sidebar-resizing {
   font-size: 11px;
 }
 
+/* ── Song Prompt Guide (features/generate/song-guide.js) ── */
+.song-guide { max-width: none; max-height: none; }
+.song-guide pre { white-space: pre-wrap; margin: 4px 0 0; }
+.song-guide .sg-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.song-guide .sg-card { border: 1px solid var(--border); border-radius: 4px; padding: 8px; }
+.song-guide .sg-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.song-guide .sg-facts,
+.song-guide .sg-teaches { color: var(--text-muted); }
+.song-guide summary { cursor: pointer; }
+.song-guide a { color: inherit; }
+
 /* ── Generation Info Block ─────────────────────────────────────────────── */
 #gen-info-block {
   background: rgba(255, 255, 255, 0.03);
@@ -1411,7 +1422,10 @@ body.sidebar-resizing {
   font-size: 11px; color: var(--text-muted); margin: -2px 0 6px; }
 #gen-fields:empty { display: none; }
 #gen-fields .gen-field-block { flex-direction: column; align-items: stretch; gap: 3px; }
-#gen-fields textarea { width: 100%; resize: vertical; font-size: 11px; }
+#gen-fields textarea {
+  width: 100%; resize: vertical; font-size: 11px; padding: 4px 6px;
+  background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+}
 #gen-fields input[type="text"] { width: 110px; }
 .gen-clip-field { display: flex; gap: 4px; align-items: center; }
 .gen-clip-name {

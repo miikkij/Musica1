@@ -412,7 +412,8 @@ class AceMusicGenerator:
                 "prompt": {"type": "string", "title": "Prompt", "x-widget": "prompt",
                            "description": "Style, instruments, mood, voice, e.g. 'synth pop, bright female vocal'"},
                 "lyrics": {"type": "string", "title": "Lyrics", "x-widget": "textarea",
-                           "description": "Leave empty for an instrumental. Sections like [Verse], [Chorus]."},
+                           "description": "Leave empty for an instrumental (section tags alone count as empty). "
+                                          "Sections like [Verse 1 - Piano Only], [Chorus - Full Band]."},
                 "duration": {"type": "number", "title": "Length (s)", "minimum": 10, "maximum": 600, "default": 60},
                 "count": {"type": "integer", "title": "Takes", "minimum": 2, "maximum": MAX_VARIATIONS, "default": 2,
                           "x-modes": ["variations"]},

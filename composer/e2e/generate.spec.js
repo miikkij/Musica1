@@ -511,3 +511,44 @@ test('a section prompt on a marker generates that section as takes, the first co
   expect(track.clips[0].filename).toBe('Loops/gen_take1.wav');
   expect(pageErrors).toEqual([]);
 });
+
+test('the Prompt Guide for ACE Music is a song library: search, Use fills the form and an empty project', async ({ page, pageErrors }) => {
+  const api = await mockApi(page);
+  const gen = await mockGeneration(page, api);
+  const field = (type, extra = {}) => ({ type, ...extra });
+  const FLASH = {
+    id: 'ace_music', name: 'ACE Music Flash', capabilities: ['song', 'variations'], available: true, reason: '',
+    params_schema: { type: 'object', required: ['prompt'], properties: {
+      prompt: field('string', { 'x-widget': 'prompt' }),
+      lyrics: field('string', { title: 'Lyrics', 'x-widget': 'textarea' }),
+      duration: field('number', { title: 'Length (s)', default: 60 }),
+      bpm: field('integer', { 'x-project': 'bpm' }),
+      key: field('string', { 'x-project': 'key' }),
+      time_signature: field('string', { 'x-project': 'timeSignature' }),
+    } },
+  };
+  await page.route('**/api/generators*', (route) => route.fulfill({ json: [FLASH] }));
+  await page.goto('/');
+  await expect(page.locator('#gen-generator')).toHaveValue('ace_music');
+
+  await page.click('#btn-gen-help');
+  const guide = page.locator('.song-guide');
+  await expect(guide).toContainText('Section tags alone do not change the form');
+  await guide.getByRole('searchbox').fill('folk duet');
+  await expect(guide.locator('.sg-card')).toHaveCount(1);
+  await guide.getByRole('button', { name: 'Use Two Lanterns' }).click();
+
+  await expect(guide).toHaveCount(0);
+  await expect(page.locator('#gen-mode')).toHaveValue('song');
+  await expect(page.locator('#gen-prompt')).toHaveValue(/Acoustic folk waltz duet/);
+  await expect(page.locator('#gen-f-lyrics')).toHaveValue(/\[Final Chorus - Close Harmony/);
+  await page.click('#btn-generate');
+  await expect.poll(() => gen.posts.length).toBe(1);
+  expect(gen.posts[0]).toMatchObject({ generator: 'ace_music', mode: 'song',
+    params: { duration: 180, bpm: 100, key: 'D major', time_signature: '3/4' } });
+
+  // The dice picks from the same library.
+  await page.click('#btn-random-prompt');
+  await expect(page.locator('#gen-prompt')).not.toHaveValue(/Acoustic folk waltz duet/);
+  expect(pageErrors).toEqual([]);
+});

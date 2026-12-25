@@ -8,11 +8,14 @@ Changes in this fork, on top of the upstream releases listed further down.
 
 ### Added
 - Cover in Another Style works on any clip when ACE Music has SheetSage2 set up (ACE Music 0.1.2): the clip is transcribed to a score first (cached per file), then covered. SheetSage2's weights are CC BY-NC 4.0 (non-commercial); README "Covers of any clip" has the setup.
+- Song prompt guide for ACE Music: **?** in the Generate panel shows tips and a searchable library of 20 example prompts (Use fills the form; an empty project takes the tempo, key and metre), the dice picks one of them, and `docs/ace-music-prompting.md` has the rules, our measurements and a catalogue of 20 sources.
+- `tools/songs.py`: lists, checks and makes songs from prompt files, with MP3s, seeds and measurements per take. Claude Code skills `make-songs` and `explore-song-prompts`.
 - `GET /api/generators` lists a generator's `features` (ACE Music: `coverAny`).
 - A cover through the API can have its own length (`params.duration`, 10..600 s; default: the original's length). Live: an acid house cover of a 2-minute techno song came out 5:30 long.
 - `composer/scripts/screenshots.mjs` makes the README screenshots again from the running app (a demo project in a throwaway browser profile).
 
 ### Fixed
+- The Lyrics box in the Generate panel is dark like the rest of the form.
 - Rewrite From Playhead works with ACE Music 0.3: a retake always sends a seed (a random one is drawn up front), because 0.3 refuses a retake without one (HTTP 400 `'seed'`).
 
 ### Changed

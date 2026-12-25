@@ -3,7 +3,9 @@ import { showDialog } from './toast.js';
 import {
   TAG_DICTIONARY, TAG_CATEGORIES, EXAMPLE_PROMPTS, suggestTags, acceptTag, randomPrompt,
 } from './model/prompttags.js';
-import { initGeneratePanelForm } from './features/generate/panel.js';
+import { initGeneratePanelForm, currentGenerator } from './features/generate/panel.js';
+import { showSongGuide, useSongPrompt } from './features/generate/song-guide.js';
+import { takesSongPrompts, randomSongPrompt } from './model/songprompts.js';
 import { initLibrary } from './features/library/library.js';
 import { initSidebarLayout } from './features/library/sidebar-layout.js';
 
@@ -261,8 +263,9 @@ function promptGuideHtml() {
   return box.outerHTML; // static text only, all set through textContent
 }
 
-/** Show prompt help dialog */
+/** Show the guide that fits the generator: song descriptions (ACE Music) or Foundation tags */
 function showPromptHelp() {
+  if (takesSongPrompts(currentGenerator())) return showSongGuide();
   showDialog('Prompt Guide', promptGuideHtml(), [
     { label: 'OK', primary: true, action: () => {} },
   ]);
@@ -389,7 +392,13 @@ export function initGeneratePanel(projectState) {
   // Random prompt button
   const randBtn = document.getElementById('btn-random-prompt');
   if (randBtn) {
+    let lastSong = null;
     randBtn.addEventListener('click', () => {
+      if (takesSongPrompts(currentGenerator())) {
+        lastSong = randomSongPrompt(lastSong?.id);
+        useSongPrompt(lastSong);
+        return;
+      }
       const prompt = randomPrompt();
       document.getElementById('gen-prompt').value = prompt;
     });

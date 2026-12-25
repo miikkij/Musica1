@@ -14,6 +14,7 @@ Musica1 is an AI music composition suite built on [RC Stable Audio Tools](https:
 | `composer/server/CLAUDE.md` | Backend: file map, `config.json` keys, security, generators (RC Gradio, ACE-Step, ACE Music), jobs, audio tools, import, takes/cleanup |
 | `docs/contracts.md` | What both sides must agree on: clip identifier, gain law and fades/crossfades, project format v2, SSE events, optional heavy deps |
 | `docs/dependencies.md` | Python pins and why, `audio-ml`, config overrides (env vars), advisories, upstream watch, external generator versions |
+| `docs/ace-music-prompting.md` | Song prompts for ACE Music: rules, measurements, symptoms, sources. Skills `make-songs`, `explore-song-prompts` in `.claude/skills/` |
 | `docs/known-limitations.md` | Known limitations and a feature overview |
 | `CHANGELOG.md` ("Musica1" section) | History; `README.md` is the user guide |
 
@@ -35,7 +36,7 @@ Musica1/
 ├── pyproject.toml / uv.lock             # Python deps (uv); setup.py is upstream's, kept for merges
 ├── setup.bat|.sh, start.bat|.sh         # Setup (needs only uv) and launchers (--no-gradio, --ace-music)
 ├── start_ace_step.bat, start_ace_music*.bat
-├── tools/                               # audit_check.py (+ audit-accepted.json), upstream_deps.py
+├── tools/                               # audit_check.py (+ audit-accepted.json), upstream_deps.py, songs.py (song prompts -> MP3s)
 └── docs/                                # contracts, dependencies, limitations; superpowers/ = specs and plans
 ```
 

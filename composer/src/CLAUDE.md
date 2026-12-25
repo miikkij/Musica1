@@ -66,6 +66,7 @@ composer/src/
 │   ├── lru.js               # Byte-bounded LRU cache (pinned keys: never evicted, outside the budget)
 │   ├── wavetiles.js         # Waveform tile geometry: fixed-width tiles of file time per zoom
 │   ├── prompttags.js        # Prompt tag dictionary: autocomplete, random prompt, Prompt Guide
+│   ├── songprompts.js       # Song prompt library (data/song-prompts.json, shared with tools/songs.py): search, facts, tips, sources
 │   ├── toasts.js            # Toast stack policy (at most 4, errors dropped last)
 │   ├── livepcm.js           # Listen-while-writing: which PCM chunk to fetch next (ACE Music)
 │   ├── version.js           # Page vs server version: label, mismatch warning
@@ -87,7 +88,7 @@ composer/src/
 │   └── peaks-source.js      # Pluggable waveform peaks source (server, local fallback)
 ├── view/waveform.js         # Cached waveform tiles per file and zoom (model/wavetiles.js)
 ├── features/
-│   ├── generate/            # Generate panel: panel.js (form/jobs/history), results.js, state.js, audition.js, live-listen.js
+│   ├── generate/            # Generate panel: panel.js (form/jobs/history), results.js, state.js, audition.js, live-listen.js, song-guide.js (ACE Music's guide: tips + example library)
 │   ├── library/             # Clip library (library.js), preview(.js, -ui.js), drag.js, exclusive.js, sidebar-layout.js
 │   ├── region-ai.js         # Timeline AI actions (context menu) -> jobs -> placeGeneratedClip
 │   ├── events.js            # The one shared EventSource (reconnects with backoff)

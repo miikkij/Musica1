@@ -342,6 +342,7 @@ export function dialogSelect(title, options) {
  * @param {Array<{label: string, primary?: boolean, action: Function}>} buttons — an action that
  *   returns `false` keeps the dialog open (e.g. a required field is empty)
  * @param {{onClose?: Function}} [opts] — onClose runs after every close (button, Esc, backdrop)
+ * @returns {() => void} closes the dialog (for controls inside the content)
  */
 export function showDialog(title, htmlContent, buttons = [], { onClose = null } = {}) {
   const overlay = document.createElement('div');
@@ -399,4 +400,5 @@ export function showDialog(title, htmlContent, buttons = [], { onClose = null } 
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   document.addEventListener('keydown', onKey);
+  return close;
 }

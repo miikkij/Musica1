@@ -259,6 +259,23 @@ function renderFields() {
   }
 }
 
+/** The generator the panel shows now (null before the list arrives). */
+export function currentGenerator() {
+  return current();
+}
+
+/** Fill the shown generator's form with a song prompt; one take of a full song. */
+export function fillSongForm({ prompt, lyrics, duration }) {
+  const gen = current();
+  if (!gen) return;
+  Object.assign(valuesFor(gen.id), { lyrics, duration });
+  prefs.mode = 'song';
+  els.mode.value = 'song';
+  els.prompt.value = prompt;
+  savePrefs();
+  renderFields();
+}
+
 const STATE_ICON = { queued: '…', running: '⏳', done: '✓', error: '✗', cancelled: '⊘' };
 
 function renderHistory() {
