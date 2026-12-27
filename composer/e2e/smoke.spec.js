@@ -31,7 +31,7 @@ test('drop, move, undo/redo, save as v2, reload the same state', async ({ page, 
   await page.mouse.down();
   for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + timeX(2.5) + i * 20, box.y + trackY(0));
   await page.mouse.up();
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].startTime).toBe(4);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.startTime).toBe(4);
   expect((await getHistory(page)).labels.slice(-2)).toEqual(['Add clip', 'Move clip']);
 
   // Undo / redo

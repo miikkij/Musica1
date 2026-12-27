@@ -44,10 +44,10 @@ test('Clip Gain sets dB on the clip, saved and undoable', async ({ page, pageErr
   await page.click('#context-menu .ctx-item[data-action="clip-gain"]');
   await page.fill('.dialog-input', '+3.5 dB');
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].gain).toBe(3.5);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.gain).toBe(3.5);
   expect((await getHistory(page)).undoLabel).toBe('Clip gain');
   await page.keyboard.press('Control+z');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].gain || 0).toBe(0);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.gain || 0).toBe(0);
 
   // Bad input is refused with a message, nothing changes.
   await clipMenu(page, 1, 0);
@@ -71,6 +71,6 @@ test('Match Loudness brings the other clips to the right-clicked one, in one ste
 
   await clipMenu(page, 1, 0);
   await page.click('#context-menu .ctx-item[data-action="reset-gain"]');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].gain || 0).toBe(0);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.gain || 0).toBe(0);
   expect(pageErrors).toEqual([]);
 });

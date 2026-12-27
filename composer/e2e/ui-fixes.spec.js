@@ -70,7 +70,7 @@ test('Shift+Enter or a double-click inserts a library clip at the playhead, with
 
   // The inserted clip's track is now the selected one: the next insert lands there, at the playhead.
   await beat.dblclick({ position: { x: 60, y: 10 } });
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(2);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(2);
   state = await getState(page);
   expect(state.tracks).toHaveLength(1);
   expect(state.tracks[0].clips.map((c) => c.filename).sort()).toEqual(['Loops/beat.wav', 'pad.wav']);

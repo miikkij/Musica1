@@ -93,7 +93,7 @@ test('match project tempo swaps in the stretched render as one undo step', async
   await openSubmenu(page, 'tempo');
   await page.click('#context-menu .ctx-item:not(.ctx-parent):has-text("Match Project Tempo")');
 
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].filename).toBe('Stretched/Loops/beat_128bpm.wav');
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.filename).toBe('Stretched/Loops/beat_128bpm.wav');
   expect(api.requests.find((r) => r.path === 'stretch').body).toMatchObject({
     filename: 'Loops/beat.wav', original_bpm: 120, target_bpm: 128, semitones: 0,
   });

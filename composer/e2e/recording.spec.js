@@ -42,7 +42,7 @@ test('record a take onto a new track, then into a take lane of a busy track', as
   await page.click('#btn-rec');
   await page.waitForTimeout(800);
   await page.click('#btn-rec');
-  await expect.poll(async () => (await getState(page)).tracks[0].takes?.length || 0).toBe(1);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.takes?.length || 0).toBe(1);
   t = (await getState(page)).tracks[0];
   expect(t.takes[0].clips[0].filename).toBe('Imported/rec2.wav');
   expect((await getHistory(page)).undoLabel).toBe('Record a take');

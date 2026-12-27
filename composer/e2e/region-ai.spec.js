@@ -136,12 +136,12 @@ test('Mute Clip toggles one clip, undoably', async ({ page, pageErrors }) => {
   await setup(page);
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
   await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBe(true);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.mute).toBe(true);
   expect((await getHistory(page)).undoLabel).toBe('Mute clip');
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
   await expect(page.locator('#context-menu .ctx-item[data-action="clip-mute"]')).toHaveText('Unmute Clip');
   await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBeUndefined();
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.mute).toBeUndefined();
 });
 
 test('a muted clip\'s waveform is dimmed with the clip', async ({ page, pageErrors }) => {
@@ -159,7 +159,7 @@ test('a muted clip\'s waveform is dimmed with the clip', async ({ page, pageErro
   const before = await contrast();
   await page.mouse.click(...(await canvasPoint(page, 1.0, 0)), { button: 'right' });
   await page.click('#context-menu .ctx-item[data-action="clip-mute"]');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].mute).toBe(true);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.mute).toBe(true);
   await expect.poll(contrast).toBeLessThan(before * 0.75); // ~0.6 dimmed; 1.0 when the waveform ignored it
   expect(pageErrors).toEqual([]);
 });

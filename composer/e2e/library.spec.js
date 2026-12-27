@@ -273,7 +273,7 @@ test('key badges: conventional spelling, tooltip, correction dialog posts the ov
   await page.click('.dialog-list-item:has-text("Auto")');
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1]).toEqual({ filename: file, key: null, scale: null });
-  await expect.poll(async () => (await getState(page)).tracks[0].clips[0].meta.key).toBe('D# major');
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips[0]?.meta.key).toBe('D# major');
   expect((await getState(page)).tracks[0].clips[0].meta.keySource).toBeUndefined();
   await expect(page.locator('#clip-list .clip-key-badge')).toHaveText('Eb');
 });

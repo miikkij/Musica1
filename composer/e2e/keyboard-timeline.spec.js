@@ -50,7 +50,7 @@ test('walk, move, trim and fade clips from the keyboard, one undo step per key b
 
   // Alt+Up moves it to Keys; Shift+Right loops the end on by a bar; Ctrl+Shift+Right trims the start.
   await page.keyboard.press('Alt+ArrowUp');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(3);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(3);
   await page.keyboard.press('Shift+ArrowRight');
   let c = (await selected(page)).find((x) => x.id === 'c');
   expect(c.duration * c.loopCount).toBeCloseTo(4, 6);

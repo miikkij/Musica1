@@ -25,13 +25,13 @@ test('move a clip to a take lane, comp it over the loop region, undo', async ({ 
   }, project);
   await mockApi(page, { clips: ['Loops/beat.wav', 'pad.wav'] });
   await page.goto('/');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(2);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(2);
   const box = await page.locator('#timeline-canvas').boundingBox();
 
   // Right-click the "alt" clip and move it to a take lane.
   await page.mouse.click(box.x + timeX(8), box.y + trackY(0), { button: 'right' });
   await page.click('#context-menu .ctx-item[data-action="take-lane"]');
-  await expect.poll(async () => (await getState(page)).tracks[0].takes?.length || 0).toBe(1);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.takes?.length || 0).toBe(1);
   let t = (await getState(page)).tracks[0];
   expect(t.clips).toHaveLength(1);
   expect(t.takes[0].name).toBe('Take 1');
@@ -43,7 +43,7 @@ test('move a clip to a take lane, comp it over the loop region, undo', async ({ 
   await page.mouse.click(box.x + timeX(7.5), box.y + takeLaneY(0), { button: 'right' });
   await expect(page.locator('#context-menu .ctx-item[data-action="take-use-region"]')).not.toHaveClass(/disabled/);
   await page.click('#context-menu .ctx-item[data-action="take-use-region"]');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(3);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(3);
   t = (await getState(page)).tracks[0];
   const lane = t.clips.slice().sort((a, b) => a.startTime - b.startTime);
   expect(lane.map((c) => c.filename)).toEqual([mainFile, takeFile, mainFile]);
@@ -56,17 +56,17 @@ test('move a clip to a take lane, comp it over the loop region, undo', async ({ 
   expect((await getHistory(page)).undoLabel).toBe('Comp Take 1');
 
   await page.keyboard.press('Control+z');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(1);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(1);
 
   // Double-click the take: same comp (loop region overlaps).
   await page.mouse.dblclick(box.x + timeX(7.5), box.y + takeLaneY(0));
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(3);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(3);
 
   // The track menu hides the lanes (view state, no undo step).
   await page.mouse.click(box.x + 60, box.y + trackY(0) - 30, { button: 'right' });
   await expect(page.locator('#context-menu .ctx-item[data-action="track-takes"]')).toHaveText('Hide Take Lanes (1)');
   await page.click('#context-menu .ctx-item[data-action="track-takes"]');
-  await expect.poll(async () => !!(await getState(page)).tracks[0].takesVisible).toBe(false);
+  await expect.poll(async () => !!(await getState(page)).tracks[0]?.takesVisible).toBe(false);
   expect((await getHistory(page)).undoLabel).toBe('Comp Take 1');
   expect(pageErrors).toEqual([]);
 });

@@ -37,7 +37,7 @@ test('set EQ and reverb in the dialog: OK is one undo step, Cancel restores', as
   await setSlider(page, 'reverb', 30);
   await expect(page.locator('#fx-low-out')).toHaveText('+6.0 dB');
   await expect(page.locator('#fx-midFreq-out')).toHaveText('2.5 kHz');
-  await expect.poll(async () => (await getState(page)).tracks[0].reverb).toBe(0.3); // live
+  await expect.poll(async () => (await getState(page)).tracks[0]?.reverb).toBe(0.3); // live
   await page.click('.dialog-box .dialog-ok');
   const t = (await getState(page)).tracks[0];
   expect(t.eq).toEqual({ low: 6, mid: -3, midFreq: 2500, high: 0 });
@@ -57,7 +57,7 @@ test('set EQ and reverb in the dialog: OK is one undo step, Cancel restores', as
 
   // Undo removes the effects in one step.
   await page.keyboard.press('Control+z');
-  await expect.poll(async () => (await getState(page)).tracks[0].eq).toBeUndefined();
+  await expect.poll(async () => (await getState(page)).tracks[0]?.eq).toBeUndefined();
   expect((await getState(page)).tracks[0].reverb).toBeUndefined();
   expect(pageErrors).toEqual([]);
 });

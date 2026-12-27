@@ -26,7 +26,7 @@ test('Ctrl shortcuts while typing: save and palette work, native undo stays in t
   // An undoable document edit first.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('d'); // duplicate: a document edit
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(2);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(2);
 
   // In the library search box: Ctrl+Z is the field's own undo, not the document's.
   await page.fill('#clip-search', '');
@@ -53,7 +53,7 @@ test('Ctrl shortcuts while typing: save and palette work, native undo stays in t
   // In a select (no undo of its own) Ctrl+Z undoes the document.
   await page.focus('#select-snap');
   await page.keyboard.press('Control+z');
-  await expect.poll(async () => (await getState(page)).tracks[0].clips.length).toBe(1);
+  await expect.poll(async () => (await getState(page)).tracks[0]?.clips.length).toBe(1);
 });
 
 test('right and middle buttons neither seek nor drag', async ({ page, pageErrors }) => {
